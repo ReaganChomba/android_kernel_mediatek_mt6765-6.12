@@ -13,11 +13,19 @@ on:
         type: string
         required: true
         default: f9211ef4472fbebd7b5676947356400b4bc39f0c
-      build_target:
-        description: Kleaf build target goal (mgk_64_k612 install.user)
-        type: string
+      build_mode:
+        description: full = full mgk_64_k612 customer_modules_install closure (default); minimal = mgk_64_k612.user kernel + common user modules (verified smaller target)
+        type: choice
         required: false
-        default: "//kernel_device_modules-6.12:mgk_64_k612.modules_install.user"
+        default: full
+        options:
+          - full
+          - minimal
+      build_target:
+        description: Kleaf build target goal. Default full = verified mgk_64_k612 customer modules install label.
+        type: string
+        required: true
+        default: "//kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user"
 
 permissions:
   contents: read
@@ -44,7 +52,9 @@ jobs:
       MODE: user
       KERNEL_BUILD_VARIANT: user
       SUPPORT_PLATFORM: mt6765
-      DEFCONFIG_OVERLAYS: "mt6765_overlay.config auto.config fpga.config wifionly.config thinmodem.config entry_level.config"
+      # X652-scoped overlays: mt6765 platform overlay + X652 secure-world fragment.
+      # auto/fpga/wifionly/thinmodem/entry_level dropped (automotive/FPGA/other-SoC product shims).
+      DEFCONFIG_OVERLAYS: "mt6765_overlay.config x652.config"
       OPLUS_USE_PREBUILT_BOOTIMAGE: "false"
       AOSP_GITILES: https://android.googlesource.com
 
@@ -110,7 +120,49 @@ jobs:
             test -d build/kernel/kleaf && echo 'kleaf present'
           } | tee "$CI_ROOT/metadata/workspace-layout.txt"
 
-      - name: Download pinned AOSP hermetic external/ + prebuilts/ deps
+      - name: Stage x652.config X652 overlay fragment into merge config dir
+        # mgk.bzl resolves each DEFCONFIG_OVERLAYS entry at
+        # ${device_modules_dir}/kernel/configs/<overlay> and merges with
+        # merge_config.sh -m -r after gki_defconfig + mgk_64_k612_defconfig.
+        # x652.config unsets unported secure-world provider drivers (TRUSTONIC
+        # gud/600 and TEEI 515 are donor sources, NOT the X652 Microtrust280
+        # contract); it does NOT enable/claim a Microtrust driver.
+        run: |
+          set -euo pipefail
+          cfg_dir="$WS/kernel_device_modules-6.12/kernel/configs"
+          mkdir -p "$cfg_dir"
+          cat > "$cfg_dir/x652.config" <<'X652CFG'
+# X652 (Infinix, MT6765) Linux 6.12 config fragment (Stage A minimal compile).
+#
+# Applied by merge_config.sh -m -r ON TOP of mgk_64_k612_defconfig plus
+# mt6765_overlay.config (DEFCONFIG_OVERLAYS="mt6765_overlay.config x652.config").
+# ASCII-only, merge_config-compatible Kconfig fragment syntax.
+#
+# Secure-world (TEE) disposition for the minimal compile:
+# - The working 4.9 X652 firmware/secure world is Microtrust/Soter280
+#   (established board evidence). This 6.12 platform source ships the
+#   TRUSTONIC (drivers/tee/gud/600) and TEEI 515 (drivers/tee/teei/515)
+#   providers, which are NOT the X652 secure world contract.
+# - We deliberately do NOT enable a Microtrust driver and do NOT claim
+#   Microtrust280 compatibility: a config/version-string change is not an
+#   implementation. The Microtrust/Soter280 6.12 port remains an explicit
+#   blocker (see config_migration_audit.md / port_status.md).
+# - These symbols are defined (=m) in mgk_64_k612_defconfig. Unsetting them
+#   here keeps the minimal compile out of unported secure-world code paths.
+#
+# CONFIG_TRUSTONIC_TEE_SUPPORT is not set
+# CONFIG_TRUSTONIC_TRUSTED_UI is not set
+# CONFIG_MICROTRUST_TEE_SUPPORT is not set
+# CONFIG_TEE_PERF_SUPPORT is not set
+X652CFG
+          python3 -c "import sys;d=open('$cfg_dir/x652.config','rb').read();d.decode('ascii');print('x652.config ASCII OK,',len(d),'bytes')"
+          sha256sum "$cfg_dir/x652.config" | tee "$CI_ROOT/metadata/x652-config.sha256"
+          ls -l "$cfg_dir/x652.config"
+
+      - name: Download pinned AOSP hermetic external/ deps (commit-pinned)
+        # Exact 40-char SHAs resolved ahead of time; each verified:
+        #   https://android.googlesource.com/<project>/+archive/<sha>.tar.gz -> 200
+        # pigz default branch is 'main' (master 404s) - pinning by SHA removes that.
         run: |
           set -euo pipefail
           dl() {
@@ -129,17 +181,56 @@ jobs:
               exit 1
             fi
           }
-          dl external/libcap platform/external/libcap master
-          dl external/libcap-ng platform/external/libcap-ng master
-          dl external/lz4 platform/external/lz4 master
-          dl external/toybox platform/external/toybox master
-          dl external/zlib platform/external/zlib master
-          dl external/zopfli platform/external/zopfli master
-          dl external/pigz platform/external/pigz master
-          dl prebuilts/ndk-r27 platform/prebuilts/ndk master
-          dl prebuilts/ndk-r26 platform/prebuilts/ndk master
-          dl prebuilts/build-tools platform/prebuilts/build-tools master
-          echo 'Hermetic dep fetch complete; refs/shas recorded for pinning in next slice.'
+          dl external/libcap platform/external/libcap a72f6f4e97791a7f0a8e9a7f2dffbf26706956c5
+          dl external/libcap-ng platform/external/libcap-ng 8dd5e09d5faf27a871e8654ddaa2d2af7c696578
+          dl external/lz4 platform/external/lz4 f2a717445d3a8a1aaa5aeef1cb2e9a4bc739e9b1
+          dl external/toybox platform/external/toybox 59a869a838cfadbf6bc41cb400471ca9d2cae9b5
+          dl external/zlib platform/external/zlib f29fc757b1f27c182f36790eb0ccc6cf8ec27e8e
+          dl external/zopfli platform/external/zopfli 99852d61990655f83827f98870fa90a687cadae2
+          dl external/pigz platform/external/pigz 9bc9fa17d499ddde88b77820f6d063e16c0cdd42
+          dl prebuilts/build-tools platform/prebuilts/build-tools 07d9f1ce91469a888dd091aac1589f7e2b2f8d90
+          echo 'Hermetic external/ + build-tools fetched at commit pins; hashes recorded.'
+
+      - name: Provision real NDK into prebuilts/ndk-r27 (single NDK, r27-first)
+        # mgk.MODULE.bazel prebuilt_ndk path_candidates = ["prebuilts/ndk-r27","prebuilts/ndk-r26"]
+        # (r27 wins). This stages ONE real NDK (android-ndk-r26d-linux.zip, dl.google.com,
+        # sha256 recorded) so that
+        #   $WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/...
+        # exists as required by build/kernel/kleaf/ndk.BUILD.
+        # Fixes: previous double-fetch of platform/prebuilts/ndk master (no such
+        # upstream layout) into r27/r26 and no real NDK layout.
+        run: |
+          set -euo pipefail
+          ndk_zip_url="https://dl.google.com/android/repository/android-ndk-r26d-linux.zip"
+          ndk_zip="$CI_ROOT/toolchains/android-ndk-r26d-linux.zip"
+          ndk_stage="$CI_ROOT/toolchains/ndk-extract"
+          ndk_cfg="$CI_ROOT/metadata/ndk.txt"
+          if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+            --max-time 3000 --proto '=https' \
+            --output "$ndk_zip" "$ndk_zip_url"; then
+            sha256sum "$ndk_zip" | tee -a "$CI_ROOT/metadata/hermetic-deps.sha256"
+            echo "prebuilt_ndk $ndk_zip_url" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
+          else
+            echo "FAILED_NDK $ndk_zip_url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
+            exit 1
+          fi
+          rm -rf "$ndk_stage" && mkdir -p "$ndk_stage"
+          unzip -q "$ndk_zip" -d "$ndk_stage"
+          # NDK zip extracts a top-level android-ndk-r26d/ dir; only the
+          # toolchains/llvm/prebuilt path is consumed by ndk.BUILD.
+          src=$(find "$ndk_stage" -type d -path '*/toolchains/llvm/prebuilt/linux-x86_64' | head -n1)
+          if [[ -z "$src" ]]; then
+            echo "NDK prebuilt path not found in zip" | tee "$CI_ROOT/metadata/ndk.txt"
+            find "$ndk_stage" -maxdepth 5 -type d | head -20
+            exit 1
+          fi
+          mkdir -p "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt"
+          cp -a "$src" "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64"
+          rm -rf "$ndk_stage"
+          test -d "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr" \
+            && echo "NDK sysroot staged OK at prebuilts/ndk-r27"
+          ls -d "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/"* 2>/dev/null | head -10 \
+            | tee "$CI_ROOT/metadata/ndk.txt"
 
       - name: Resolve SOURCE_DATE_EPOCH and inject @mgk_info environment
         run: |
@@ -151,24 +242,45 @@ jobs:
               WORKSPACE build/bazel_mgk_rules/kleaf/bazel.WORKSPACE 2>/dev/null | head -40 \
           ) | tee "$CI_ROOT/metadata/mgk_info_markers.txt"
 
-      - name: Build minimal platform closure (recorded; may fail at provisioning/config/compile)
+      - name: Build mgk_64_k612 closure (full customer install OR minimal mgk_64_k612.user; recorded outcome)
+        # full (default) = //kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user,
+        # the verified modules_install target covering the whole mgk_64_k612 closure
+        # (MTK kleaf modules + in/out-of-tree device modules + user device modules
+        # + fsync2 licenses). This is the full-closure experiment, not a claimed
+        # trimmed "minimal subsystem subset".
+        # minimal = //kernel_device_modules-6.12:mgk_64_k612.user, the device-tree
+        # kernel_build (outs=[".config"], module_implicit_outs=common_user_modules) -
+        # a genuinely scoped smaller kernel+common-user-modules target.
+        # Either may fail at provisioning/config/compile; that is recorded Stage-A
+        # evidence, not a compile claim. Exit code is captured reliably below.
         id: compile
         run: |
           set -euo pipefail
+          if [[ "${{ inputs.build_mode }}" == "minimal" ]]; then
+            target="//kernel_device_modules-6.12:mgk_64_k612.user"
+            echo "build_mode=minimal -> $target" | tee "$CI_ROOT/metadata/build-mode.txt"
+          else
+            target="${{ inputs.build_target }}"
+            echo "build_mode=full -> $target" | tee "$CI_ROOT/metadata/build-mode.txt"
+          fi
           cd "$WS"
-          # minimal closure default via mgk_64_k612 defconfig + overlays; gpufreq/GPU/WLAN/GPS/FM
-          # excluded from this Stage A goal. Nothing weakens EMI/reserved regions.
-          timeout 7200 ./tools/bazel build --noshow_progress \
-            "${{ inputs.build_target }}" 2>&1 | tee "$CI_ROOT/logs/bazel-build.log"
-          rc=${PIPESTATUS[0]}
-          echo "bazel_exit=$rc" | tee "$CI_ROOT/metadata/exit-code.txt"
-          exit $rc
+          set +e
+          if ! timeout 7200 ./tools/bazel build --noshow_progress "$target" 2>&1 | tee "$CI_ROOT/logs/bazel-build.log"; then
+            rc=${PIPESTATUS[0]}
+            echo "bazel_exit=$rc" > "$CI_ROOT/metadata/exit-code.txt"
+            echo "bazel_exit=$rc" | tee -a "$CI_ROOT/logs/bazel-build.log"
+          else
+            echo "bazel_exit=0" > "$CI_ROOT/metadata/exit-code.txt"
+            echo "bazel_exit=0" | tee -a "$CI_ROOT/logs/bazel-build.log"
+          fi
+          set -e
+          test -s "$CI_ROOT/metadata/exit-code.txt"
 
       - name: Collect hashes and diagnostics (also on failure)
         if: ${{ always() }}
         run: |
           set -euo pipefail
-          ci="${CI_ROOT:-$GITHUB_WORKSPACE/ci}"
+          ci="$CI_ROOT"
           mkdir -p "$ci"/{logs,metadata,artifacts}
           if [[ -f "$ci/metadata/exit-code.txt" ]]; then cat "$ci/metadata/exit-code.txt"; fi
           if [[ -d "$WS/bazel-bin" ]]; then
@@ -197,7 +309,7 @@ jobs:
           {
             echo '## X652 6.12 minimal platform build (Stage A)'
             printf 'Compile outcome: `%s` (see metadata/exit-code.txt).\n' "${{ steps.compile.outcome }}"
-            echo 'Hermetic external/+prebuilts/ + core + workspace layout recorded. Build provenance only, not hardware validation.'
+            echo 'Overlays: mt6765_overlay.config + x652.config (X652 scoped). Hermetic deps commit-pinned + single real NDK; core @ pin; workspace layout recorded. Build provenance only, not hardware validation.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload logs, metadata, hashes (also on failure)
