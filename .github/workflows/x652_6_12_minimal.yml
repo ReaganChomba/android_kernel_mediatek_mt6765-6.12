@@ -14,7 +14,7 @@ on:
         required: true
         default: f9211ef4472fbebd7b5676947356400b4bc39f0c
       build_mode:
-        description: full = full mgk_64_k612 customer_modules_install closure (default); minimal = mgk_64_k612.user kernel + common user modules (verified smaller target)
+        description: 'full = full mgk_64_k612 customer_modules_install closure (default); minimal = mgk_64_k612.user, a SMALLER OUTPUT target (kernel + common user modules) that STILL USES the full mgk_64_k612 platform config. A config-level minimal module graph is NOT implemented and remains documented work (no module-exclusion claims).'
         type: choice
         required: false
         default: full
@@ -132,29 +132,29 @@ jobs:
           cfg_dir="$WS/kernel_device_modules-6.12/kernel/configs"
           mkdir -p "$cfg_dir"
           cat > "$cfg_dir/x652.config" <<'X652CFG'
-# X652 (Infinix, MT6765) Linux 6.12 config fragment (Stage A minimal compile).
-#
-# Applied by merge_config.sh -m -r ON TOP of mgk_64_k612_defconfig plus
-# mt6765_overlay.config (DEFCONFIG_OVERLAYS="mt6765_overlay.config x652.config").
-# ASCII-only, merge_config-compatible Kconfig fragment syntax.
-#
-# Secure-world (TEE) disposition for the minimal compile:
-# - The working 4.9 X652 firmware/secure world is Microtrust/Soter280
-#   (established board evidence). This 6.12 platform source ships the
-#   TRUSTONIC (drivers/tee/gud/600) and TEEI 515 (drivers/tee/teei/515)
-#   providers, which are NOT the X652 secure world contract.
-# - We deliberately do NOT enable a Microtrust driver and do NOT claim
-#   Microtrust280 compatibility: a config/version-string change is not an
-#   implementation. The Microtrust/Soter280 6.12 port remains an explicit
-#   blocker (see config_migration_audit.md / port_status.md).
-# - These symbols are defined (=m) in mgk_64_k612_defconfig. Unsetting them
-#   here keeps the minimal compile out of unported secure-world code paths.
-#
-# CONFIG_TRUSTONIC_TEE_SUPPORT is not set
-# CONFIG_TRUSTONIC_TRUSTED_UI is not set
-# CONFIG_MICROTRUST_TEE_SUPPORT is not set
-# CONFIG_TEE_PERF_SUPPORT is not set
-X652CFG
+          # X652 (Infinix, MT6765) Linux 6.12 config fragment (Stage A minimal compile).
+          #
+          # Applied by merge_config.sh -m -r ON TOP of mgk_64_k612_defconfig plus
+          # mt6765_overlay.config (DEFCONFIG_OVERLAYS="mt6765_overlay.config x652.config").
+          # ASCII-only, merge_config-compatible Kconfig fragment syntax.
+          #
+          # Secure-world (TEE) disposition for the minimal compile:
+          # - The working 4.9 X652 firmware/secure world is Microtrust/Soter280
+          #   (established board evidence). This 6.12 platform source ships the
+          #   TRUSTONIC (drivers/tee/gud/600) and TEEI 515 (drivers/tee/teei/515)
+          #   providers, which are NOT the X652 secure world contract.
+          # - We deliberately do NOT enable a Microtrust driver and do NOT claim
+          #   Microtrust280 compatibility: a config/version-string change is not an
+          #   implementation. The Microtrust/Soter280 6.12 port remains an explicit
+          #   blocker (see config_migration_audit.md / port_status.md).
+          # - These symbols are defined (=m) in mgk_64_k612_defconfig. Unsetting them
+          #   here keeps the minimal compile out of unported secure-world code paths.
+          #
+          # CONFIG_TRUSTONIC_TEE_SUPPORT is not set
+          # CONFIG_TRUSTONIC_TRUSTED_UI is not set
+          # CONFIG_MICROTRUST_TEE_SUPPORT is not set
+          # CONFIG_TEE_PERF_SUPPORT is not set
+          X652CFG
           python3 -c "import sys;d=open('$cfg_dir/x652.config','rb').read();d.decode('ascii');print('x652.config ASCII OK,',len(d),'bytes')"
           sha256sum "$cfg_dir/x652.config" | tee "$CI_ROOT/metadata/x652-config.sha256"
           ls -l "$cfg_dir/x652.config"
@@ -191,18 +191,20 @@ X652CFG
           dl prebuilts/build-tools platform/prebuilts/build-tools 07d9f1ce91469a888dd091aac1589f7e2b2f8d90
           echo 'Hermetic external/ + build-tools fetched at commit pins; hashes recorded.'
 
-      - name: Provision real NDK into prebuilts/ndk-r27 (single NDK, r27-first)
+      - name: Provision real NDK r27c into prebuilts/ndk-r27 (single real r27 NDK)
         # mgk.MODULE.bazel prebuilt_ndk path_candidates = ["prebuilts/ndk-r27","prebuilts/ndk-r26"]
-        # (r27 wins). This stages ONE real NDK (android-ndk-r26d-linux.zip, dl.google.com,
-        # sha256 recorded) so that
+        # with r27 as path_candidates[0] (r27 wins). We stage a REAL current r27
+        # NDK (android-ndk-r27c-linux.zip from dl.google.com, sha256 recorded) so
         #   $WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/...
-        # exists as required by build/kernel/kleaf/ndk.BUILD.
+        # exists as required by build/kernel/kleaf/ndk.BUILD, and r27 is genuinely
+        # the selected candidate (not a stubbed r27 directory holding r26).
         # Fixes: previous double-fetch of platform/prebuilts/ndk master (no such
-        # upstream layout) into r27/r26 and no real NDK layout.
+        # upstream layout) into r27/r26 and no real NDK layout; and the prior
+        # label mismatch of an r26 NDK being staged under ndk-r27 (fixed).
         run: |
           set -euo pipefail
-          ndk_zip_url="https://dl.google.com/android/repository/android-ndk-r26d-linux.zip"
-          ndk_zip="$CI_ROOT/toolchains/android-ndk-r26d-linux.zip"
+          ndk_zip_url="https://dl.google.com/android/repository/android-ndk-r27c-linux.zip"
+          ndk_zip="$CI_ROOT/toolchains/android-ndk-r27c-linux.zip"
           ndk_stage="$CI_ROOT/toolchains/ndk-extract"
           ndk_cfg="$CI_ROOT/metadata/ndk.txt"
           if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
@@ -216,7 +218,7 @@ X652CFG
           fi
           rm -rf "$ndk_stage" && mkdir -p "$ndk_stage"
           unzip -q "$ndk_zip" -d "$ndk_stage"
-          # NDK zip extracts a top-level android-ndk-r26d/ dir; only the
+          # NDK r27c zip extracts a top-level android-ndk-r27c/ dir; only the
           # toolchains/llvm/prebuilt path is consumed by ndk.BUILD.
           src=$(find "$ndk_stage" -type d -path '*/toolchains/llvm/prebuilt/linux-x86_64' | head -n1)
           if [[ -z "$src" ]]; then
@@ -228,7 +230,7 @@ X652CFG
           cp -a "$src" "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64"
           rm -rf "$ndk_stage"
           test -d "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr" \
-            && echo "NDK sysroot staged OK at prebuilts/ndk-r27"
+            && echo "NDK r27c sysroot staged OK at prebuilts/ndk-r27"
           ls -d "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/"* 2>/dev/null | head -10 \
             | tee "$CI_ROOT/metadata/ndk.txt"
 
@@ -245,14 +247,16 @@ X652CFG
       - name: Build mgk_64_k612 closure (full customer install OR minimal mgk_64_k612.user; recorded outcome)
         # full (default) = //kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user,
         # the verified modules_install target covering the whole mgk_64_k612 closure
-        # (MTK kleaf modules + in/out-of-tree device modules + user device modules
-        # + fsync2 licenses). This is the full-closure experiment, not a claimed
-        # trimmed "minimal subsystem subset".
-        # minimal = //kernel_device_modules-6.12:mgk_64_k612.user, the device-tree
-        # kernel_build (outs=[".config"], module_implicit_outs=common_user_modules) -
-        # a genuinely scoped smaller kernel+common-user-modules target.
+        # (independent MTK kleaf modules + in/out-of-tree device modules + user device
+        # modules + fsync2 licenses). NOT a trimmed "minimal closure subset" claim.
+        # minimal = //kernel_device_modules-6.12:mgk_64_k612.user, a SMALLER OUTPUT
+        # target: the device-tree kernel_build (outs=[".config"],
+        # module_implicit_outs=common_user_modules) producing kernel + common user
+        # modules. It STILL USES the full mgk_64_k612 platform config; a config-level
+        # minimal module graph is NOT implemented and is documented remaining work.
+        # Neither mode excludes or trims modules/configuration.
         # Either may fail at provisioning/config/compile; that is recorded Stage-A
-        # evidence, not a compile claim. Exit code is captured reliably below.
+        # evidence, not a compile claim. Exit code is captured AND propagated below.
         id: compile
         run: |
           set -euo pipefail
@@ -275,6 +279,12 @@ X652CFG
           fi
           set -e
           test -s "$CI_ROOT/metadata/exit-code.txt"
+          # Propagate the recorded bazel exit code so a Kernel/compile failure
+          # actually fails the job (a recorded-but-ignored exit would let the job
+          # succeed despite failure). The always() Collect/Upload steps still run.
+          rc=$(awk -F= '/^bazel_exit=/{print $2}' "$CI_ROOT/metadata/exit-code.txt")
+          echo "compile step exiting with recorded bazel_exit=$rc" | tee -a "$CI_ROOT/logs/bazel-build.log"
+          exit "$rc"
 
       - name: Collect hashes and diagnostics (also on failure)
         if: ${{ always() }}
