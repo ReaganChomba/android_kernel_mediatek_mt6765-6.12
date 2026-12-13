@@ -123,6 +123,11 @@
       "path": "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8",
       "project": "platform/prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8",
       "commit": "81777ac458f7a91041c810dff65d1cdf3f41d790"
+    },
+    {
+      "path": "external/bazelbuild-bazel-central-registry",
+      "project": "platform/external/bazelbuild-bazel-central-registry",
+      "commit": "5fbb731d1654da0cc0a51b6c4dc213ef69a30b9d"
     }
   ],
   "ndk": {

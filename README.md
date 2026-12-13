@@ -30,6 +30,12 @@ SHA256 is from captured run 49087991711. Other archives are Git-commit
 addressed and their downloaded SHA256 is recorded; recording that digest is
 not an independent authenticity check.
 
+Run 49114773014 passed complete provisioning/preflight, then identified a
+missing local Bazel registry during repository mapping. The manifest now pins
+`external/bazelbuild-bazel-central-registry` (the pinned Kleaf bazelrc explicitly
+selects this file registry). Root development dependencies such as Stardoc are
+ignored for kernel builds; this excludes documentation generators, not drivers.
+
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even
 when compilation is never reached. Logs, resolved config and available image,

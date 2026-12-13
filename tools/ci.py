@@ -190,6 +190,7 @@ def preflight():
         "prebuilts/clang-tools/linux-x86/bin/bindgen",
         "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/BUILD.bazel",
         "prebuilts/ndk-r27/source.properties",
+        "external/bazelbuild-bazel-central-registry/bazel_registry.json",
     ]
     required += [str(Path(a["path"]) / "MODULE.bazel") for a in MANIFEST["archives"]
                  if "bazel" in a["path"] or a["path"] == "external/python/absl-py"]
@@ -223,12 +224,14 @@ def preflight():
 
 
 def bazel(args, log):
-    return run(["./tools/bazel"] + args, cwd=WS, log=CI / "logs" / log,
+    # Root development dependencies (Stardoc/Maven) are for documentation,
+    # not kernel compilation. Retain all non-dev module dependencies.
+    return run(["./tools/bazel", args[0], "--ignore_dev_dependency"] + args[1:], cwd=WS, log=CI / "logs" / log,
                timeout=7200)
 
 
 def query_files(target):
-    proc = subprocess.run(["./tools/bazel", "cquery", target, "--output=files"],
+    proc = subprocess.run(["./tools/bazel", "cquery", "--ignore_dev_dependency", target, "--output=files"],
                           cwd=WS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, timeout=600)
     (META / (target.rsplit(":", 1)[-1] + ".cquery.stderr")).write_text(proc.stderr)

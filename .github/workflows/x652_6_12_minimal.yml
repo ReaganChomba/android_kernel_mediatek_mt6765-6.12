@@ -78,6 +78,7 @@ jobs:
       with:
         path: ci/downloads
         key: x652-linux-x86_64-layout7-${{ hashFiles('integration/manifests/bootstrap.json') }}
+        restore-keys: x652-linux-x86_64-layout7-
     - name: Provision complete pinned toolchain input set
       run: python3 "$INTEGRATION/tools/ci.py" provision
     - name: Save downloaded inputs before build gates
