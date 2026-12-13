@@ -145,6 +145,7 @@
     "bootstrap": "//kernel_device_modules-6.12:mgk_64_k612.user",
     "full_experiment": "//kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user"
   },
-  "config_target": "//kernel_device_modules-6.12:mgk_64_k612_kernel_aarch64.user_config",
+  "config_target": "//kernel_device_modules-6.12:mgk_64_k612.user_config",
+  "base_config_target": "//kernel_device_modules-6.12:mgk_64_k612_kernel_aarch64.user_config",
   "base_target": "//kernel_device_modules-6.12:mgk_64_k612_kernel_aarch64.user"
 }

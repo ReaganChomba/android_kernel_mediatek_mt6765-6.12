@@ -55,6 +55,11 @@ class ConfigTests(unittest.TestCase):
         bad = ci.assert_config(self.valid_config().replace("CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", ""))
         self.assertIn("CONFIG_DEVICE_MODULES_PINCTRL_MT6765", bad)
 
+    def test_config_assertions_target_external_kconfig_not_pure_ack(self):
+        self.assertEqual(ci.MANIFEST["config_target"],
+                         "//kernel_device_modules-6.12:mgk_64_k612.user_config")
+        self.assertNotEqual(ci.MANIFEST["config_target"], ci.MANIFEST["base_config_target"])
+
     def test_exact_pins_and_rust_patch_release(self):
         paths = {}
         for item in ci.MANIFEST["archives"]:

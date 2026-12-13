@@ -89,3 +89,20 @@ bases `0x11002000/0x11003000`. This bootstrap does not modify DTS or reservation
 
 Local checks: `python -m unittest discover -s tools -p test_ci.py`.
 `tools/ci.py` refuses provisioning/build stages outside GitHub Actions.
+
+Run49123623064 passed target lookup and found a real configured-analysis API
+mismatch: ACK imports multi_abi_update, absent in OPPO Kleaf. The genuine AOSP
+rule and public export are backported under exact source/prefix/hash guards;
+see compat/kleaf/README.md for immutable provenance and interface assessment.
+The original ABI-update implementation is preserved. This does not execute an
+ABI update, disable ABI checks or establish KMI compatibility. Fourteen local
+policy regression tests pass; run49127438088 tests the framework adaptation.
+
+Run49127438088 passed configured analysis and built the base ACK configuration.
+It then caught a CI assertion-target error: MGK deliberately gives the user
+base kernel a pure ACK config (ack_build=ack, kconfig_ext=None); MT6765 module
+symbols belong to mgk_64_k612.user_config, which loads Kconfig.ext and merges
+gki_defconfig, mgk_64_k612_defconfig, mt6765_overlay, x652 and sign fragments.
+The gate now builds and archives both configurations, checks core frameworks in
+the base and keeps the original strict platform/unported-provider checks on the
+device config. It does not force MTK module symbols into the pure ACK config.

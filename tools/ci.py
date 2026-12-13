@@ -368,9 +368,7 @@ def analyze():
     bazel(["build", "--nobuild", target], "analysis.log")
 
 
-def configuration():
-    target = MANIFEST["config_target"]
-    bazel(["build", "--jobs=2", target], "config.log")
+def resolved_config(target):
     candidates = []
     for path in query_files(target):
         if path.is_dir():
@@ -379,10 +377,31 @@ def configuration():
             candidates.append(path)
     if len(candidates) != 1:
         raise RuntimeError("Expected one resolved .config, got: " + str(candidates))
-    resolved = candidates[0].read_text()
+    return candidates[0].read_text()
+
+
+def configuration():
+    target = MANIFEST["config_target"]
+    base_target = MANIFEST["base_config_target"]
+    bazel(["build", "--jobs=2", base_target, target], "config.log")
+    resolved = resolved_config(target)
+    base = resolved_config(base_target)
     (META / "resolved.config").write_text(resolved)
+    (META / "base-resolved.config").write_text(base)
     bad = assert_config(resolved)
-    write_json(META / "config-assertions.json", {"mismatches": bad, "passed": not bad})
+    base_values = config_values(base)
+    core_required = ["CONFIG_ARM64", "CONFIG_MODULES", "CONFIG_OF", "CONFIG_PINCTRL",
+                     "CONFIG_REGULATOR", "CONFIG_USB"]
+    base_bad = {key: {"expected": "y", "actual": base_values.get(key, "n")}
+                for key in core_required if base_values.get(key) != "y"}
+    write_json(META / "config-assertions.json", {
+        "config_target": target, "base_config_target": base_target,
+        "mismatches": bad, "base_mismatches": base_bad, "passed": not bad and not base_bad})
+    for name in ["mt6765_overlay.config", "x652.config", "sign.config"]:
+        path = WS / DM / "kernel/configs" / name
+        shutil.copyfile(path, META / name)
+    if base_bad:
+        raise RuntimeError("Base configuration lacks required core frameworks: " + str(base_bad))
     if bad:
         raise RuntimeError("Resolved configuration differs from Stage A policy: " + str(bad))
 
