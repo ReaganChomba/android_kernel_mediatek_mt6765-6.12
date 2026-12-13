@@ -55,6 +55,16 @@ or custom packaging rule is introduced.
 
 The workflow, tools, manifests and configs must be used from the same commit.
 
+Run49119420657 reached MT6765 module selection and found obsolete cleanup calls
+against entries absent from current tables. `manifests/selection-repairs.json`
+records 93 exact source calls, their normalized source digest and scope. The
+repair removes only those proven dead operations; it does not tolerate arbitrary
+future missing entries. A strict source-level fixture using actual ACK/MGK lists
+succeeds after repair, with every exported list/dictionary equal to the baseline
+idempotent-exclusion model. This is not proof of driver registration ownership
+or hardware readiness. `tools/model_selection.py` supplies the reproducible fixture.
+The literal-load preflight also checks imports before Bazel analysis.
+
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even
 when compilation is never reached. Logs, resolved config and available image,

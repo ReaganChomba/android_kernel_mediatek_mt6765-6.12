@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pinned X652 CI bootstrap. Kernel/tool execution is confined to Actions."""
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -136,6 +137,20 @@ def selection_patch(text):
     return patch, names
 
 
+def repair_selection(text, policy=None):
+    if policy is None:
+        policy = json.loads((SOURCE / "manifests/selection-repairs.json").read_text())
+    if hashlib.sha256(text.encode()).hexdigest() != policy["source_text_sha256_lf"]:
+        raise RuntimeError("Selection source changed; re-audit before applying cleanup repairs")
+    lines = text.splitlines(keepends=True)
+    for item in policy["repairs"]:
+        index = item["line"] - 1
+        if lines[index].rstrip("\n") != item["source_call"]:
+            raise RuntimeError("Selection repair no longer matches its audited source call")
+        lines[index] = "        # X652: obsolete absent-entry cleanup; see selection-repairs.json.\n"
+    return "".join(lines)
+
+
 def source_patch():
     package = WS / DM
     shutil.copyfile(SOURCE / "configs/x652.config", package / "kernel/configs/x652.config")
@@ -146,7 +161,10 @@ def source_patch():
             marker.unlink()
     write_json(META / "platform-markers.json", {"kept": "mt6765", "removed": removed})
     path = package / "kernel/kleaf/mgk_64.bzl"
-    text = path.read_text()
+    if " ".join(os.environ["DEFCONFIG_OVERLAYS"].split()) != "mt6765_overlay.config x652.config":
+        raise RuntimeError("The audited selection repair is scoped to the exact X652 overlay pair")
+    text = repair_selection(path.read_text(encoding="utf-8"))
+    shutil.copyfile(SOURCE / "manifests/selection-repairs.json", META / "selection-repairs.json")
     patch, names = selection_patch(text)
     path.write_text(text + patch)
     module = WS / "build/bazel_mgk_rules/bzlmod/mgk.MODULE.bazel"
@@ -194,6 +212,44 @@ def assert_config(text):
     return bad
 
 
+def audit_loads(workspace):
+    """Find missing literal imports without evaluating or compiling Starlark."""
+    queue = [(DM, "BUILD.bazel")]
+    seen, missing, external, unchecked = set(), [], set(), []
+    while queue:
+        package, name = queue.pop()
+        if (package, name) in seen:
+            continue
+        seen.add((package, name))
+        path = workspace / package / name
+        if not path.is_file():
+            missing.append(str(path.relative_to(workspace)))
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            # Starlark is not Python: report unsupported syntax, leave real
+            # language validation to Bazel rather than inventing a rewrite.
+            unchecked.append(str(path.relative_to(workspace)))
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or node.func.id != "load":
+                continue
+            if not node.args or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[0].value, str):
+                continue
+            label = node.args[0].value
+            if label.startswith("@//"):
+                label = label[1:]
+            if label.startswith("@"):
+                external.add(label.split("//", 1)[0])
+            elif label.startswith("//") and ":" in label:
+                queue.append(tuple(label[2:].split(":", 1)))
+            elif label.startswith(":"):
+                queue.append((package, label[1:]))
+    return {"examined_files": len(seen), "missing": missing,
+            "external_repositories": sorted(external), "syntax_unchecked": unchecked}
+
+
 def preflight():
     missing = []
     required = [
@@ -229,6 +285,9 @@ def preflight():
     for rel in re.findall(r'path\s*=\s*"(external/[^\"]+)"', root.read_text()):
         if not (WS / rel / "MODULE.bazel").exists() and not (WS / rel).exists():
             missing.append("repository:" + rel)
+    closure = audit_loads(WS)
+    write_json(META / "literal-load-closure.json", closure)
+    missing += ["load:" + path for path in closure["missing"]]
     write_json(META / "preflight.json", {"missing": missing, "checked_paths": required})
     if missing:
         raise RuntimeError("Missing inputs:\n" + "\n".join(missing))

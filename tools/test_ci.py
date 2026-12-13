@@ -1,5 +1,6 @@
 """Source-level regression checks; no kernel build or tool installation."""
 import importlib.util
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -70,6 +71,25 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn('name = "stardoc"', result)
         with self.assertRaises(RuntimeError):
             ci.documentation_scope(override)
+
+    def test_load_audit_ignores_documentation_examples_and_finds_real_missing_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = root / ci.DM
+            package.mkdir()
+            (package / "BUILD.bazel").write_text('"""load("//fake:example.bzl")"""\nload(":real.bzl", "x")\n')
+            result = ci.audit_loads(root)
+            self.assertEqual(result["missing"], [str(Path(ci.DM) / "real.bzl")])
+
+    def test_selection_repair_requires_exact_audited_source(self):
+        source = 'live_registration = []\n        obsolete.pop("missing")\n'
+        policy = {"source_text_sha256_lf": hashlib.sha256(source.encode()).hexdigest(),
+                  "repairs": [{"line": 2, "source_call": '        obsolete.pop("missing")'}]}
+        fixed = ci.repair_selection(source, policy)
+        self.assertIn('live_registration = []', fixed)
+        self.assertNotIn('obsolete.pop(', fixed)
+        with self.assertRaises(RuntimeError):
+            ci.repair_selection(source + "changed\n", policy)
 
 
 if __name__ == "__main__":
