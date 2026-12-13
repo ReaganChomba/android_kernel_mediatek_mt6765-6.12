@@ -47,6 +47,14 @@ restores local overrides, rather than replacing its framework implementation.
 Root version declarations are preserved. No yanked-version allowance, download
 permission bypass or dependency-check bypass is enabled.
 
+Run49118798953 reached MGK rule loading and identified missing
+`build/bazel_common_rules/dist:dist.bzl`. The manifest provisions
+`platform/build/bazel_common_rules` at b1a2840c. Its copy_to_dist_dir signature
+and internal embedded_exec dependency match the caller; no replacement stub
+or custom packaging rule is introduced.
+
+The workflow, tools, manifests and configs must be used from the same commit.
+
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even
 when compilation is never reached. Logs, resolved config and available image,

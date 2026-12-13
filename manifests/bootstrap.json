@@ -128,6 +128,12 @@
       "path": "external/bazelbuild-bazel-central-registry",
       "project": "platform/external/bazelbuild-bazel-central-registry",
       "commit": "5fbb731d1654da0cc0a51b6c4dc213ef69a30b9d"
+    },
+    {
+      "path": "build/bazel_common_rules",
+      "project": "platform/build/bazel_common_rules",
+      "commit": "b1a2840cb13746f94e4c88e7e28d308f51f87804",
+      "reason": "MGK loads copy_to_dist_dir; verified signature and embedded_exec dependency in this project"
     }
   ],
   "ndk": {

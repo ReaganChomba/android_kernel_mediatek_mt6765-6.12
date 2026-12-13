@@ -207,9 +207,11 @@ def preflight():
         "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/BUILD.bazel",
         "prebuilts/ndk-r27/source.properties",
         "external/bazelbuild-bazel-central-registry/bazel_registry.json",
+        "build/bazel_common_rules/dist/dist.bzl",
     ]
     required += [str(Path(a["path"]) / "MODULE.bazel") for a in MANIFEST["archives"]
-                 if "bazel" in a["path"] or a["path"] == "external/python/absl-py"]
+                 if a["path"].startswith("external/") and
+                 ("bazel" in a["path"] or a["path"] == "external/python/absl-py")]
     sysroot = "prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
     for triple in ["aarch64-linux-android", "arm-linux-androideabi", "x86_64-linux-android"]:
         for name in ["libc.a", "libdl.a", "libm.a"]:
