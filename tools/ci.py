@@ -166,8 +166,33 @@ def reconcile_common_module_ownership(text, modules):
     return text
 
 
+def kleaf_api_compat(abi_text, public_text, upstream_text, policy):
+    """Backport the real AOSP multi-ABI rule without altering the older rule."""
+    for name, text in [("abi", abi_text), ("public", public_text), ("upstream", upstream_text)]:
+        if hashlib.sha256(text.encode()).hexdigest() != policy[name + "_sha256_lf"]:
+            raise RuntimeError("Kleaf API source changed: " + name)
+    if not upstream_text.startswith(abi_text):
+        raise RuntimeError("Upstream ABI implementation no longer extends the selected implementation")
+    anchor = policy["export_anchor"]
+    if public_text.count(anchor) != 1 or "multi_abi_update" in public_text:
+        raise RuntimeError("Unexpected Kleaf public API layout")
+    public_text = public_text.replace(anchor, policy["import_line"] + "\n" + anchor)
+    public_text += "\n# AOSP multi-ABI update API required by the pinned ACK BUILD.bazel.\n"
+    public_text += "multi_abi_update = _multi_abi_update\n"
+    return upstream_text, public_text
+
+
 def source_patch():
     package = WS / DM
+    api_policy = json.loads((SOURCE / "manifests/kleaf-api-compat.json").read_text())
+    abi_path = WS / "build/kernel/kleaf/impl/abi/abi_update.bzl"
+    public_path = WS / "build/kernel/kleaf/kernel.bzl"
+    abi_text, public_text = kleaf_api_compat(
+        abi_path.read_text(encoding="utf-8"), public_path.read_text(encoding="utf-8"),
+        (SOURCE / "compat/kleaf/abi_update.bzl").read_text(encoding="utf-8"), api_policy)
+    abi_path.write_text(abi_text)
+    public_path.write_text(public_text)
+    write_json(META / "kleaf-api-compat.json", api_policy)
     shutil.copyfile(SOURCE / "configs/x652.config", package / "kernel/configs/x652.config")
     removed = []
     for marker in package.glob("*/mgk.enabled"):

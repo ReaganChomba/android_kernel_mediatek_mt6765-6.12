@@ -1,6 +1,7 @@
 """Source-level regression checks; no kernel build or tool installation."""
 import importlib.util
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,33 @@ spec.loader.exec_module(ci)
 
 
 class ConfigTests(unittest.TestCase):
+    def api_fixture(self):
+        upstream = (ci.SOURCE / "compat/kleaf/abi_update.bzl").read_text()
+        base = upstream.split("\nSTGDIFF_CHANGE_CODE", 1)[0]
+        policy = json.loads((ci.SOURCE / "manifests/kleaf-api-compat.json").read_text())
+        public = policy["export_anchor"] + "\nkernel_abi = _kernel_abi\n"
+        policy["public_sha256_lf"] = hashlib.sha256(public.encode()).hexdigest()
+        return base, public, upstream, policy
+
+    def test_real_multi_abi_backport_preserves_existing_rule(self):
+        base, public, upstream, policy = self.api_fixture()
+        result, exports = ci.kleaf_api_compat(base, public, upstream, policy)
+        self.assertTrue(result.startswith(base))
+        self.assertIn("def _multi_abi_update_impl(ctx):", result)
+        self.assertIn('target[DefaultInfo].files_to_run.executable.short_path', result)
+        self.assertIn('STGDIFF_CHANGE_CODE = 4', result)
+        self.assertIn('multi_abi_update = _multi_abi_update', exports)
+        self.assertIn('kernel_abi = _kernel_abi', exports)
+
+    def test_api_backport_rejects_framework_drift_and_unrelated_replacement(self):
+        base, public, upstream, policy = self.api_fixture()
+        with self.assertRaises(RuntimeError):
+            ci.kleaf_api_compat(base + "# drift\n", public, upstream, policy)
+        changed = "# changed old rule\n" + upstream
+        policy["upstream_sha256_lf"] = hashlib.sha256(changed.encode()).hexdigest()
+        with self.assertRaises(RuntimeError):
+            ci.kleaf_api_compat(base, public, changed, policy)
+
     def valid_config(self):
         return (ci.SOURCE / "configs/x652.config").read_text() + "\n" + "\n".join([
             "CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", "CONFIG_DEVICE_MODULES_REGULATOR_MT6357=m",
