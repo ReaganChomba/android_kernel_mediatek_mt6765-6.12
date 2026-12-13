@@ -33,8 +33,10 @@ not an independent authenticity check.
 Run 49114773014 passed complete provisioning/preflight, then identified a
 missing local Bazel registry during repository mapping. The manifest now pins
 `external/bazelbuild-bazel-central-registry` (the pinned Kleaf bazelrc explicitly
-selects this file registry). Root development dependencies such as Stardoc are
-ignored for kernel builds; this excludes documentation generators, not drivers.
+selects this file registry). Only the root Stardoc declaration is removed for
+kernel builds; this excludes a documentation generator, not drivers. Do not use
+`--ignore_dev_dependency`: in this mode it also ignores local overrides, as
+demonstrated by run49117539820 trying to download already provisioned modules.
 
 Run 49116572183 reached module resolution, which rejected the withdrawn
 rules_cc0.1.0 requirement. The manifest selects official rules_cc0.1.1, commit

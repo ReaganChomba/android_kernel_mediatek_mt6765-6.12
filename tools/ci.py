@@ -170,6 +170,14 @@ def source_patch():
         if text.count(old) != 1:
             raise RuntimeError("Pinned MODULE declaration changed: " + old)
         text = text.replace(old, new)
+    # --ignore_dev_dependency also ignores root overrides in this Bazel mode.
+    # Remove only the unused documentation dependency; retain local overrides.
+    text, count = re.subn(
+        r'bazel_dep\(\s*name = "stardoc",\s*version = "0.7.2",\s*'
+        r'dev_dependency = True,\s*repo_name = "io_bazel_stardoc",\s*\)\s*',
+        '# X652 bootstrap omits the unused root Stardoc documentation dependency.\n', text)
+    if count != 1:
+        raise RuntimeError("Expected exactly one root Stardoc documentation declaration")
     module.write_text(text)
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
                "reason": "Microtrust280 and target GPU port not implemented; no donor substitution"})
@@ -246,14 +254,12 @@ def preflight():
 
 
 def bazel(args, log):
-    # Root development dependencies (Stardoc/Maven) are for documentation,
-    # not kernel compilation. Retain all non-dev module dependencies.
-    return run(["./tools/bazel", args[0], "--ignore_dev_dependency"] + args[1:], cwd=WS, log=CI / "logs" / log,
+    return run(["./tools/bazel"] + args, cwd=WS, log=CI / "logs" / log,
                timeout=7200)
 
 
 def query_files(target):
-    proc = subprocess.run(["./tools/bazel", "cquery", "--ignore_dev_dependency", target, "--output=files"],
+    proc = subprocess.run(["./tools/bazel", "cquery", target, "--output=files"],
                           cwd=WS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, timeout=600)
     (META / (target.rsplit(":", 1)[-1] + ".cquery.stderr")).write_text(proc.stderr)
