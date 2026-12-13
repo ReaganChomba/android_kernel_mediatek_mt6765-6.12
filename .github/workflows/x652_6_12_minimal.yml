@@ -85,15 +85,19 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Check out core into kernel-6.12 (ACK android16-6.12 @ pin)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: android.googlesource.com/kernel/common
-          ref: ${{ inputs.core_ref }}
-          token: ${{ secrets.KERNEL_SOURCE_TOKEN || github.token }}
-          path: repo/kernel-6.12
-          fetch-depth: 1
-          persist-credentials: false
+      - name: Check out core into kernel-6.12 (ACK android16-6.12 @ pin, git fetch)
+        # actions/checkout only accepts {owner}/{repo}; AOSP is a non-GitHub host so
+        # clone the pinned commit with plain git (fetch by SHA). Matches proven 4.9
+        # CI pattern of downloading from android.googlesource.com.
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPO"
+          git init -q "$CORE"
+          git -C "$CORE" remote add origin "$AOSP_GITILES/kernel/common"
+          git -C "$CORE" fetch --depth 1 origin "${{ inputs.core_ref }}"
+          git -C "$CORE" checkout -q FETCH_HEAD
+          git -C "$CORE" rev-parse HEAD > "$CI_ROOT/metadata/core-head.txt"
+          test -s "$CORE/Makefile" && echo "core Makefile present; HEAD=$(cat $CI_ROOT/metadata/core-head.txt)"
 
       - name: Record workspace symlink integrity (proof of layout)
         run: |
