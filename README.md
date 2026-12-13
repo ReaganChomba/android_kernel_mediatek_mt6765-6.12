@@ -38,12 +38,14 @@ kernel builds; this excludes a documentation generator, not drivers. Do not use
 `--ignore_dev_dependency`: in this mode it also ignores local overrides, as
 demonstrated by run49117539820 trying to download already provisioned modules.
 
-Run 49116572183 reached module resolution, which rejected the withdrawn
-rules_cc0.1.0 requirement. The manifest selects official rules_cc0.1.1, commit
-a1162270, using the release archive digest published by the Bazel Central
-Registry. It applies the registry's MODULE version annotation and aligns the
-MGK requirement to 0.1.1. The rules_python requirement is aligned to the observed
-0.40.0 graph. No yanked-version or dependency-check bypass is enabled.
+Run 49116572183 rejected a registry rules_cc0.1.0 requirement while local
+overrides were disabled. A subsequent experiment selected official 0.1.1;
+source comparison showed that upstream release eagerly loads protobuf whereas
+the selected Android fork intentionally uses a native-compatibility redirection.
+The current manifest therefore retains the original pinned Android fork and
+restores local overrides, rather than replacing its framework implementation.
+Root version declarations are preserved. No yanked-version allowance, download
+permission bypass or dependency-check bypass is enabled.
 
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even

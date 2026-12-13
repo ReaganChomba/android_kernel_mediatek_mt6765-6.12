@@ -90,26 +90,13 @@ def provision():
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("An immutable source commit is required")
         part = "/" + item["subpath"] if item.get("subpath") else ""
-        if item.get("url"):
-            url = item["url"]
-        else:
-            url = f"https://android.googlesource.com/{item['project']}/+archive/{commit}{part}.tar.gz"
-        archive = download(url, item.get("sha256"))
+        url = f"https://android.googlesource.com/{item['project']}/+archive/{commit}{part}.tar.gz"
+        archive = download(url)
         dest = WS / item["path"]
         check_scope(dest, WS)
         dest.mkdir(parents=True, exist_ok=True)
         # Gitiles subtree archives are already relative to the subtree root.
-        args = ["tar", "-xzf", archive, "-C", dest]
-        if item.get("strip_components"):
-            args += ["--strip-components=" + str(item["strip_components"])]
-        run(args)
-        if item.get("module_version"):
-            module = dest / "MODULE.bazel"
-            text = module.read_text()
-            old = 'version = "0.0.0"'
-            if text.count(old) != 1:
-                raise RuntimeError("Unexpected upstream MODULE version layout")
-            module.write_text(text.replace(old, 'version = "' + item["module_version"] + '"'))
+        run(["tar", "-xzf", archive, "-C", dest])
     item = MANIFEST["ndk"]
     archive = download(item["url"], item["sha256"])
     dest = WS / "prebuilts/ndk-r27"
@@ -164,25 +151,24 @@ def source_patch():
     path.write_text(text + patch)
     module = WS / "build/bazel_mgk_rules/bzlmod/mgk.MODULE.bazel"
     text = module.read_text()
-    # Align requested versions with the selected fix release and observed graph.
-    for old, new in [('version = "0.1.0"', 'version = "0.1.1"'),
-                     ('version = "0.37.0"', 'version = "0.40.0"')]:
-        if text.count(old) != 1:
-            raise RuntimeError("Pinned MODULE declaration changed: " + old)
-        text = text.replace(old, new)
     # --ignore_dev_dependency also ignores root overrides in this Bazel mode.
     # Remove only the unused documentation dependency; retain local overrides.
-    text, count = re.subn(
-        r'bazel_dep\(\s*name = "stardoc",\s*version = "0.7.2",\s*'
-        r'dev_dependency = True,\s*repo_name = "io_bazel_stardoc",\s*\)\s*',
-        '# X652 bootstrap omits the unused root Stardoc documentation dependency.\n', text)
-    if count != 1:
-        raise RuntimeError("Expected exactly one root Stardoc documentation declaration")
+    text = documentation_scope(text)
     module.write_text(text)
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
                "reason": "Microtrust280 and target GPU port not implemented; no donor substitution"})
     run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
         log=META / "source-adaptations.diff")
+
+
+def documentation_scope(text):
+    text, count = re.subn(
+        r'bazel_dep\(\s*name = "stardoc",\s*version = "0.7.2",\s*'
+        r'dev_dependency = True,\s*repo_name = "io_bazel_stardoc",?\s*\)\s*',
+        '# X652 bootstrap omits the unused root Stardoc documentation dependency.\n', text)
+    if count != 1:
+        raise RuntimeError("Expected exactly one root Stardoc documentation declaration")
+    return text
 
 
 def config_values(text):

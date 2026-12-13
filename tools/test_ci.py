@@ -62,6 +62,15 @@ class ConfigTests(unittest.TestCase):
         exec(patch, namespace)
         self.assertEqual(namespace["mgk_64_devices"], ["drivers/tee/gud/x.ko"])
 
+    def test_documentation_scope_preserves_pinned_local_overrides(self):
+        override = 'local_path_override(module_name = "rules_cc", path = "external/bazelbuild-rules_cc")'
+        text = 'bazel_dep(name = "stardoc", version = "0.7.2", dev_dependency = True, repo_name = "io_bazel_stardoc")\n' + override
+        result = ci.documentation_scope(text)
+        self.assertIn(override, result)
+        self.assertNotIn('name = "stardoc"', result)
+        with self.assertRaises(RuntimeError):
+            ci.documentation_scope(override)
+
 
 if __name__ == "__main__":
     unittest.main()
