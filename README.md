@@ -36,6 +36,13 @@ missing local Bazel registry during repository mapping. The manifest now pins
 selects this file registry). Root development dependencies such as Stardoc are
 ignored for kernel builds; this excludes documentation generators, not drivers.
 
+Run 49116572183 reached module resolution, which rejected the withdrawn
+rules_cc0.1.0 requirement. The manifest selects official rules_cc0.1.1, commit
+a1162270, using the release archive digest published by the Bazel Central
+Registry. It applies the registry's MODULE version annotation and aligns the
+MGK requirement to 0.1.1. The rules_python requirement is aligned to the observed
+0.40.0 graph. No yanked-version or dependency-check bypass is enabled.
+
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even
 when compilation is never reached. Logs, resolved config and available image,

@@ -68,8 +68,13 @@
     },
     {
       "path": "external/bazelbuild-rules_cc",
-      "project": "platform/external/bazelbuild-rules_cc",
-      "commit": "500b8a24ff8f346adbcfeefc08d6d47efbfbf3b7"
+      "url": "https://github.com/bazelbuild/rules_cc/releases/download/0.1.1/rules_cc-0.1.1.tar.gz",
+      "sha256": "712d77868b3152dd618c4d64faaddefcc5965f90f5de6e6dd1d5ddcd0be82d42",
+      "strip_components": 1,
+      "commit": "a1162270a0bb680190e8b4f3dab066f15a1ede6c",
+      "upstream": "https://github.com/bazelbuild/rules_cc",
+      "module_version": "0.1.1",
+      "reason": "BCR withdrew 0.1.0 for prematurely removed cc_proto_library; use the verified fix release"
     },
     {
       "path": "external/bazelbuild-rules_license",

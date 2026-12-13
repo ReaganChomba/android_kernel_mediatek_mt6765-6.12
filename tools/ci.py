@@ -86,17 +86,30 @@ def check_scope(path, root):
 
 def provision():
     for item in MANIFEST["archives"]:
-        project, commit = item["project"], item["commit"]
+        commit = item["commit"]
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise ValueError("An immutable source commit is required")
         part = "/" + item["subpath"] if item.get("subpath") else ""
-        url = f"https://android.googlesource.com/{project}/+archive/{commit}{part}.tar.gz"
-        archive = download(url)
+        if item.get("url"):
+            url = item["url"]
+        else:
+            url = f"https://android.googlesource.com/{item['project']}/+archive/{commit}{part}.tar.gz"
+        archive = download(url, item.get("sha256"))
         dest = WS / item["path"]
         check_scope(dest, WS)
         dest.mkdir(parents=True, exist_ok=True)
         # Gitiles subtree archives are already relative to the subtree root.
-        run(["tar", "-xzf", archive, "-C", dest])
+        args = ["tar", "-xzf", archive, "-C", dest]
+        if item.get("strip_components"):
+            args += ["--strip-components=" + str(item["strip_components"])]
+        run(args)
+        if item.get("module_version"):
+            module = dest / "MODULE.bazel"
+            text = module.read_text()
+            old = 'version = "0.0.0"'
+            if text.count(old) != 1:
+                raise RuntimeError("Unexpected upstream MODULE version layout")
+            module.write_text(text.replace(old, 'version = "' + item["module_version"] + '"'))
     item = MANIFEST["ndk"]
     archive = download(item["url"], item["sha256"])
     dest = WS / "prebuilts/ndk-r27"
@@ -149,6 +162,15 @@ def source_patch():
     text = path.read_text()
     patch, names = selection_patch(text)
     path.write_text(text + patch)
+    module = WS / "build/bazel_mgk_rules/bzlmod/mgk.MODULE.bazel"
+    text = module.read_text()
+    # Align requested versions with the selected fix release and observed graph.
+    for old, new in [('version = "0.1.0"', 'version = "0.1.1"'),
+                     ('version = "0.37.0"', 'version = "0.40.0"')]:
+        if text.count(old) != 1:
+            raise RuntimeError("Pinned MODULE declaration changed: " + old)
+        text = text.replace(old, new)
+    module.write_text(text)
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
                "reason": "Microtrust280 and target GPU port not implemented; no donor substitution"})
     run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
