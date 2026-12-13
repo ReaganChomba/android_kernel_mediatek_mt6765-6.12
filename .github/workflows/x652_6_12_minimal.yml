@@ -163,6 +163,10 @@ jobs:
         # Exact 40-char SHAs resolved ahead of time; each verified:
         #   https://android.googlesource.com/<project>/+archive/<sha>.tar.gz -> 200
         # pigz default branch is 'main' (master 404s) - pinning by SHA removes that.
+        # Group 2 appends the 9 bzlmod local_path_override repos declared in
+        # mgk.MODULE.bazel (external/python/absl-py, bazelbuild-rules_python, etc.).
+        # They are NOT checked into the OPPO repo (no .gitmodules), so there must be
+        # an external/<dir>/MODULE.bazel for each. Pins verified at design time.
         run: |
           set -euo pipefail
           dl() {
@@ -181,6 +185,7 @@ jobs:
               exit 1
             fi
           }
+          # Group 1: hermetic build-time tools (libcap et al.)
           dl external/libcap platform/external/libcap a72f6f4e97791a7f0a8e9a7f2dffbf26706956c5
           dl external/libcap-ng platform/external/libcap-ng 8dd5e09d5faf27a871e8654ddaa2d2af7c696578
           dl external/lz4 platform/external/lz4 f2a717445d3a8a1aaa5aeef1cb2e9a4bc739e9b1
@@ -189,50 +194,88 @@ jobs:
           dl external/zopfli platform/external/zopfli 99852d61990655f83827f98870fa90a687cadae2
           dl external/pigz platform/external/pigz 9bc9fa17d499ddde88b77820f6d063e16c0cdd42
           dl prebuilts/build-tools platform/prebuilts/build-tools 07d9f1ce91469a888dd091aac1589f7e2b2f8d90
-          echo 'Hermetic external/ + build-tools fetched at commit pins; hashes recorded.'
+          # Group 2: bzlmod local_path_override repos required by mgk.MODULE.bazel
+          dl external/python/absl-py platform/external/python/absl-py 5b421cafc7c99c63c8c5221f6d256dde1c27087b
+          dl external/bazel-contrib-bazel_features platform/external/bazel-contrib-bazel_features 428e27845412207011eb4081480a9b68cc95e029
+          dl external/bazel-skylib platform/external/bazel-skylib a14d5be09eb087a094d37fc735013e4aee15d6e2
+          dl external/bazelbuild-platforms platform/external/bazelbuild-platforms 678f26aa6d624b3f0ad3a6fd0411bd0e50e3630d
+          dl external/bazelbuild-rules_cc platform/external/bazelbuild-rules_cc 500b8a24ff8f346adbcfeefc08d6d47efbfbf3b7
+          dl external/bazelbuild-rules_license platform/external/bazelbuild-rules_license 5413b4bef5ac4ab2bfb64d9d0db31398890d6dcb
+          dl external/bazelbuild-rules_pkg platform/external/bazelbuild-rules_pkg 17c22cba3ac895605c81058587fd37e36170f741
+          dl external/bazelbuild-rules_python platform/external/bazelbuild-rules_python fc1a19922908f02b68b903ab8cd017107ed724e4
+          dl external/bazelbuild-rules_shell platform/external/bazelbuild-rules_shell 8353f6b81af4ea8550aacfe1bb690e3598692e8a
+          echo 'Hermetic external/ + build-tools + bzlmod repos fetched at commit pins; hashes recorded.'
 
-      - name: Provision real NDK r27c into prebuilts/ndk-r27 (single real r27 NDK)
-        # mgk.MODULE.bazel prebuilt_ndk path_candidates = ["prebuilts/ndk-r27","prebuilts/ndk-r26"]
-        # with r27 as path_candidates[0] (r27 wins). We stage a REAL current r27
-        # NDK (android-ndk-r27c-linux.zip from dl.google.com, sha256 recorded) so
-        #   $WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/...
-        # exists as required by build/kernel/kleaf/ndk.BUILD, and r27 is genuinely
-        # the selected candidate (not a stubbed r27 directory holding r26).
-        # Fixes: previous double-fetch of platform/prebuilts/ndk master (no such
-        # upstream layout) into r27/r26 and no real NDK layout; and the prior
-        # label mismatch of an r26 NDK being staged under ndk-r27 (fixed).
+      - name: Provision Bazel toolchain bundle (kernel/prebuilts/build-tools @ main-kernel-2025)
+        # Kleaf's build/kernel/kleaf/bazel.py execve()s
+        #   prebuilts/kernel-build-tools/bazel/linux-x86_64/bazel
+        # (no fallback download), so this binary must exist before Bazel can launch.
+        # The android16-6.12 kernel manifest maps path=prebuilts/kernel-build-tools to
+        # SOM name kernel/prebuilts/build-tools and inherits branch main-kernel-2025
+        # (no explicit revision), so we pin that branch head
+        #   811c6e2938d53b3c318d7635b03931601a68c765 (+archive verified 200; tar keeps
+        # the bazel -> bazel-<ver>-linux-x86_64 symlink and exec bits).
+        # DECISION (recorded): candidate pin checked against the OPPO Kleaf vintage; the
+        # reported 'bazel version' below is the falsifiable check. If OPPO Kleaf needs a
+        # different Bazel release, the next error documents the required version.
         run: |
           set -euo pipefail
-          ndk_zip_url="https://dl.google.com/android/repository/android-ndk-r27c-linux.zip"
-          ndk_zip="$CI_ROOT/toolchains/android-ndk-r27c-linux.zip"
-          ndk_stage="$CI_ROOT/toolchains/ndk-extract"
-          ndk_cfg="$CI_ROOT/metadata/ndk.txt"
+          bt_pin="811c6e2938d53b3c318d7635b03931601a68c765"
+          url="$AOSP_GITILES/kernel/prebuilts/build-tools/+archive/$bt_pin.tar.gz"
+          out="$CI_ROOT/toolchains/kernel-build-tools-$bt_pin.tar.gz"
+          dest="$WS/prebuilts/kernel-build-tools"
+          mkdir -p "$dest" "$CI_ROOT/toolchains"
           if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
             --max-time 3000 --proto '=https' \
-            --output "$ndk_zip" "$ndk_zip_url"; then
-            sha256sum "$ndk_zip" | tee -a "$CI_ROOT/metadata/hermetic-deps.sha256"
-            echo "prebuilt_ndk $ndk_zip_url" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
+            --output "$out" "$url"; then
+            sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
+            echo "kernel-build-tools $url pin $bt_pin (branch main-kernel-2025 head)" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
           else
-            echo "FAILED_NDK $ndk_zip_url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
+            echo "FAILED_KERNEL_BUILD_TOOLS $url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
             exit 1
           fi
-          rm -rf "$ndk_stage" && mkdir -p "$ndk_stage"
-          unzip -q "$ndk_zip" -d "$ndk_stage"
-          # NDK r27c zip extracts a top-level android-ndk-r27c/ dir; only the
-          # toolchains/llvm/prebuilt path is consumed by ndk.BUILD.
-          src=$(find "$ndk_stage" -type d -path '*/toolchains/llvm/prebuilt/linux-x86_64' | head -n1)
-          if [[ -z "$src" ]]; then
-            echo "NDK prebuilt path not found in zip" | tee "$CI_ROOT/metadata/ndk.txt"
-            find "$ndk_stage" -maxdepth 5 -type d | head -20
-            exit 1
+          tar -xzf "$out" -C "$dest"
+          bdir="$dest/bazel/linux-x86_64"
+          if [[ ! -e "$bdir/bazel" ]] || [[ -L "$bdir/bazel" ]] || [[ ! -x "$bdir/bazel" ]]; then
+            ver=$(ls -1 "$bdir"/bazel-*-linux-x86_64 2>/dev/null | head -n1 | xargs -r basename)
+            if [[ -n "$ver" ]]; then chmod +x "$bdir/$ver" 2>/dev/null || true; ln -sfn "$ver" "$bdir/bazel"; fi
           fi
-          mkdir -p "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt"
-          cp -a "$src" "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64"
-          rm -rf "$ndk_stage"
-          test -d "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr" \
-            && echo "NDK r27c sysroot staged OK at prebuilts/ndk-r27"
-          ls -d "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/"* 2>/dev/null | head -10 \
-            | tee "$CI_ROOT/metadata/ndk.txt"
+          chmod +x "$bdir/bazel" 2>/dev/null || true
+          test -x "$bdir/bazel" || { echo "bazel binary not executable at $bdir/bazel" | tee "$CI_ROOT/metadata/bazel-version.txt"; ls -la "$bdir"; exit 1; }
+          "$bdir/bazel" version | tee "$CI_ROOT/metadata/bazel-version.txt"
+          ls -la "$bdir" | tee -a "$CI_ROOT/metadata/bazel-version.txt"
+
+      - name: Provision clang r536225 + kleaf toolchain support (aosp prebuilt @ pin)
+        # OPPO build.config.constants sets CLANG_VERSION=r536225; kleaf's
+        # declare_toolchain_constants loads
+        #   //prebuilts/clang/host/linux-x86/kleaf:clang_toolchain_repository.bzl.
+        # Both clang-r536225/ and kleaf/ exist in project
+        #   platform/prebuilts/clang/host/linux-x86 at refs/heads/main tip
+        #   70a12c4fe88940ab2b0e6d763492dffa2f07e15a (verified by tree listing).
+        # Two commits-scoped +archive subtree downloads keep this reproducible.
+        run: |
+          set -euo pipefail
+          cl_pin="70a12c4fe88940ab2b0e6d763492dffa2f07e15a"
+          base="$AOSP_GITILES/platform/prebuilts/clang/host/linux-x86"
+          dest="$WS/prebuilts/clang/host/linux-x86"
+          mkdir -p "$dest" "$CI_ROOT/toolchains"
+          for sub in clang-r536225 kleaf; do
+            out="$CI_ROOT/toolchains/clang-$sub-$cl_pin.tar.gz"
+            url="$base/+archive/$cl_pin/$sub.tar.gz"
+            if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+              --max-time 3000 --proto '=https' \
+              --output "$out" "$url"; then
+              sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
+              echo "clang/$sub $url pin $cl_pin (refs/heads/main tip)" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
+              tar -xzf "$out" -C "$dest"
+            else
+              echo "FAILED_CLANG_SUBTREE $sub $url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
+              exit 1
+            fi
+          done
+          test -x "$dest/clang-r536225/bin/clang" || { echo "clang-r536225/bin/clang missing" | tee "$CI_ROOT/metadata/clang-version.txt"; exit 1; }
+          test -s "$dest/kleaf/clang_toolchain_repository.bzl" || { echo "kleaf/clang_toolchain_repository.bzl missing" | tee "$CI_ROOT/metadata/clang-version.txt"; exit 1; }
+          "$dest/clang-r536225/bin/clang" --version | tee "$CI_ROOT/metadata/clang-version.txt"
 
       - name: Resolve SOURCE_DATE_EPOCH and inject @mgk_info environment
         run: |
@@ -243,6 +286,47 @@ jobs:
           ( cd "$WS" && grep -n 'mgk_info\|DEFCONFIG_OVERLAYS\|KERNEL_VERSION' \
               WORKSPACE build/bazel_mgk_rules/kleaf/bazel.WORKSPACE 2>/dev/null | head -40 \
           ) | tee "$CI_ROOT/metadata/mgk_info_markers.txt"
+
+      - name: Pre-flight tool path verification (fail fast before build)
+        # Gate: never attempt the build until every tool path Kleaf will resolve exists.
+        # List each missing path and exit 1 so the Compile step cannot run half-provisioned.
+        run: |
+          set -euo pipefail
+          missing=""
+          chk() {
+            local desc="$1" path="$2"
+            if [[ -e "$path" ]]; then
+              echo "OK   $desc  $path"
+            else
+              echo "MISS $desc  $path"
+              missing=$(printf '%s\n%s' "$missing" "$path")
+            fi
+          }
+          chk "bazel bundle"       "$WS/prebuilts/kernel-build-tools/bazel/linux-x86_64/bazel"
+          chk "clang prebuilt"     "$WS/prebuilts/clang/host/linux-x86/clang-r536225/bin/clang"
+          chk "kleaf repo bzl"     "$WS/prebuilts/clang/host/linux-x86/kleaf/clang_toolchain_repository.bzl"
+          chk "external absl-py"   "$WS/external/python/absl-py/MODULE.bazel"
+          chk "external bazel_features" "$WS/external/bazel-contrib-bazel_features/MODULE.bazel"
+          chk "external skylib"    "$WS/external/bazel-skylib/MODULE.bazel"
+          chk "external platforms" "$WS/external/bazelbuild-platforms/MODULE.bazel"
+          chk "external rules_cc"  "$WS/external/bazelbuild-rules_cc/MODULE.bazel"
+          chk "external rules_license" "$WS/external/bazelbuild-rules_license/MODULE.bazel"
+          chk "external rules_pkg" "$WS/external/bazelbuild-rules_pkg/MODULE.bazel"
+          chk "external rules_python" "$WS/external/bazelbuild-rules_python/MODULE.bazel"
+          chk "external rules_shell" "$WS/external/bazelbuild-rules_shell/MODULE.bazel"
+          chk "ndk-r27 sysroot"    "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr"
+          chk "hermetic libcap"    "$WS/external/libcap"
+          chk "build-tools"        "$WS/prebuilts/build-tools"
+          for c in python3 tar git make curl cmake flex bison; do
+            if ! command -v "$c" >/dev/null 2>&1; then echo "MISS host command $c"; missing=$(printf '%s\n%s' "$missing" "command:$c"); fi
+          done
+          printf '%s' "$missing" > "$CI_ROOT/metadata/preflight-missing.txt"
+          if [[ -n "$missing" ]]; then
+            echo "PREFLIGHT FAILED - missing tool paths:"
+            cat "$CI_ROOT/metadata/preflight-missing.txt"
+            exit 1
+          fi
+          echo "PREFLIGHT OK - all Kleaf tool paths present"
 
       - name: Build mgk_64_k612 closure (full customer install OR minimal mgk_64_k612.user; recorded outcome)
         # full (default) = //kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user,
