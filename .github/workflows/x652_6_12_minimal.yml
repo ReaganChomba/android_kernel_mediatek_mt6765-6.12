@@ -253,6 +253,14 @@ jobs:
         #   platform/prebuilts/clang/host/linux-x86 at refs/heads/main tip
         #   70a12c4fe88940ab2b0e6d763492dffa2f07e15a (verified by tree listing).
         # Two commits-scoped +archive subtree downloads keep this reproducible.
+        #
+        # LAYOUT FIX (v6): gitiles +archive/<sha>/<subpath>.tar.gz emits the subpath
+        # CONTENTS at the archive root with NO <subpath>/ prefix (verified: the kleaf
+        # subtree archive lists BUILD.bazel, OWNERS, ... directly). So each subtree
+        # MUST be extracted into its own directory. Run 49093688643 step 10 failed
+        # with 'clang-r536225/bin/clang missing' because -C "$dest" planted entries
+        # at $dest/bin, $dest/lib instead of $dest/clang-r536225/bin. rm each tar
+        # after extraction (~1.1GB disk each).
         run: |
           set -euo pipefail
           cl_pin="70a12c4fe88940ab2b0e6d763492dffa2f07e15a"
@@ -267,7 +275,9 @@ jobs:
               --output "$out" "$url"; then
               sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
               echo "clang/$sub $url pin $cl_pin (refs/heads/main tip)" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
-              tar -xzf "$out" -C "$dest"
+              mkdir -p "$dest/$sub"
+              tar -xzf "$out" -C "$dest/$sub"
+              rm -f "$out"
             else
               echo "FAILED_CLANG_SUBTREE $sub $url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
               exit 1
