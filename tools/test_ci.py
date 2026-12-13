@@ -1,0 +1,67 @@
+"""Source-level regression checks; no kernel build or tool installation."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("bootstrap", Path(__file__).with_name("ci.py"))
+ci = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci)
+
+
+class ConfigTests(unittest.TestCase):
+    def valid_config(self):
+        return (ci.SOURCE / "configs/x652.config").read_text() + "\n" + "\n".join([
+            "CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", "CONFIG_DEVICE_MODULES_REGULATOR_MT6357=m",
+            "CONFIG_DEVICE_MODULE_COMMON_CLK_MT6765=m", "CONFIG_USB_MTK_HDRC=m"])
+
+    def test_requested_policy_resolves(self):
+        self.assertEqual(ci.assert_config(self.valid_config()), {})
+
+    def test_donor_tee_reenabled_fails(self):
+        bad = ci.assert_config(self.valid_config() + "\nCONFIG_TRUSTONIC_TEE_SUPPORT=m\n")
+        self.assertIn("CONFIG_TRUSTONIC_TEE_SUPPORT", bad)
+
+    def test_hardware_selector_lost_fails(self):
+        bad = ci.assert_config(self.valid_config().replace("CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", ""))
+        self.assertIn("CONFIG_DEVICE_MODULES_PINCTRL_MT6765", bad)
+
+    def test_exact_pins_and_rust_patch_release(self):
+        paths = {}
+        for item in ci.MANIFEST["archives"]:
+            self.assertRegex(item["commit"], r"^[0-9a-f]{40}$")
+            self.assertNotIn(item["path"], paths)
+            paths[item["path"]] = item
+        self.assertEqual(paths["prebuilts/rust/linux-x86/1.82.0.p2"]["subpath"], "linux-x86/1.82.0.p2")
+
+    def test_path_guard_rejects_escape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ci.check_scope(root / "valid", root)
+            with self.assertRaises(RuntimeError):
+                ci.check_scope(root / ".." / "outside", root)
+
+    def test_deferred_outputs_removed_without_losing_platform_provider(self):
+        source = "mgk_64_devices = []\nmgk_64_platforms = {}\n"
+        patch, names = ci.selection_patch(source)
+        namespace = {"DEFCONFIG_OVERLAYS": "mt6765_overlay.config x652.config",
+                     "mgk_64_devices": ["drivers/tee/gud/600/mcDrvModule.ko", "drivers/clk/clk-mt6765.ko"],
+                     "mgk_64_platforms": {"drivers/gpu/mediatek/gpufreq/x.ko": "mt6765",
+                                          "drivers/regulator/mt6357-regulator.ko": "mt6765"},
+                     "type": lambda x: "dict" if isinstance(x, dict) else "string" if isinstance(x, str) else "list",
+                     "print": lambda *args: None}
+        exec(patch, namespace)
+        self.assertEqual(namespace["mgk_64_devices"], ["drivers/clk/clk-mt6765.ko"])
+        self.assertEqual(namespace["mgk_64_platforms"], {"drivers/regulator/mt6357-regulator.ko": "mt6765"})
+
+    def test_source_patch_has_x652_guard_and_refuses_duplicate(self):
+        with self.assertRaises(RuntimeError):
+            ci.selection_patch("_x652_stage_a_deferrals")
+        patch, _ = ci.selection_patch("mgk_64_devices = []\n")
+        namespace = {"DEFCONFIG_OVERLAYS": "other.config", "mgk_64_devices": ["drivers/tee/gud/x.ko"]}
+        exec(patch, namespace)
+        self.assertEqual(namespace["mgk_64_devices"], ["drivers/tee/gud/x.ko"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,44 @@
+# X652 Linux 6.12 Stage A integration
+
+Manual GitHub Actions builds only. The working Linux 4.9 tree and phone are
+unchanged. Source pins and dependency package paths live in
+`manifests/bootstrap.json`; original sources are downloaded from pinned
+commits. No firmware, provisioning data or device partition images belong here.
+
+`bootstrap` builds `mgk_64_k612.user`, the smaller MGK device-kernel target and
+its base kernel. It still uses the generic MTK defconfig plus the MT6765 and
+X652 fragments: **it is not a six-provider minimal configuration, a bootable
+X652 image, or demonstrated GKI compatibility**. Configuration, graph,
+compiler, link and hardware gates are separate.
+
+`full_experiment` additionally requests the wider customer module closure.
+Unsupported source paths remain deferred in both modes. It may expose further
+donor framework gaps; selecting it does not claim those drivers are integrated.
+
+The CI selection patch retains only the MT6765 `mgk.enabled` marker and removes
+unsupported Trustonic600/TEEI515 and GPU/gpufreq/GED/GPUEB/GPU-IOMMU module
+outputs/dependencies from exported collections. Implementation source is
+preserved. These exclusions correspond to explicitly unimplemented ports,
+not substitute drivers: X652 requires Microtrust/Soter280 and GE8320 DDK1.10
+build5130912/BVNC22.87.104.18. The generated patch and deferral manifest are
+uploaded. The real 6.12 TEE/GPU ports remain blockers for full hardware support.
+
+The workflow provisions NDK r27c, Rust **1.82.0.p2**, bindgen, Clang r536225,
+host sysroot support, Bazel8 and the declared external rule repositories.
+Archives preserve executable bits, symlinks and BUILD metadata. NDK's expected
+SHA256 is from captured run 49087991711. Other archives are Git-commit
+addressed and their downloaded SHA256 is recorded; recording that digest is
+not an independent authenticity check.
+
+Dependency analysis (`--nobuild`) is followed by configuration generation and
+policy assertions, then compilation. Per-stage JSON records failures even
+when compilation is never reached. Logs, resolved config and available image,
+vmlinux, System.map, Module.symvers and module products are uploaded. No boot
+image or DTBO packaging/flash occurs.
+
+Preserve ATF `0x47d80000..0x47dd0000` and every X652 reserved region; MT6357,
+Sunwave SPI fingerprint, FT8006P SPI no-flash touch, USB20/MUSB and UART real
+bases `0x11002000/0x11003000`. This bootstrap does not modify DTS or reservations.
+
+Local checks: `python -m unittest discover -s tools -p test_ci.py`.
+`tools/ci.py` refuses provisioning/build stages outside GitHub Actions.

@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Pinned X652 CI bootstrap. Kernel/tool execution is confined to Actions."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+SOURCE = Path(__file__).resolve().parents[1]
+MANIFEST = json.loads((SOURCE / "manifests/bootstrap.json").read_text())
+WS = Path(os.environ.get("WS", "/missing-workspace"))
+CI = Path(os.environ.get("CI_ROOT", "/missing-ci"))
+META = CI / "metadata"
+MODE = os.environ.get("BUILD_MODE", "bootstrap")
+DM = "kernel_device_modules-6.12"
+DEFER = (
+    "drivers/tee/gud", "drivers/tee/teei/",
+    "drivers/gpu/mediatek/gpufreq", "drivers/gpu/mediatek/gpueb",
+    "drivers/gpu/mediatek/ged", "drivers/gpu/mediatek/gpu_iommu",
+)
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def run(argv, cwd=None, log=None, timeout=None):
+    print("+", " ".join(map(str, argv)), flush=True)
+    if log is None:
+        return subprocess.run(list(map(str, argv)), cwd=cwd, check=True,
+                              timeout=timeout)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    # Direct file output avoids a tee pipeline masking command or logger errors.
+    with log.open("w") as output:
+        result = subprocess.run(list(map(str, argv)), cwd=cwd, stdout=output,
+                                stderr=subprocess.STDOUT, timeout=timeout)
+    tail = log.read_text(errors="replace").splitlines()[-65:]
+    print("\n".join(tail), flush=True)
+    result.check_returncode()
+    return result
+
+
+def download(url, expected=None):
+    archive = CI / "downloads" / (hashlib.sha256(url.encode()).hexdigest() +
+                                   (".zip" if url.endswith(".zip") else ".tar.gz"))
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    marker = archive.with_suffix(archive.suffix + ".sha256")
+    if archive.exists():
+        check = digest(archive)
+        valid = check == expected if expected else marker.exists() and marker.read_text().strip() == check
+        if not valid:
+            archive.unlink()
+    if not archive.exists():
+        partial = archive.with_suffix(archive.suffix + ".part")
+        run(["curl", "--silent", "--show-error", "--fail", "--location", "--retry", "3",
+             "--retry-all-errors", "--connect-timeout", "30", "--max-time", "1800",
+             "--proto", "=https", "--output", partial, url], timeout=2100)
+        if expected and digest(partial) != expected:
+            raise RuntimeError("Download digest mismatch: " + url)
+        partial.replace(archive)
+    check = digest(archive)
+    marker.write_text(check + "\n")
+    with (META / "downloads.jsonl").open("a") as out:
+        out.write(json.dumps({"url": url, "sha256": check, "file": archive.name}) + "\n")
+    return archive
+
+
+def check_scope(path, root):
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise RuntimeError("Path outside intended workspace: " + str(path))
+
+
+def provision():
+    for item in MANIFEST["archives"]:
+        project, commit = item["project"], item["commit"]
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("An immutable source commit is required")
+        part = "/" + item["subpath"] if item.get("subpath") else ""
+        url = f"https://android.googlesource.com/{project}/+archive/{commit}{part}.tar.gz"
+        archive = download(url)
+        dest = WS / item["path"]
+        check_scope(dest, WS)
+        dest.mkdir(parents=True, exist_ok=True)
+        # Gitiles subtree archives are already relative to the subtree root.
+        run(["tar", "-xzf", archive, "-C", dest])
+    item = MANIFEST["ndk"]
+    archive = download(item["url"], item["sha256"])
+    dest = WS / "prebuilts/ndk-r27"
+    dest.mkdir(parents=True, exist_ok=True)
+    # Preserve BUILD-independent package identity, not just a renamed LLVM subtree.
+    extract = CI / "ndk-extract"
+    extract.mkdir(exist_ok=True)
+    run(["unzip", "-q", "-o", archive, "-d", extract])
+    package = extract / "android-ndk-r27c"
+    if not (package / "source.properties").is_file():
+        raise RuntimeError("Unexpected NDK archive layout")
+    run(["rsync", "-a", str(package) + "/", str(dest) + "/"])
+    check_scope(extract, CI)
+    shutil.rmtree(extract)
+
+
+def selection_patch(text):
+    if "_x652_stage_a_deferrals" in text:
+        raise RuntimeError("Refusing to apply the Stage A patch twice")
+    # The public macro exports these collections to define_mgk. Keep implementation
+    # source intact; only the Stage A output/dependency selection is changed.
+    names = re.findall(r"^(mgk_64_\w+)\s*=\s*[\[{]", text, re.M)
+    patch = '\n# X652 Stage A: source-preserving, explicit unsupported-provider deferral.\n'
+    patch += 'def _x652_stage_a_deferrals():\n'
+    patch += '    if "x652.config" not in DEFCONFIG_OVERLAYS.split(" "):\n        return\n'
+    patch += '    deferred = ' + repr(list(DEFER)) + '\n'
+    patch += '    for collection in [' + ', '.join(names) + ']:\n'
+    patch += '        items = list(collection.keys()) if type(collection) == "dict" else collection[:]\n'
+    patch += '        for item in items:\n'
+    patch += '            if type(item) == "string" and any([part in item for part in deferred]):\n'
+    patch += '                print("X652_STAGE_A_DEFERRED " + item)\n'
+    patch += '                if type(collection) == "dict":\n                    collection.pop(item)\n'
+    patch += '                else:\n                    collection.remove(item)\n'
+    patch += '_x652_stage_a_deferrals()\n'
+    if not names:
+        raise RuntimeError("Pinned module-list layout changed")
+    return patch, names
+
+
+def source_patch():
+    package = WS / DM
+    shutil.copyfile(SOURCE / "configs/x652.config", package / "kernel/configs/x652.config")
+    removed = []
+    for marker in package.glob("*/mgk.enabled"):
+        if marker.parent.name != "mt6765":
+            removed.append(str(marker.relative_to(WS)))
+            marker.unlink()
+    write_json(META / "platform-markers.json", {"kept": "mt6765", "removed": removed})
+    path = package / "kernel/kleaf/mgk_64.bzl"
+    text = path.read_text()
+    patch, names = selection_patch(text)
+    path.write_text(text + patch)
+    write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
+               "reason": "Microtrust280 and target GPU port not implemented; no donor substitution"})
+    run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
+        log=META / "source-adaptations.diff")
+
+
+def config_values(text):
+    values = {}
+    for line in text.splitlines():
+        if line.startswith("CONFIG_") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key] = value
+        elif line.startswith("# CONFIG_") and line.endswith(" is not set"):
+            values[line[2:-11]] = "n"
+    return values
+
+
+def assert_config(text):
+    values = config_values(text)
+    expected = config_values((SOURCE / "configs/x652.config").read_text())
+    expected.update({"CONFIG_DEVICE_MODULES_PINCTRL_MT6765": "m",
+                     "CONFIG_DEVICE_MODULES_REGULATOR_MT6357": "m",
+                     "CONFIG_DEVICE_MODULE_COMMON_CLK_MT6765": "m",
+                     "CONFIG_USB_MTK_HDRC": "m"})
+    bad = {key: {"expected": value, "actual": values.get(key, "n")}
+           for key, value in expected.items() if values.get(key, "n") != value}
+    return bad
+
+
+def preflight():
+    missing = []
+    required = [
+        "prebuilts/kernel-build-tools/bazel/linux-x86_64/bazel",
+        "prebuilts/clang/host/linux-x86/clang-r536225/bin/clang",
+        "prebuilts/clang/host/linux-x86/clang-r536225/bin/ld.lld",
+        "prebuilts/rust/linux-x86/1.82.0.p2/bin/rustc",
+        "prebuilts/rust/linux-x86/1.82.0.p2/BUILD.bazel",
+        "prebuilts/clang-tools/BUILD.bazel",
+        "prebuilts/clang-tools/linux-x86/bin/bindgen",
+        "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/BUILD.bazel",
+        "prebuilts/ndk-r27/source.properties",
+    ]
+    required += [str(Path(a["path"]) / "MODULE.bazel") for a in MANIFEST["archives"]
+                 if "bazel" in a["path"] or a["path"] == "external/python/absl-py"]
+    sysroot = "prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+    for triple in ["aarch64-linux-android", "arm-linux-androideabi", "x86_64-linux-android"]:
+        for name in ["libc.a", "libdl.a", "libm.a"]:
+            required.append(f"{sysroot}/{triple}/{name}")
+        for name in ["libc.so", "libdl.so", "libm.so", "crtbegin_dynamic.o", "crtbegin_static.o", "crtend_android.o"]:
+            required.append(f"{sysroot}/{triple}/31/{name}")
+    for name in required:
+        if not (WS / name).exists():
+            missing.append(name)
+    for name in ["bash", "perl", "rsync", "sh", "find", "make", "cmake", "flex", "bison"]:
+        if not shutil.which(name):
+            missing.append("command:" + name)
+    # Read the actual MODULE includes rather than trusting a fixed count of repos.
+    root = WS / "build/bazel_mgk_rules/bzlmod/mgk.MODULE.bazel"
+    for rel in re.findall(r'path\s*=\s*"(external/[^\"]+)"', root.read_text()):
+        if not (WS / rel / "MODULE.bazel").exists() and not (WS / rel).exists():
+            missing.append("repository:" + rel)
+    write_json(META / "preflight.json", {"missing": missing, "checked_paths": required})
+    if missing:
+        raise RuntimeError("Missing inputs:\n" + "\n".join(missing))
+    tools = {"bazel": required[0], "clang": required[1], "ld.lld": required[2],
+             "rustc": required[3], "bindgen": required[6]}
+    for name, path in tools.items():
+        if not os.access(WS / path, os.X_OK):
+            raise RuntimeError("Not executable: " + path)
+        flag = "version" if name == "bazel" else "--version"
+        run([WS / path, flag], log=META / (name + "-version.txt"), timeout=180)
+
+
+def bazel(args, log):
+    return run(["./tools/bazel"] + args, cwd=WS, log=CI / "logs" / log,
+               timeout=7200)
+
+
+def query_files(target):
+    proc = subprocess.run(["./tools/bazel", "cquery", target, "--output=files"],
+                          cwd=WS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, timeout=600)
+    (META / (target.rsplit(":", 1)[-1] + ".cquery.stderr")).write_text(proc.stderr)
+    proc.check_returncode()
+    return [WS / x for x in proc.stdout.splitlines() if x.strip()]
+
+
+def analyze():
+    target = MANIFEST["modes"][MODE]
+    bazel(["query", target], "query.log")
+    bazel(["build", "--nobuild", target], "analysis.log")
+
+
+def configuration():
+    target = MANIFEST["config_target"]
+    bazel(["build", "--jobs=2", target], "config.log")
+    candidates = []
+    for path in query_files(target):
+        if path.is_dir():
+            candidates.extend(path.rglob(".config"))
+        elif path.name == ".config":
+            candidates.append(path)
+    if len(candidates) != 1:
+        raise RuntimeError("Expected one resolved .config, got: " + str(candidates))
+    resolved = candidates[0].read_text()
+    (META / "resolved.config").write_text(resolved)
+    bad = assert_config(resolved)
+    write_json(META / "config-assertions.json", {"mismatches": bad, "passed": not bad})
+    if bad:
+        raise RuntimeError("Resolved configuration differs from Stage A policy: " + str(bad))
+
+
+def compile_kernel():
+    bazel(["build", "--jobs=2", MANIFEST["modes"][MODE]], "compile.log")
+
+
+def collect():
+    for name, step in json.loads(os.environ.get("STEP_OUTCOMES", "{}")).items():
+        write_json(META / ("workflow-" + name + ".json"), {
+            "outcome": step.get("outcome"), "conclusion": step.get("conclusion")})
+    for name in ["provision", "source_patch", "preflight", "analyze", "configuration", "compile_kernel"]:
+        path = META / ("stage-" + name + ".json")
+        if not path.exists():
+            write_json(path, {"stage": name, "status": "not_reached", "exit_code": None})
+    products = CI / "products"
+    products.mkdir(exist_ok=True)
+    root = WS / "bazel-bin"
+    copied = []
+    if root.exists():
+        root = root.resolve()
+        workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+        check_scope(root, workspace)
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            for name in files:
+                if name not in {"Image", "Image.gz", "Image.lz4", "vmlinux", "System.map",
+                                "Module.symvers", "modules.order", ".config"} and not name.endswith((".ko", ".dtb", ".dtbo")):
+                    continue
+                path = Path(directory) / name
+                if not path.is_file():
+                    continue
+                dest = products / path.relative_to(root)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest)
+                copied.append({"path": str(dest.relative_to(CI)), "sha256": digest(dest),
+                               "bytes": dest.stat().st_size})
+    write_json(META / "products.json", copied)
+    run(["df", "-h"], log=META / "disk-final.txt")
+    run(["free", "-m"], log=META / "memory-final.txt")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("stage", choices=["provision", "source_patch", "preflight", "analyze",
+                                         "configuration", "compile_kernel", "collect"])
+    args = parser.parse_args()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise SystemExit("Build/provisioning stages run only on GitHub Actions")
+    META.mkdir(parents=True, exist_ok=True)
+    start = time.time()
+    status = {"stage": args.stage, "mode": MODE, "started_epoch": start, "exit_code": 1}
+    try:
+        globals()[args.stage]()
+        status["exit_code"] = 0
+    except subprocess.TimeoutExpired:
+        status["exit_code"] = 124
+        raise
+    except subprocess.CalledProcessError as error:
+        status["exit_code"] = error.returncode
+        raise
+    finally:
+        status["elapsed_seconds"] = round(time.time() - start, 2)
+        write_json(META / ("stage-" + args.stage + ".json"), status)
+        if args.stage == "compile_kernel":
+            (META / "exit-code.txt").write_text("bazel_exit=" + str(status["exit_code"]) + "\n")
+
+
+if __name__ == "__main__":
+    main()

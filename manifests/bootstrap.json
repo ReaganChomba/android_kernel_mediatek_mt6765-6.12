@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "layout_version": 7,
+  "sources": {
+    "modules": "4d505a4292dab3176a45fec66dc85debc362e24c",
+    "core": "f9211ef4472fbebd7b5676947356400b4bc39f0c"
+  },
+  "archives": [
+    {
+      "path": "external/libcap",
+      "project": "platform/external/libcap",
+      "commit": "a72f6f4e97791a7f0a8e9a7f2dffbf26706956c5"
+    },
+    {
+      "path": "external/libcap-ng",
+      "project": "platform/external/libcap-ng",
+      "commit": "8dd5e09d5faf27a871e8654ddaa2d2af7c696578"
+    },
+    {
+      "path": "external/lz4",
+      "project": "platform/external/lz4",
+      "commit": "f2a717445d3a8a1aaa5aeef1cb2e9a4bc739e9b1"
+    },
+    {
+      "path": "external/toybox",
+      "project": "platform/external/toybox",
+      "commit": "59a869a838cfadbf6bc41cb400471ca9d2cae9b5"
+    },
+    {
+      "path": "external/zlib",
+      "project": "platform/external/zlib",
+      "commit": "f29fc757b1f27c182f36790eb0ccc6cf8ec27e8e"
+    },
+    {
+      "path": "external/zopfli",
+      "project": "platform/external/zopfli",
+      "commit": "99852d61990655f83827f98870fa90a687cadae2"
+    },
+    {
+      "path": "external/pigz",
+      "project": "platform/external/pigz",
+      "commit": "9bc9fa17d499ddde88b77820f6d063e16c0cdd42"
+    },
+    {
+      "path": "prebuilts/build-tools",
+      "project": "platform/prebuilts/build-tools",
+      "commit": "07d9f1ce91469a888dd091aac1589f7e2b2f8d90"
+    },
+    {
+      "path": "external/python/absl-py",
+      "project": "platform/external/python/absl-py",
+      "commit": "5b421cafc7c99c63c8c5221f6d256dde1c27087b"
+    },
+    {
+      "path": "external/bazel-contrib-bazel_features",
+      "project": "platform/external/bazel-contrib-bazel_features",
+      "commit": "428e27845412207011eb4081480a9b68cc95e029"
+    },
+    {
+      "path": "external/bazel-skylib",
+      "project": "platform/external/bazel-skylib",
+      "commit": "a14d5be09eb087a094d37fc735013e4aee15d6e2"
+    },
+    {
+      "path": "external/bazelbuild-platforms",
+      "project": "platform/external/bazelbuild-platforms",
+      "commit": "678f26aa6d624b3f0ad3a6fd0411bd0e50e3630d"
+    },
+    {
+      "path": "external/bazelbuild-rules_cc",
+      "project": "platform/external/bazelbuild-rules_cc",
+      "commit": "500b8a24ff8f346adbcfeefc08d6d47efbfbf3b7"
+    },
+    {
+      "path": "external/bazelbuild-rules_license",
+      "project": "platform/external/bazelbuild-rules_license",
+      "commit": "5413b4bef5ac4ab2bfb64d9d0db31398890d6dcb"
+    },
+    {
+      "path": "external/bazelbuild-rules_pkg",
+      "project": "platform/external/bazelbuild-rules_pkg",
+      "commit": "17c22cba3ac895605c81058587fd37e36170f741"
+    },
+    {
+      "path": "external/bazelbuild-rules_python",
+      "project": "platform/external/bazelbuild-rules_python",
+      "commit": "fc1a19922908f02b68b903ab8cd017107ed724e4"
+    },
+    {
+      "path": "external/bazelbuild-rules_shell",
+      "project": "platform/external/bazelbuild-rules_shell",
+      "commit": "8353f6b81af4ea8550aacfe1bb690e3598692e8a"
+    },
+    {
+      "path": "prebuilts/kernel-build-tools",
+      "project": "kernel/prebuilts/build-tools",
+      "commit": "811c6e2938d53b3c318d7635b03931601a68c765"
+    },
+    {
+      "path": "prebuilts/clang/host/linux-x86/clang-r536225",
+      "project": "platform/prebuilts/clang/host/linux-x86",
+      "commit": "70a12c4fe88940ab2b0e6d763492dffa2f07e15a",
+      "subpath": "clang-r536225"
+    },
+    {
+      "path": "prebuilts/clang/host/linux-x86/kleaf",
+      "project": "platform/prebuilts/clang/host/linux-x86",
+      "commit": "70a12c4fe88940ab2b0e6d763492dffa2f07e15a",
+      "subpath": "kleaf"
+    },
+    {
+      "path": "prebuilts/rust/linux-x86/1.82.0.p2",
+      "project": "platform/prebuilts/rust",
+      "commit": "5c78b1e636b2bf68d46a6980437590fddca64147",
+      "subpath": "linux-x86/1.82.0.p2"
+    },
+    {
+      "path": "prebuilts/clang-tools",
+      "project": "platform/prebuilts/clang-tools",
+      "commit": "c03d5bc912878cdcbdc38fcb003e94116b978956"
+    },
+    {
+      "path": "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8",
+      "project": "platform/prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8",
+      "commit": "81777ac458f7a91041c810dff65d1cdf3f41d790"
+    }
+  ],
+  "ndk": {
+    "url": "https://dl.google.com/android/repository/android-ndk-r27c-linux.zip",
+    "sha256": "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc",
+    "digest_provenance": "Previously captured run 49087991711 metadata/hermetic-deps.sha256; verify download before extraction."
+  },
+  "modes": {
+    "bootstrap": "//kernel_device_modules-6.12:mgk_64_k612.user",
+    "full_experiment": "//kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user"
+  },
+  "config_target": "//kernel_device_modules-6.12:mgk_64_k612_kernel_aarch64.user_config",
+  "base_target": "//kernel_device_modules-6.12:mgk_64_k612_kernel_aarch64.user"
+}
