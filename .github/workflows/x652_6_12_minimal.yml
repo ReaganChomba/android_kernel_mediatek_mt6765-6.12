@@ -1,0 +1,211 @@
+name: X652 6.12 minimal platform build (Stage A)
+
+on:
+  workflow_dispatch:
+    inputs:
+      modules_ref:
+        description: OPPO modules repo pinned commit (android_kernel_modules_and_devicetree_oppo_mt6993)
+        type: string
+        required: true
+        default: 4d505a4292dab3176a45fec66dc85debc362e24c
+      core_ref:
+        description: Core commit to mount at kernel-6.12 (ACK android16-6.12)
+        type: string
+        required: true
+        default: f9211ef4472fbebd7b5676947356400b4bc39f0c
+      build_target:
+        description: Kleaf build target goal (mgk_64_k612 install.user)
+        type: string
+        required: false
+        default: "//kernel_device_modules-6.12:mgk_64_k612.modules_install.user"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x652-6.12-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  minimal-platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      LC_ALL: C
+      TZ: UTC
+      # @mgk_info key_value_repo synthesis (kernel/WORKSPACE loads @mgk_info//:dict.bzl + kernel_version.bzl)
+      KERNEL_VERSION: kernel-6.12
+      MODE: user
+      KERNEL_BUILD_VARIANT: user
+      SUPPORT_PLATFORM: mt6765
+      DEFCONFIG_OVERLAYS: "mt6765_overlay.config auto.config fpga.config wifionly.config thinmodem.config entry_level.config"
+      OPLUS_USE_PREBUILT_BOOTIMAGE: "false"
+      AOSP_GITILES: https://android.googlesource.com
+
+    steps:
+      - name: Install base prerequisites and record environment
+        run: |
+          set -euo pipefail
+          ci="$GITHUB_WORKSPACE/ci"
+          mkdir -p "$ci"/{logs,metadata,artifacts,toolchains}
+          {
+            echo "CI_ROOT=$ci"
+            echo "REPO=$GITHUB_WORKSPACE/repo"
+            echo "WS=$GITHUB_WORKSPACE/repo/kernel"
+            echo "CORE=$GITHUB_WORKSPACE/repo/kernel-6.12"
+          } >> "$GITHUB_ENV"
+          cat > /etc/apt/sources.list <<'SOURCES'
+          deb http://azure.archive.ubuntu.com/ubuntu jammy main universe
+          deb http://azure.archive.ubuntu.com/ubuntu jammy-updates main universe
+          deb http://azure.archive.ubuntu.com/ubuntu jammy-security main universe
+          SOURCES
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            -o APT::Update::Error-Mode=any update 2>&1 | tee "$ci/logs/apt-update.log"
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            ca-certificates curl git file unzip zip xz-utils zstd python3 python3-pyelftools \
+            openjdk-17-jdk-headless rsync time \
+            2>&1 | tee "$ci/logs/apt-install.log"
+          java -version 2>&1 | tee "$ci/metadata/java-version.txt"
+          python3 --version | tee "$ci/metadata/python3-version.txt"
+          cat /etc/os-release > "$ci/metadata/os-release.txt"
+
+      - name: Check out OPPO modules repo (bazel workspace root is kernel/)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: oppo-source/android_kernel_modules_and_devicetree_oppo_mt6993
+          ref: ${{ inputs.modules_ref }}
+          token: ${{ secrets.KERNEL_SOURCE_TOKEN || github.token }}
+          path: repo
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out core into kernel-6.12 (ACK android16-6.12 @ pin)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: android.googlesource.com/kernel/common
+          ref: ${{ inputs.core_ref }}
+          token: ${{ secrets.KERNEL_SOURCE_TOKEN || github.token }}
+          path: repo/kernel-6.12
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Record workspace symlink integrity (proof of layout)
+        run: |
+          set -euo pipefail
+          cd "$WS"
+          {
+            ls -l WORKSPACE MODULE.bazel kernel-6.12 tools/bazel 2>&1
+            test -s "$CORE/Makefile" && echo 'core Makefile present'
+            test -s build/bazel_mgk_rules/mgk.bzl && echo 'mgk.bzl present'
+            test -d build/kernel/kleaf && echo 'kleaf present'
+          } | tee "$CI_ROOT/metadata/workspace-layout.txt"
+
+      - name: Download pinned AOSP hermetic external/ + prebuilts/ deps
+        run: |
+          set -euo pipefail
+          dl() {
+            local name="$1" project="$2" ref="$3"
+            local dest="$WS/$name" out="$CI_ROOT/toolchains/${name//\//_}.tar.gz"
+            mkdir -p "$(dirname "$dest")" "$CI_ROOT/toolchains"
+            if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+              --max-time 1200 --proto '=https' \
+              --output "$out" "$AOSP_GITILES/$project/+archive/$ref.tar.gz"; then
+              echo "$name $project $ref" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
+              sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
+              mkdir -p "$dest" && tar -xzf "$out" -C "$dest"
+              echo "fetched $name -> $dest"
+            else
+              echo "FAILED_DEP $name $project $ref" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
+              exit 1
+            fi
+          }
+          dl external/libcap platform/external/libcap master
+          dl external/libcap-ng platform/external/libcap-ng master
+          dl external/lz4 platform/external/lz4 master
+          dl external/toybox platform/external/toybox master
+          dl external/zlib platform/external/zlib master
+          dl external/zopfli platform/external/zopfli master
+          dl external/pigz platform/external/pigz master
+          dl prebuilts/ndk-r27 platform/prebuilts/ndk master
+          dl prebuilts/ndk-r26 platform/prebuilts/ndk master
+          dl prebuilts/build-tools platform/prebuilts/build-tools master
+          echo 'Hermetic dep fetch complete; refs/shas recorded for pinning in next slice.'
+
+      - name: Resolve SOURCE_DATE_EPOCH and inject @mgk_info environment
+        run: |
+          set -euo pipefail
+          ts="$(git -C "$CORE" show -s --format=%ct HEAD 2>/dev/null || echo 0)"
+          if [[ "$ts" == "0" ]] || [[ -z "$ts" ]]; then ts="$(date +%s)"; fi
+          echo "SOURCE_DATE_EPOCH=$ts" >> "$GITHUB_ENV"
+          ( cd "$WS" && grep -n 'mgk_info\|DEFCONFIG_OVERLAYS\|KERNEL_VERSION' \
+              WORKSPACE build/bazel_mgk_rules/kleaf/bazel.WORKSPACE 2>/dev/null | head -40 \
+          ) | tee "$CI_ROOT/metadata/mgk_info_markers.txt"
+
+      - name: Build minimal platform closure (recorded; may fail at provisioning/config/compile)
+        id: compile
+        run: |
+          set -euo pipefail
+          cd "$WS"
+          # minimal closure default via mgk_64_k612 defconfig + overlays; gpufreq/GPU/WLAN/GPS/FM
+          # excluded from this Stage A goal. Nothing weakens EMI/reserved regions.
+          timeout 7200 ./tools/bazel build --noshow_progress \
+            "${{ inputs.build_target }}" 2>&1 | tee "$CI_ROOT/logs/bazel-build.log"
+          rc=${PIPESTATUS[0]}
+          echo "bazel_exit=$rc" | tee "$CI_ROOT/metadata/exit-code.txt"
+          exit $rc
+
+      - name: Collect hashes and diagnostics (also on failure)
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          ci="${CI_ROOT:-$GITHUB_WORKSPACE/ci}"
+          mkdir -p "$ci"/{logs,metadata,artifacts}
+          if [[ -f "$ci/metadata/exit-code.txt" ]]; then cat "$ci/metadata/exit-code.txt"; fi
+          if [[ -d "$WS/bazel-bin" ]]; then
+            find "$WS/bazel-bin" \( -name '*.ko' -o -name 'vmlinux' -o -name 'Image' -o -name '*.dtb' \) \
+              -print 2>/dev/null | tee "$ci/metadata/bazel-outputs.txt" || true
+            if [[ -s "$ci/metadata/bazel-outputs.txt" ]]; then
+              while IFS= read -r f; do sha256sum "$f"; done < "$ci/metadata/bazel-outputs.txt" \
+                >> "$ci/metadata/artifact.sha256"
+            fi
+          fi
+          ( cd "$WS" && find build/bazel_mgk_rules build/kernel/kleaf kernel_device_modules-6.12 \
+              -type f \( -name '*.bzl' -o -name '*.bazel' -o -name 'Makefile' -o -name 'Kconfig' \) \
+              -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null \
+          ) > "$ci/metadata/closure-source.tree.sha256" || true
+          if command -v zstd >/dev/null; then
+            for pair in 'logs:logs' 'metadata:metadata'; do
+              d="${pair%%:*}"; l="${pair#*:}"
+              if [[ -d "$ci/$d" ]] && [[ -n "$(find "$ci/$d" -type f -print -quit)" ]]; then
+                tar -C "$ci/$d" -cf - . | zstd -T2 -3 -o "$ci/artifacts/x652-6.12-$l.tar.zst"
+              fi
+            done
+            if [[ -n "$(find "$ci/artifacts" -maxdepth 1 -type f -print -quit)" ]]; then
+              (cd "$ci/artifacts" && sha256sum ./*.tar.zst > SHA256SUMS)
+            fi
+          fi
+          {
+            echo '## X652 6.12 minimal platform build (Stage A)'
+            printf 'Compile outcome: `%s` (see metadata/exit-code.txt).\n' "${{ steps.compile.outcome }}"
+            echo 'Hermetic external/+prebuilts/ + core + workspace layout recorded. Build provenance only, not hardware validation.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs, metadata, hashes (also on failure)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: x652-6.12-minimal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci/artifacts/
+            ci/metadata/
+            ci/logs/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
