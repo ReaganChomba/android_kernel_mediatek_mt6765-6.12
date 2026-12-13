@@ -119,7 +119,8 @@ def selection_patch(text):
         raise RuntimeError("Refusing to apply the Stage A patch twice")
     # The public macro exports these collections to define_mgk. Keep implementation
     # source intact; only the Stage A output/dependency selection is changed.
-    names = re.findall(r"^(mgk_64_\w+)\s*=\s*[\[{]", text, re.M)
+    names = [name for name in re.findall(r"^(mgk_64_\w+)\s*=\s*[\[{]", text, re.M)
+             if not name.endswith(("_srcs", "_kconfigs"))]
     patch = '\n# X652 Stage A: source-preserving, explicit unsupported-provider deferral.\n'
     patch += 'def _x652_stage_a_deferrals():\n'
     patch += '    if "x652.config" not in DEFCONFIG_OVERLAYS.split(" "):\n        return\n'

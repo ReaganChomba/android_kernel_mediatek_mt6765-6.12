@@ -91,6 +91,10 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ci.repair_selection(source + "changed\n", policy)
 
+    def test_provider_deferral_retains_config_and_source_inputs(self):
+        patch, names = ci.selection_patch('mgk_64_devices = []\nmgk_64_device_modules_srcs = []\nmgk_64_device_modules_kconfigs = []\n')
+        self.assertEqual(names, ["mgk_64_devices"])
+
 
 if __name__ == "__main__":
     unittest.main()
