@@ -60,6 +60,29 @@ class ConfigTests(unittest.TestCase):
                          "//kernel_device_modules-6.12:mgk_64_k612.user_config")
         self.assertNotEqual(ci.MANIFEST["config_target"], ci.MANIFEST["base_config_target"])
 
+    def test_kconfig_closure_finds_nested_missing_includes_and_normalizes_slashes(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
+            root = Path(temp)
+            (root / "Kconfig.ext").write_text('source "$(KCONFIG_EXT_PREFIX)/child"\n')
+            (root / "child").write_text('source "$(KCONFIG_EXT_PREFIX)missing"\n')
+            result = ci.audit_kconfig_inputs(root)
+            self.assertEqual(result["missing"], ["missing"])
+            self.assertEqual(result["unresolved"], [])
+
+    def test_specific_donor_include_repair_retains_native_config_and_rejects_drift(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
+            root = Path(temp)
+            line = 'source "$(KCONFIG_EXT_PREFIX)oppo_missing"'
+            data = ('config MTK_VOW_SUPPORT\n\ttristate "Native VOW"\n' + line + '\n').encode()
+            (root / "Kconfig.ext").write_bytes(data)
+            policy = {"missing_include": "oppo_missing", "repairs": [{"path": "Kconfig.ext",
+                      "sha256_raw": hashlib.sha256(data).hexdigest(), "remove_line": line}], "line_endings": []}
+            ci.repair_kconfig_inputs(root, policy)
+            self.assertIn('config MTK_VOW_SUPPORT', (root / "Kconfig.ext").read_text())
+            self.assertEqual(ci.audit_kconfig_inputs(root)["missing"], [])
+            with self.assertRaises(RuntimeError):
+                ci.repair_kconfig_inputs(root, policy)
+
     def test_exact_pins_and_rust_patch_release(self):
         paths = {}
         for item in ci.MANIFEST["archives"]:

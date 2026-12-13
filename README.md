@@ -106,3 +106,14 @@ gki_defconfig, mgk_64_k612_defconfig, mt6765_overlay, x652 and sign fragments.
 The gate now builds and archives both configurations, checks core frameworks in
 the base and keeps the original strict platform/unported-provider checks on the
 device config. It does not force MTK module symbols into the pure ACK config.
+
+Run49128554669 then reached the real device Kconfig parse. Its native VOW and
+codec Kconfigs both unconditionally source an OPPO-only vow-monitor file absent
+from the entire pinned repository (36479 indexed source entries). Two exact
+source-hash-guarded include removals retain all native MTK declarations; no empty
+Kconfig or blanket optional-source conversion is introduced. A separate audited
+CRLF normalization removes ILITEK Kconfig parser warnings without changing its
+declarations. The preflight now recursively audits Kconfig.ext includes; the
+repaired source-only fixture covers 305 files with no missing/unresolved inputs.
+Seventeen local policy tests pass. Actual Kconfig dependency resolution remains
+a separate CI gate.

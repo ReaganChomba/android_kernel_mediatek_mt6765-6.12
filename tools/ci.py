@@ -182,8 +182,61 @@ def kleaf_api_compat(abi_text, public_text, upstream_text, policy):
     return upstream_text, public_text
 
 
+def repair_kconfig_inputs(package, policy):
+    if (package / policy["missing_include"]).exists():
+        raise RuntimeError("Previously absent donor Kconfig now exists; re-audit its ownership")
+    for item in policy["repairs"] + policy["line_endings"]:
+        path = package / item["path"]
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != item["sha256_raw"]:
+            raise RuntimeError("Kconfig source changed: " + item["path"])
+        if "remove_line" in item:
+            line = item["remove_line"].encode()
+            if data.count(line) != 1:
+                raise RuntimeError("Expected exactly one audited missing donor include")
+            data = data.replace(line, b"# X652: absent OPPO-only VOW monitor; native MTK definitions retained.")
+        else:
+            data = data.replace(b"\r\n", b"\n")
+        path.write_bytes(data)
+
+
+def audit_kconfig_inputs(package):
+    package = package.resolve()
+    queue, seen, missing, unresolved = [package / "Kconfig.ext"], set(), [], []
+    while queue:
+        path = queue.pop().resolve()
+        check_scope(path, package)
+        if path in seen:
+            continue
+        seen.add(path)
+        if not path.is_file():
+            missing.append(str(path.relative_to(package)))
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(r'\s*(source|rsource|osource|orsource)\s+"([^"]+)"', line)
+            if not match:
+                continue
+            kind, target = match.groups()
+            if "$(KCONFIG_EXT_PREFIX)" in target:
+                target = target.replace("$(KCONFIG_EXT_PREFIX)", str(package) + "/")
+            elif not Path(target).is_absolute():
+                target = str((path.parent if kind in ("rsource", "orsource") else package) / target)
+            if "$" in target:
+                unresolved.append({"file": str(path.relative_to(package)), "target": target})
+                continue
+            resolved = Path(target).resolve()
+            check_scope(resolved, package)
+            if not resolved.is_file() and kind in ("osource", "orsource"):
+                continue
+            queue.append(resolved)
+    return {"files": len(seen), "missing": sorted(set(missing)), "unresolved": unresolved}
+
+
 def source_patch():
     package = WS / DM
+    kconfig_policy = json.loads((SOURCE / "manifests/kconfig-repairs.json").read_text())
+    repair_kconfig_inputs(package, kconfig_policy)
+    write_json(META / "kconfig-repairs.json", kconfig_policy)
     api_policy = json.loads((SOURCE / "manifests/kleaf-api-compat.json").read_text())
     abi_path = WS / "build/kernel/kleaf/impl/abi/abi_update.bzl"
     public_path = WS / "build/kernel/kleaf/kernel.bzl"
@@ -336,6 +389,10 @@ def preflight():
     closure = audit_loads(WS)
     write_json(META / "literal-load-closure.json", closure)
     missing += ["load:" + path for path in closure["missing"]]
+    kconfigs = audit_kconfig_inputs(WS / DM)
+    write_json(META / "kconfig-input-closure.json", kconfigs)
+    missing += ["Kconfig:" + path for path in kconfigs["missing"]]
+    missing += ["Kconfig-unresolved:" + str(item) for item in kconfigs["unresolved"]]
     write_json(META / "preflight.json", {"missing": missing, "checked_paths": required})
     if missing:
         raise RuntimeError("Missing inputs:\n" + "\n".join(missing))

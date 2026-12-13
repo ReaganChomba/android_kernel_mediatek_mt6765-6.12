@@ -1,0 +1,24 @@
+{
+  "source_commit": "4d505a4292dab3176a45fec66dc85debc362e24c",
+  "missing_include": "drivers/soc/oplus/oplus_vow_monitor/Kconfig",
+  "reason": "Unconditional OPPO-only VOW monitor references are absent from the full pinned source tree; no X652 implementation/evidence requires this donor extension. Retain native MTK VOW and codec definitions. No empty Kconfig stub or generic optional-source bypass.",
+  "repairs": [
+    {
+      "path": "drivers/misc/mediatek/vow/Kconfig",
+      "sha256_raw": "9cf483e9649313be54edb36ef5db49b67b98493f7ed671d867e911f9a2212cfa",
+      "remove_line": "source \"$(KCONFIG_EXT_PREFIX)drivers/soc/oplus/oplus_vow_monitor/Kconfig\""
+    },
+    {
+      "path": "sound/soc/codecs/Kconfig",
+      "sha256_raw": "03b9bbee994b3ca2b4789a7272c447635240fa650c8f68a6dddb93b31241eec2",
+      "remove_line": "source \"$(KCONFIG_EXT_PREFIX)drivers/soc/oplus/oplus_vow_monitor/Kconfig\""
+    }
+  ],
+  "line_endings": [
+    {
+      "path": "drivers/input/touchscreen/ILITEK/Kconfig",
+      "sha256_raw": "c9f609fd679d3dd716c5855f39356340182ee07ed2db11015921190e01cee1d3",
+      "reason": "Normalize CRLF to LF to remove the observed Kconfig unsupported-character warnings; no declaration or value changes."
+    }
+  ]
+}
