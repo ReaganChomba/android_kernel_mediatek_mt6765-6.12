@@ -33,6 +33,7 @@ jobs:
       INTEGRATION: ${{ github.workspace }}/integration
       BUILD_MODE: ${{ inputs.build_mode || 'bootstrap' }}
       KERNEL_VERSION: kernel-6.12
+      MODE: user
       KERNEL_BUILD_VARIANT: user
       SUPPORT_PLATFORM: mt6765
       DEFCONFIG_OVERLAYS: mt6765_overlay.config x652.config
@@ -51,6 +52,8 @@ jobs:
       with:
         path: integration
         persist-credentials: false
+    - name: Validate integration policy
+      run: python3 -m unittest discover -s "$INTEGRATION/tools" -p test_ci.py
     - name: Check out pinned public MTK source
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:

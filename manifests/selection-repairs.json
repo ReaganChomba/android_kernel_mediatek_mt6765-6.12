@@ -842,5 +842,15 @@
       "reason": "cleanup targets an entry already absent at this point",
       "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/performance/mtk_perf_ioctl_magt.ko\")"
     }
-  ]
+  ],
+  "common_module_ownership": {
+    "modules": [
+      "fs/pstore/pstore_blk.ko",
+      "fs/pstore/pstore_zone.ko"
+    ],
+    "owner": "ACK get_gki_modules_list(arm64)",
+    "core_text_sha256_lf": "2229b72211de333325a8d63f2c939c6aadea5611c961dba8412f7aba87470ed4",
+    "extension_text_sha256_lf": "820e4b2388c1db680c72945a47aff85888be5bfa7f86bf8e8cd5da2f65648a33",
+    "reason": "MGK engineering/userdebug extras duplicate paths now owned by the ACK common list; retain one base declaration per module"
+  }
 }

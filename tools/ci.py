@@ -152,6 +152,15 @@ def repair_selection(text, policy=None):
     return "".join(lines)
 
 
+def reconcile_common_module_ownership(text, modules):
+    for name in modules:
+        line = '    "' + name + '",\n'
+        if text.count(line) != 2:
+            raise RuntimeError("Expected engineering/userdebug duplicate declarations: " + name)
+        text = text.replace(line, '    # X652: ' + name + ' is already owned by base GKI.\n')
+    return text
+
+
 def source_patch():
     package = WS / DM
     shutil.copyfile(SOURCE / "configs/x652.config", package / "kernel/configs/x652.config")
@@ -161,6 +170,14 @@ def source_patch():
             removed.append(str(marker.relative_to(WS)))
             marker.unlink()
     write_json(META / "platform-markers.json", {"kept": "mt6765", "removed": removed})
+    ownership = json.loads((SOURCE / "manifests/selection-repairs.json").read_text())["common_module_ownership"]
+    core = (WS / "kernel-6.12/modules.bzl").read_text(encoding="utf-8")
+    ext_path = package / "kernel/kleaf/mgk_modules.bzl"
+    ext = ext_path.read_text(encoding="utf-8")
+    if hashlib.sha256(core.encode()).hexdigest() != ownership["core_text_sha256_lf"] or hashlib.sha256(ext.encode()).hexdigest() != ownership["extension_text_sha256_lf"]:
+        raise RuntimeError("Module ownership source changed; re-audit before reconciling declarations")
+    ext_path.write_text(reconcile_common_module_ownership(ext, ownership["modules"]))
+    write_json(META / "common-module-ownership.json", ownership)
     path = package / "kernel/kleaf/mgk_64.bzl"
     if " ".join(os.environ["DEFCONFIG_OVERLAYS"].split()) != "mt6765_overlay.config x652.config":
         raise RuntimeError("The audited selection repair is scoped to the exact X652 overlay pair")

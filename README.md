@@ -65,6 +65,13 @@ idempotent-exclusion model. This is not proof of driver registration ownership
 or hardware readiness. `tools/model_selection.py` supplies the reproducible fixture.
 The literal-load preflight also checks imports before Bazel analysis.
 
+Run49120642373 loaded the repaired selector in real Bazel, then found duplicate
+engineering/userdebug output labels for pstore_blk and pstore_zone. ACK's common
+module list already owns both paths. A source-digest-locked adaptation removes
+only the redundant MGK extension declarations. The modeled module coverage is
+unchanged and all exported output lists become duplicate-free. The driver
+implementations and GKI declarations are retained.
+
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even
 when compilation is never reached. Logs, resolved config and available image,

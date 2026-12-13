@@ -36,7 +36,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(paths["prebuilts/rust/linux-x86/1.82.0.p2"]["subpath"], "linux-x86/1.82.0.p2")
 
     def test_path_guard_rejects_escape(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
             root = Path(temp)
             ci.check_scope(root / "valid", root)
             with self.assertRaises(RuntimeError):
@@ -73,7 +73,7 @@ class ConfigTests(unittest.TestCase):
             ci.documentation_scope(override)
 
     def test_load_audit_ignores_documentation_examples_and_finds_real_missing_file(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
             root = Path(temp)
             package = root / ci.DM
             package.mkdir()
@@ -94,6 +94,14 @@ class ConfigTests(unittest.TestCase):
     def test_provider_deferral_retains_config_and_source_inputs(self):
         patch, names = ci.selection_patch('mgk_64_devices = []\nmgk_64_device_modules_srcs = []\nmgk_64_device_modules_kconfigs = []\n')
         self.assertEqual(names, ["mgk_64_devices"])
+
+    def test_base_owned_modules_leave_extension_only_paths_intact(self):
+        text = 'eng = [\n    "fs/pstore/pstore_blk.ko",\n    "extension.ko",\n]\ndebug = [\n    "fs/pstore/pstore_blk.ko",\n]\n'
+        fixed = ci.reconcile_common_module_ownership(text, ["fs/pstore/pstore_blk.ko"])
+        self.assertIn('    "extension.ko",', fixed)
+        self.assertNotIn('    "fs/pstore/pstore_blk.ko",', fixed)
+        with self.assertRaises(RuntimeError):
+            ci.reconcile_common_module_ownership(fixed, ["fs/pstore/pstore_blk.ko"])
 
 
 if __name__ == "__main__":
