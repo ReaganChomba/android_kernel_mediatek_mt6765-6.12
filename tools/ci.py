@@ -149,7 +149,12 @@ def repair_selection(text, policy=None):
         if lines[index].rstrip("\n") != item["source_call"]:
             raise RuntimeError("Selection repair no longer matches its audited source call")
         lines[index] = "        # X652: obsolete absent-entry cleanup; see selection-repairs.json.\n"
-    return "".join(lines)
+    text = "".join(lines)
+    for item in policy.get("ownership_relocations", []):
+        if text.count(item["source_call"]) != 1:
+            raise RuntimeError("Module ownership relocation no longer matches its audited call")
+        text = text.replace(item["source_call"], item["replacement_call"])
+    return text
 
 
 def reconcile_common_module_ownership(text, modules):

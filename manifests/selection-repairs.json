@@ -852,5 +852,14 @@
     "core_text_sha256_lf": "2229b72211de333325a8d63f2c939c6aadea5611c961dba8412f7aba87470ed4",
     "extension_text_sha256_lf": "820e4b2388c1db680c72945a47aff85888be5bfa7f86bf8e8cd5da2f65648a33",
     "reason": "MGK engineering/userdebug extras duplicate paths now owned by the ACK common list; retain one base declaration per module"
-  }
+  },
+  "ownership_relocations": [
+    {
+      "source_call": "        mgk_64_device_modules.append(\"//kernel_device_modules-{}/drivers/misc/mediatek/dvfsrc:dvfsrc-opp-mt6765\".format(kernel_version))",
+      "replacement_call": "        mgk_64_kleaf_device_modules.append(\"//kernel_device_modules-{}/drivers/misc/mediatek/dvfsrc:dvfsrc-opp-mt6765\".format(kernel_version))",
+      "producer": "kernel_device_modules-6.12/drivers/misc/mediatek/dvfsrc/BUILD.bazel",
+      "target": "dvfsrc-opp-mt6765",
+      "evidence": "define_mgk_ddk_ko declares the target and DRAMC dependency; kernel_module.outs requires relative filenames, not Bazel labels"
+    }
+  ]
 }

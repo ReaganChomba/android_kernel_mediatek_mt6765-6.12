@@ -72,6 +72,11 @@ only the redundant MGK extension declarations. The modeled module coverage is
 unchanged and all exported output lists become duplicate-free. The driver
 implementations and GKI declarations are retained.
 
+Run49122424204 then identified a DDK target label in the legacy filename output
+list. The pinned DVFSRC BUILD.bazel declares dvfsrc-opp-mt6765 through
+define_mgk_ddk_ko, so its selector entry moves to the DDK target list, preserving
+its real producer and DRAMC dependency rather than inventing a .ko output name.
+
 Dependency analysis (`--nobuild`) is followed by configuration generation and
 policy assertions, then compilation. Per-stage JSON records failures even
 when compilation is never reached. Logs, resolved config and available image,
