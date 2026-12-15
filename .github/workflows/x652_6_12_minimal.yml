@@ -37,7 +37,7 @@ jobs:
       KERNEL_BUILD_VARIANT: user
       SUPPORT_PLATFORM: mt6765
       DEFCONFIG_OVERLAYS: mt6765_overlay.config x652.config
-      OPLUS_USE_PREBUILT_BOOTIMAGE: 'false'
+      OPLUS_USE_PREBUILT_BOOTIMAGE: 'no'
     steps:
     - name: Install bootstrap dependencies
       run: |

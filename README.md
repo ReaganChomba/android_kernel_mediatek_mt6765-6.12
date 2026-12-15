@@ -117,3 +117,13 @@ declarations. The preflight now recursively audits Kconfig.ext includes; the
 repaired source-only fixture covers 305 files with no missing/unresolved inputs.
 Seventeen local policy tests pass. Actual Kconfig dependency resolution remains
 a separate CI gate.
+
+Run49131538269 passed base/device config assertions and built the base ACK
+kernel, then failed preparing the device mixed tree: donor code requested
+/vendor/aosp_gki/kernel-6.12/aarch64/gki/vmlinux. Its prebuilt-mode condition
+reads an undeclared ctx.attr even though @mgk_info exports the actual environment
+value. A guarded one-line repair uses that imported value, and the workflow sets
+the native source-build enum "no" ("false" is not a disabled value in this API).
+Existing base_kernel dependency outputs supply the mixed tree; no external
+OPPO prebuilt or fabricated vmlinux path is introduced. The exact pinned source
+and before/after declaration are in manifests/framework-repairs.json.

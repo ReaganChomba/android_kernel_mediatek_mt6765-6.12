@@ -12,6 +12,22 @@ spec.loader.exec_module(ci)
 
 
 class ConfigTests(unittest.TestCase):
+    def test_native_prebuilt_mode_uses_environment_value(self):
+        policy = json.loads((ci.SOURCE / "manifests/framework-repairs.json").read_text())["repairs"][0]
+        expression = policy["after"].removeprefix("if ").removesuffix(":")
+        for mode, expected in [("no", False), ("ogki", False), ("yes", True), ("false", True)]:
+            self.assertEqual(eval(expression, {"OPLUS_USE_PREBUILT_BOOTIMAGE": mode}), expected)
+
+    def test_framework_binding_repair_rejects_changed_source(self):
+        policy = dict(json.loads((ci.SOURCE / "manifests/framework-repairs.json").read_text())["repairs"][0])
+        fixture = 'native_base_files = unchanged\n' + policy["before"] + '\n'
+        policy["source_text_sha256_lf"] = hashlib.sha256(fixture.encode()).hexdigest()
+        repaired = ci.repair_framework_source(fixture, policy)
+        self.assertIn('native_base_files = unchanged', repaired)
+        self.assertIn(policy["after"], repaired)
+        with self.assertRaises(RuntimeError):
+            ci.repair_framework_source(fixture + '# drift\n', policy)
+
     def api_fixture(self):
         upstream = (ci.SOURCE / "compat/kleaf/abi_update.bzl").read_text()
         base = upstream.split("\nSTGDIFF_CHANGE_CODE", 1)[0]

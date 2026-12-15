@@ -234,6 +234,14 @@ def audit_kconfig_inputs(package):
 
 def source_patch():
     package = WS / DM
+    if os.environ.get("OPLUS_USE_PREBUILT_BOOTIMAGE") != "no":
+        raise RuntimeError("This source-build bootstrap requires native prebuilt mode 'no'")
+    framework = json.loads((SOURCE / "manifests/framework-repairs.json").read_text())
+    for item in framework["repairs"]:
+        path = WS / item["path"]
+        text = path.read_text(encoding="utf-8")
+        path.write_text(repair_framework_source(text, item))
+    write_json(META / "framework-repairs.json", framework)
     kconfig_policy = json.loads((SOURCE / "manifests/kconfig-repairs.json").read_text())
     repair_kconfig_inputs(package, kconfig_policy)
     write_json(META / "kconfig-repairs.json", kconfig_policy)
@@ -288,6 +296,14 @@ def documentation_scope(text):
     if count != 1:
         raise RuntimeError("Expected exactly one root Stardoc documentation declaration")
     return text
+
+
+def repair_framework_source(text, policy):
+    if hashlib.sha256(text.encode()).hexdigest() != policy["source_text_sha256_lf"]:
+        raise RuntimeError("Framework source changed: " + policy["path"])
+    if text.count(policy["before"]) != 1:
+        raise RuntimeError("Expected one audited framework binding")
+    return text.replace(policy["before"], policy["after"])
 
 
 def config_values(text):

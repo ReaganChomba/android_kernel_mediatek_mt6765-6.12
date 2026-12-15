@@ -1,0 +1,12 @@
+{
+  "source_commit": "4d505a4292dab3176a45fec66dc85debc362e24c",
+  "repairs": [
+    {
+      "path": "build/kernel/kleaf/impl/kernel_build.bzl",
+      "source_text_sha256_lf": "2e6bae4a5a5e6232c965aee025a7b8c2be26866424208a4fdfa7132b81d7edcd",
+      "before": "if getattr(ctx.attr, \"OPLUS_USE_PREBUILT_BOOTIMAGE\", \"\") != \"ogki\" and getattr(ctx.attr, \"OPLUS_USE_PREBUILT_BOOTIMAGE\", \"\") != \"no\":",
+      "after": "if OPLUS_USE_PREBUILT_BOOTIMAGE != \"ogki\" and OPLUS_USE_PREBUILT_BOOTIMAGE != \"no\":",
+      "reason": "The imported @mgk_info environment value is the actual prebuilt-mode provider. No OPLUS_USE_PREBUILT_BOOTIMAGE rule attr exists. Reading getattr(ctx.attr,...,empty) incorrectly always requests external vendor/aosp_gki/vmlinux. Use the imported value; no is the native source-build enum."
+    }
+  ]
+}
