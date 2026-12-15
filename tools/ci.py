@@ -21,6 +21,7 @@ MODE = os.environ.get("BUILD_MODE", "bootstrap")
 DM = "kernel_device_modules-6.12"
 DEFER = (
     "drivers/tee/gud", "drivers/tee/teei/",
+    "drivers/firmware/arm_ffa/ffa-core.ko",
     "drivers/gpu/mediatek/gpufreq", "drivers/gpu/mediatek/gpueb",
     "drivers/gpu/mediatek/ged", "drivers/gpu/mediatek/gpu_iommu",
 )
@@ -119,7 +120,9 @@ def selection_patch(text):
         raise RuntimeError("Refusing to apply the Stage A patch twice")
     # The public macro exports these collections to define_mgk. Keep implementation
     # source intact; only the Stage A output/dependency selection is changed.
-    names = [name for name in re.findall(r"^(mgk_64_\w+)\s*=\s*[\[{]", text, re.M)
+    # Common output collections alias imported mgk_module_* lists rather than
+    # literal list expressions. They are output declarations too.
+    names = [name for name in re.findall(r"^(mgk_64_\w+)\s*=\s*(?:[\[{]|mgk_module_\w+\b)", text, re.M)
              if not name.endswith(("_srcs", "_kconfigs"))]
     patch = '\n# X652 Stage A: source-preserving, explicit unsupported-provider deferral.\n'
     patch += 'def _x652_stage_a_deferrals():\n'
@@ -283,7 +286,7 @@ def source_patch():
     text = documentation_scope(text)
     module.write_text(text)
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
-               "reason": "Microtrust280 and target GPU port not implemented; no donor substitution"})
+               "reason": "Microtrust280 and target GPU port not implemented; native config disables ARM_FFA_TRANSPORT, so its absent ffa-core output is not declared; no donor substitution"})
     run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
         log=META / "source-adaptations.diff")
 

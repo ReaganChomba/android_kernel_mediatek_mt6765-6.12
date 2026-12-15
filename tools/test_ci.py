@@ -71,6 +71,20 @@ class ConfigTests(unittest.TestCase):
         bad = ci.assert_config(self.valid_config().replace("CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", ""))
         self.assertIn("CONFIG_DEVICE_MODULES_PINCTRL_MT6765", bad)
 
+    def test_unsupported_ffa_is_not_enabled_to_satisfy_a_stale_output(self):
+        bad = ci.assert_config(self.valid_config() + "\nCONFIG_ARM_FFA_TRANSPORT=m\n")
+        self.assertIn("CONFIG_ARM_FFA_TRANSPORT", bad)
+
+    def test_imported_common_output_aliases_are_scoped_by_the_deferral(self):
+        patch, names = ci.selection_patch('mgk_64_common_user_modules = mgk_module_user_outs\n')
+        self.assertEqual(names, ['mgk_64_common_user_modules'])
+        namespace = {"DEFCONFIG_OVERLAYS": "mt6765_overlay.config x652.config",
+                     "mgk_64_common_user_modules": ["drivers/firmware/arm_ffa/ffa-core.ko", "native.ko"],
+                     "type": lambda x: "string" if isinstance(x, str) else "list",
+                     "print": lambda *args: None}
+        exec(patch, namespace)
+        self.assertEqual(namespace["mgk_64_common_user_modules"], ["native.ko"])
+
     def test_config_assertions_target_external_kconfig_not_pure_ack(self):
         self.assertEqual(ci.MANIFEST["config_target"],
                          "//kernel_device_modules-6.12:mgk_64_k612.user_config")
@@ -118,7 +132,8 @@ class ConfigTests(unittest.TestCase):
         source = "mgk_64_devices = []\nmgk_64_platforms = {}\n"
         patch, names = ci.selection_patch(source)
         namespace = {"DEFCONFIG_OVERLAYS": "mt6765_overlay.config x652.config",
-                     "mgk_64_devices": ["drivers/tee/gud/600/mcDrvModule.ko", "drivers/clk/clk-mt6765.ko"],
+                     "mgk_64_devices": ["drivers/tee/gud/600/mcDrvModule.ko", "drivers/clk/clk-mt6765.ko",
+                                        "drivers/firmware/arm_ffa/ffa-core.ko"],
                      "mgk_64_platforms": {"drivers/gpu/mediatek/gpufreq/x.ko": "mt6765",
                                           "drivers/regulator/mt6357-regulator.ko": "mt6765"},
                      "type": lambda x: "dict" if isinstance(x, dict) else "string" if isinstance(x, str) else "list",

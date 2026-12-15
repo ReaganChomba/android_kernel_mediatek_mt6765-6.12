@@ -127,3 +127,12 @@ the native source-build enum "no" ("false" is not a disabled value in this API).
 Existing base_kernel dependency outputs supply the mixed tree; no external
 OPPO prebuilt or fabricated vmlinux path is introduced. The exact pinned source
 and before/after declaration are in manifests/framework-repairs.json.
+
+Run49623851920 passed source-built mixed-tree preparation and reached device
+module output collection. The sole missing output among 137 declared common
+user modules is drivers/firmware/arm_ffa/ffa-core.ko; resolved device config has
+ARM_FFA_TRANSPORT=n. Its absent declaration is scoped out for Stage A, and the
+fragment explicitly preserves that disabled transport. The real X652 secure
+world is Microtrust/Soter280, whose separate port remains blocked. Enabling a
+different secure transport to create an unused artifact would not integrate it.
+All other declared common outputs matched produced artifact paths in this run.
