@@ -1,0 +1,9 @@
+{
+  "merged": {
+    "properties": 2413,
+    "sha256": "89a969f94b9667dd4daa2128af64dc3ea5849adfd336c195ff06f7229aba4461",
+    "memreserve": []
+  },
+  "reference": "Previously validated stock.merged.dtb vs compat-merged.dtb; 4.9 comparison policy",
+  "note": "No raw device FDT is uploaded. This hash certifies reference reconstruction, not 6.12 bindings."
+}

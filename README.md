@@ -161,3 +161,11 @@ output tree before installation, with an explicit Bazel action input. Ambiguous
 certificate providers fail. Public certificate artifacts are collected; this
 repair does not export private keys, regenerate a different certificate, or
 disable module signing/symbol checks.
+
+Stage A is now verified successful at d97bb2e / run49730433976. The isolated
+Stage B branch adds an explicit `platform` build mode: 16 actual platform
+provider outputs, native DDK registration/dependency fixes, positive config
+assertions and a stock symbolic-DT preservation gate. See platform/README.md.
+The reference DT artifacts preserve board evidence and are not deployment DTBs.
+No platform-driver compilation or modern DT-binding success is implied before
+the Stage B CI result passes. The working 4.9 tree remains unchanged.

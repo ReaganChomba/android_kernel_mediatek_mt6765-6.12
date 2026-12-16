@@ -1,15 +1,15 @@
-name: X652 6.12 Stage A bootstrap
+name: X652 6.12 bootstrap and platform gates
 'on':
   workflow_dispatch:
     inputs:
       build_mode:
-        description: bootstrap builds the smaller MGK kernel target; full_experiment adds donor modules. Neither
-          is a bootable X652 product.
+        description: platform compiles selected providers and checks stock DT preservation; bootstrap repeats Stage A; full_experiment adds donor modules. No mode is boot-ready.
         type: choice
-        default: bootstrap
+        default: platform
         options:
         - bootstrap
         - full_experiment
+        - platform
 permissions:
   contents: read
 concurrency:
@@ -44,7 +44,7 @@ jobs:
         set -euo pipefail
         mkdir -p "$CI_ROOT"/{metadata,logs,downloads,products}
         apt-get -o Acquire::Retries=3 update
-        apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl git file unzip zip xz-utils zstd python3 python3-pyelftools openjdk-17-jdk-headless rsync time perl make cmake flex bison
+        apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl git file unzip zip xz-utils zstd python3 python3-pyelftools openjdk-17-jdk-headless rsync time perl make cmake flex bison device-tree-compiler
         df -h > "$CI_ROOT/metadata/disk-initial.txt"
         free -m > "$CI_ROOT/metadata/memory-initial.txt"
     - name: Check out integration scripts
@@ -94,12 +94,19 @@ jobs:
       run: python3 "$INTEGRATION/tools/ci.py" source_patch
     - name: Check all required paths and executables
       run: python3 "$INTEGRATION/tools/ci.py" preflight
+    - name: Compile and compare stock symbolic DT references (not deployment DTBs)
+      if: inputs.build_mode == 'platform'
+      continue-on-error: true
+      run: python3 "$INTEGRATION/tools/ci.py" stock_dt_preservation
     - name: Load and analyze the intended dependency graph
       run: python3 "$INTEGRATION/tools/ci.py" analyze
     - name: Generate and assert resolved configuration
       run: python3 "$INTEGRATION/tools/ci.py" configuration
     - name: Compile selected kernel target
       run: python3 "$INTEGRATION/tools/ci.py" compile_kernel
+    - name: Require both platform and reference-DT results
+      if: always() && inputs.build_mode == 'platform'
+      run: python3 "$INTEGRATION/tools/ci.py" platform_acceptance
     - name: Collect available products and diagnostics
       run: python3 "$INTEGRATION/tools/ci.py" collect
       if: always()
@@ -112,6 +119,7 @@ jobs:
           ci/metadata/
           ci/logs/
           ci/products/
+          ci/board-reference/
         include-hidden-files: true
         if-no-files-found: error
         retention-days: 14

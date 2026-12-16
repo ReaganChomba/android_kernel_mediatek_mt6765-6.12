@@ -285,6 +285,9 @@ def source_patch():
     # Remove only the unused documentation dependency; retain local overrides.
     text = documentation_scope(text)
     module.write_text(text)
+    if MODE == "platform":
+        import provider_gate
+        provider_gate.apply(sys.modules[__name__])
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
                "reason": "Microtrust280 and target GPU port not implemented; native config disables ARM_FFA_TRANSPORT, so its absent ffa-core output is not declared; no donor substitution"})
     run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
@@ -327,6 +330,8 @@ def assert_config(text):
                      "CONFIG_DEVICE_MODULES_REGULATOR_MT6357": "m",
                      "CONFIG_DEVICE_MODULE_COMMON_CLK_MT6765": "m",
                      "CONFIG_USB_MTK_HDRC": "m"})
+    if MODE == "platform":
+        expected.update(json.loads((SOURCE / "manifests/platform.json").read_text())["required_config"])
     bad = {key: {"expected": value, "actual": values.get(key, "n")}
            for key, value in expected.items() if values.get(key, "n") != value}
     return bad
@@ -434,11 +439,11 @@ def bazel(args, log):
                timeout=7200)
 
 
-def query_files(target):
+def query_files(target, log_name=None):
     proc = subprocess.run(["./tools/bazel", "cquery", target, "--output=files"],
                           cwd=WS, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, timeout=600)
-    (META / (target.rsplit(":", 1)[-1] + ".cquery.stderr")).write_text(proc.stderr)
+    (META / ((log_name or target.rsplit(":", 1)[-1]) + ".cquery.stderr")).write_text(proc.stderr)
     proc.check_returncode()
     return [WS / x for x in proc.stdout.splitlines() if x.strip()]
 
@@ -491,13 +496,34 @@ def configuration():
 
 def compile_kernel():
     bazel(["build", "--jobs=2", MANIFEST["modes"][MODE]], "compile.log")
+    if MODE == "platform":
+        import provider_gate
+        provider_gate.check_products(sys.modules[__name__])
+
+
+def stock_dt_preservation():
+    import board_validate
+    board_validate.validate(sys.modules[__name__])
+
+
+def platform_acceptance():
+    checks = {}
+    for stage in ["stock_dt_preservation", "compile_kernel"]:
+        path = META / ("stage-" + stage + ".json")
+        checks[stage] = path.is_file() and json.loads(path.read_text()).get("exit_code") == 0
+    products = META / "platform-products.json"
+    checks["provider_objects"] = products.is_file() and json.loads(products.read_text()).get("passed") is True
+    write_json(META / "platform-gates.json", {"passed": all(checks.values()), "checks": checks,
+               "modern_dt_bindings_validated": False, "hardware_validated": False})
+    if not all(checks.values()):
+        raise RuntimeError("Platform phase requires every source/build gate: " + str(checks))
 
 
 def collect():
     for name, step in json.loads(os.environ.get("STEP_OUTCOMES", "{}")).items():
         write_json(META / ("workflow-" + name + ".json"), {
             "outcome": step.get("outcome"), "conclusion": step.get("conclusion")})
-    for name in ["provision", "source_patch", "preflight", "analyze", "configuration", "compile_kernel"]:
+    for name in ["provision", "source_patch", "preflight", "stock_dt_preservation", "analyze", "configuration", "compile_kernel", "platform_acceptance"]:
         path = META / ("stage-" + name + ".json")
         if not path.exists():
             write_json(path, {"stage": name, "status": "not_reached", "exit_code": None})
@@ -529,8 +555,8 @@ def collect():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["provision", "source_patch", "preflight", "analyze",
-                                         "configuration", "compile_kernel", "collect"])
+    parser.add_argument("stage", choices=["provision", "source_patch", "preflight", "stock_dt_preservation", "analyze",
+                                         "configuration", "compile_kernel", "platform_acceptance", "collect"])
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Build/provisioning stages run only on GitHub Actions")

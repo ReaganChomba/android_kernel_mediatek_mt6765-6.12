@@ -1,0 +1,28 @@
+{
+  "files": [
+    {
+      "path": "board/reference/mt6765-stock-reference.dts",
+      "sha256": "7ce8b1abd34cbdd08029b5fdaba31c6dfffd03ca704baa01907466b4c4d70e42",
+      "role": "Validated symbolic 4.9 reference only; not a 6.12 binding migration",
+      "source": "working-4.9:mt6765.dts",
+      "source_commit": "d5a5407e2d7a1910f9fd539fe9b88d96062b960c",
+      "original_source_sha256": "dfc16ef5608c13de0a80fe2acbeeb4a71bd503206879837b5f7060cf0d8dcc5b",
+      "normalization": "Only trailing blank lines removed for git diff --check; original working source untouched"
+    },
+    {
+      "path": "board/reference/x652-h627-stock-reference.dtso",
+      "sha256": "9d9d4a4a15183f1eaa7a522015e8a0d256a606308c24a52d6d5d240e5c9d9297",
+      "role": "Validated symbolic 4.9 reference only; not a 6.12 binding migration",
+      "source": "working-4.9:x652_h627.dts",
+      "source_commit": "d5a5407e2d7a1910f9fd539fe9b88d96062b960c"
+    }
+  ],
+  "reference_only": true,
+  "authoritative_inputs": [
+    "workspace mt6765.dts",
+    "workspace x652_h627.dts"
+  ],
+  "loader_reservations_sha256": "b9c9c632b32051f16b59d8b63b8d93cbec0bdfd5511e1cf80977fe8745167595",
+  "expected_loader_node_count": 23,
+  "note": "All 23 actual captured reservation nodes are retained; earlier assessment count 21 was incomplete. Compiler equivalence is not modern binding compatibility."
+}

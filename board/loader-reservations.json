@@ -1,0 +1,270 @@
+{
+  "address_cells": 2,
+  "size_cells": 2,
+  "nodes": [
+    {
+      "path": "/reserved-memory/mblock-14-ccci",
+      "compatible": "mediatek,ccci",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2080374784,
+          "size": 23068672,
+          "end_exclusive": 2103443456
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-13-ccci",
+      "compatible": "mediatek,ccci",
+      "status": null,
+      "no_map": false,
+      "ranges": [
+        {
+          "address": 2919235584,
+          "size": 268435456,
+          "end_exclusive": 3187671040
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-12-ccci",
+      "compatible": "mediatek,ccci",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2013265920,
+          "size": 1507328,
+          "end_exclusive": 2014773248
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-11-SCP-reserved",
+      "compatible": "mediatek,SCP-reserved",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2677014528,
+          "size": 6291456,
+          "end_exclusive": 2683305984
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-10-SPM-reserved",
+      "compatible": "mediatek,SPM-reserved",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2013200384,
+          "size": 65536,
+          "end_exclusive": 2013265920
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-9-atf-ramdump-memory",
+      "compatible": "mediatek,atf-ramdump-memory",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 3220635648,
+          "size": 524288,
+          "end_exclusive": 3221159936
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-8-framebuffer",
+      "compatible": "mediatek,framebuffer",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2129920000,
+          "size": 16449536,
+          "end_exclusive": 2146369536
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-7-tkv",
+      "compatible": "mediatek,tkv",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2146402304,
+          "size": 32768,
+          "end_exclusive": 2146435072
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-6-teei-reserved",
+      "compatible": "mediatek,teei-reserved",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 1879048192,
+          "size": 27525120,
+          "end_exclusive": 1906573312
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-5-SSPM-reserved",
+      "compatible": "mediatek,SSPM-reserved",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 2146435072,
+          "size": 786432,
+          "end_exclusive": 2147221504
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-4-atf-reserved",
+      "compatible": "mediatek,atf-reserved",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 1205338112,
+          "size": 327680,
+          "end_exclusive": 1205665792
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-3-log_store",
+      "compatible": "mediatek,log_store",
+      "status": null,
+      "no_map": false,
+      "ranges": [
+        {
+          "address": 2147221504,
+          "size": 262144,
+          "end_exclusive": 2147483648
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-2-dramc-rk1",
+      "compatible": "mediatek,dramc-rk1",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 5368705024,
+          "size": 4096,
+          "end_exclusive": 5368709120
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/mblock-1-dramc-rk0",
+      "compatible": "mediatek,dramc-rk0",
+      "status": null,
+      "no_map": true,
+      "ranges": [
+        {
+          "address": 3221221376,
+          "size": 4096,
+          "end_exclusive": 3221225472
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/zone-movable-cma-memory",
+      "compatible": null,
+      "status": null,
+      "no_map": false,
+      "ranges": []
+    },
+    {
+      "path": "/reserved-memory/ram_console-reserved-memory@47c80000",
+      "compatible": "mediatek,ram_console",
+      "status": null,
+      "no_map": false,
+      "ranges": [
+        {
+          "address": 1204289536,
+          "size": 65536,
+          "end_exclusive": 1204355072
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/pstore-reserved-memory@47c90000",
+      "compatible": "mediatek,pstore",
+      "status": null,
+      "no_map": false,
+      "ranges": [
+        {
+          "address": 1204355072,
+          "size": 917504,
+          "end_exclusive": 1205272576
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/minirdump-reserved-memory@47d70000",
+      "compatible": "mediatek,minirdump",
+      "status": null,
+      "no_map": false,
+      "ranges": [
+        {
+          "address": 1205272576,
+          "size": 65536,
+          "end_exclusive": 1205338112
+        }
+      ]
+    },
+    {
+      "path": "/reserved-memory/reserve-memory-sspm_share",
+      "compatible": "mediatek,reserve-memory-sspm_share",
+      "status": "okay",
+      "no_map": true,
+      "ranges": []
+    },
+    {
+      "path": "/reserved-memory/reserve-memory-scp_share",
+      "compatible": "mediatek,reserve-memory-scp_share",
+      "status": null,
+      "no_map": true,
+      "ranges": []
+    },
+    {
+      "path": "/reserved-memory/consys-reserve-memory",
+      "compatible": "mediatek,consys-reserve-memory",
+      "status": null,
+      "no_map": true,
+      "ranges": []
+    },
+    {
+      "path": "/reserved-memory/wifi-reserve-memory",
+      "compatible": "mediatek,wifi-reserve-memory",
+      "status": null,
+      "no_map": true,
+      "ranges": []
+    },
+    {
+      "path": "/reserved-memory/soter-shared-mem",
+      "compatible": "microtrust,shared_mem",
+      "status": null,
+      "no_map": true,
+      "ranges": []
+    }
+  ],
+  "scope": "Live stock bootloader-provided metadata only; no reserved-memory contents read."
+}

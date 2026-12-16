@@ -1,0 +1,125 @@
+{
+  "scope": "Known blockers for board binding migration; reference DTs are not deployable",
+  "source_modules_pin": "4d505a4292dab3176a45fec66dc85debc362e24c",
+  "items": [
+    {
+      "provider": "PMIC wrapper",
+      "stock_path": "/pwrap@1000d000",
+      "stock_compatible": "\"mediatek,pwrap\"",
+      "native_compatible": "mediatek,mt6765-pwrap",
+      "status": "BLOCKED_BOARD_BINDING",
+      "requirements": "Modern compatible and actual required clock references; preserve physical address and recorded IRQ specifier. No hard-coded Linux IRQ number."
+    },
+    {
+      "provider": "MT6357 MFD/regulators",
+      "stock_path": "/mt-pmic",
+      "stock_compatible": "\"mediatek,mt_pmic\"",
+      "status": "BLOCKED_BOARD_BINDING",
+      "requirements": "MFD core expects parent regmap from PWrap; stock PMIC is a root sibling. Reparent and translate regulator enclosure preserving all X652 voltage/ramp/supply values."
+    },
+    {
+      "provider": "MT6765 pinctrl/EINT",
+      "stock_path": "/pinctrl@1000b000",
+      "stock_reg": "<0x00 0x1000b000 0x00 0x1000>",
+      "stock_interrupt_cells": "<0x04>",
+      "status": "BLOCKED_BOARD_BINDING",
+      "requirements": "Translate legacy regmap references and interrupt specifiers to actual Paris/EINT binding; do not change only the interrupt-cell count."
+    },
+    {
+      "provider": "MT6765 power/clock domains",
+      "stock_path": "/scpsys@10001000",
+      "stock_compatible": "\"mediatek,scpsys\\0syscon\"",
+      "stock_reg": "<0x00 0x10001000 0x00 0x1000 0x00 0x10006000 0x00 0x1000 0x00 0x14002000 0x00 0x1000 0x00 0x1020e000 0x00 0x1000 0x00 0x18004000 0x00 0x1000 0x00 0x18002000 0x00 0x1000>",
+      "native_clock_compatible": "mediatek,scpsys-clk",
+      "status": "BLOCKED_BOARD_BINDING",
+      "requirements": "Map each of_iomap index to its actual resource using source evidence; keep separate genpd and legacy clock-provider roles."
+    },
+    {
+      "provider": "UART",
+      "physical_regs": [
+        "0x11002000",
+        "0x11003000"
+      ],
+      "status": "ADDRESS_VERIFIED_BINDINGS_PENDING",
+      "requirements": "Unit-address names in old DTS are misleading; preserve reg values and validate clocks/DMA."
+    },
+    {
+      "provider": "USB",
+      "status": "SOURCE_BUILD_PENDING",
+      "requirements": "MTK USB20/MUSB. Do not substitute DWC3. PHY/reset/power roles require separate DT validation."
+    }
+  ],
+  "driver_evidence": {
+    "drivers/pinctrl/mediatek/pinctrl-mt6765.c": [
+      {
+        "line": 1062,
+        "text": "{ .compatible = \"mediatek,mt6765-pinctrl\", .data = &mt6765_data },"
+      },
+      {
+        "line": 1068,
+        "text": ".name = \"mt6765-pinctrl\","
+      }
+    ],
+    "drivers/pinctrl/mediatek/pinctrl-paris.c": [
+      {
+        "line": 1028,
+        "text": "hw->base[i] = of_iomap(np, i);"
+      },
+      {
+        "line": 1656,
+        "text": "hw->base[0] = (struct regmap *)dev_get_regmap(pdev->dev.parent, NULL);"
+      }
+    ],
+    "drivers/clk/mediatek/clk-mt6765-pg.c": [
+      {
+        "line": 3010,
+        "text": "return of_iomap(np, index);"
+      },
+      {
+        "line": 3061,
+        "text": "{ .compatible = \"mediatek,scpsys-clk\", },"
+      }
+    ],
+    "drivers/soc/mediatek/mtk-pmic-wrap.c": [
+      {
+        "line": 5000,
+        "text": ".compatible = \"mediatek,mt6765-pwrap\","
+      },
+      {
+        "line": 5187,
+        "text": "wrp->clk_spi = devm_clk_get(wrp->dev, \"spi\");"
+      },
+      {
+        "line": 5194,
+        "text": "wrp->clk_wrap = devm_clk_get(wrp->dev, \"wrap\");"
+      },
+      {
+        "line": 5202,
+        "text": "wrp->clk_ulposc = devm_clk_get(wrp->dev, \"ulposc\");"
+      },
+      {
+        "line": 5210,
+        "text": "wrp->clk_ulposc_osc = devm_clk_get(wrp->dev, \"ulposc_osc\");"
+      },
+      {
+        "line": 5220,
+        "text": "wrp->clk_wrap_sys = devm_clk_get(wrp->dev, \"wrap_sys\");"
+      },
+      {
+        "line": 5228,
+        "text": "wrp->clk_wrap_tmr = devm_clk_get(wrp->dev, \"wrap_tmr\");"
+      }
+    ],
+    "drivers/mfd/mt6397-core.c": [
+      {
+        "line": 791,
+        "text": "pmic->regmap = dev_get_regmap(pdev->dev.parent, NULL);"
+      }
+    ]
+  },
+  "donor_dts_caveats": [
+    "Both gpio@10005000 and pinctrl@1000b000 are labeled pio in the pinned donor source.",
+    "Donor main_pmic declares interrupt-cells=2 but provides a five-cell interrupt property.",
+    "The root donor file includes product MT6370/RT9471/Trusty definitions; these are not X652 board authority."
+  ]
+}

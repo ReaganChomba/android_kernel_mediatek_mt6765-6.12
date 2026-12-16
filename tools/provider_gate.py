@@ -1,0 +1,49 @@
+"""Register native Stage B providers and require their actual build products."""
+import hashlib
+import json
+
+
+def apply(ci):
+    manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+    modified = set()
+    for item in manifest["additions"]:
+        path = ci.WS / item["path"]
+        ci.check_scope(path, ci.WS)
+        text = path.read_text(encoding="utf-8")
+        if hashlib.sha256(text.encode()).hexdigest() != item["source_text_sha256_lf"]:
+            raise RuntimeError("Platform BUILD source changed: " + item["path"])
+        for change in manifest["modifications"]:
+            if change["path"] != item["path"]:
+                continue
+            if text.count(change["before"]) != 1:
+                raise RuntimeError("Platform dependency binding changed")
+            text = text.replace(change["before"], change["after"])
+            modified.add(change["path"])
+        addition = (ci.SOURCE / item["append_file"]).read_text()
+        path.write_text(text + "\n" + addition)
+    if modified != {item["path"] for item in manifest["modifications"]}:
+        raise RuntimeError("Not all platform dependency bindings were applied")
+    ci.write_json(ci.META / "platform-inputs.json", manifest)
+
+
+def check_products(ci):
+    manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+    expression = "set(" + " ".join(p["label"] for p in manifest["providers"]) + ")"
+    files = ci.query_files(expression, "platform-provider-files")
+    report, missing = [], []
+    for provider in manifest["providers"]:
+        candidates = {str(path): path for path in files if path.name == provider["out"]}
+        if len(candidates) != 1:
+            missing.append({"label": provider["label"], "out": provider["out"], "matches": len(candidates)})
+            continue
+        path = next(iter(candidates.values()))
+        if not path.is_file():
+            missing.append({"label": provider["label"], "out": provider["out"], "exists": False})
+            continue
+        ci.check_scope(path, ci.WS)
+        report.append({**provider, "built_path": str(path.resolve().relative_to(ci.WS.resolve())),
+                       "bytes": path.stat().st_size, "sha256": ci.digest(path)})
+    ci.write_json(ci.META / "platform-products.json", {"passed": not missing,
+                  "providers": report, "missing": missing, "hardware_validated": False})
+    if missing:
+        raise RuntimeError("Selected platform provider objects were not produced: " + str(missing))

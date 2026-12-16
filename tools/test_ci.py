@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import struct
+from unittest.mock import patch
+
+from fdt_evidence import parse as parse_fdt, summary as fdt_summary
 
 spec = importlib.util.spec_from_file_location("bootstrap", Path(__file__).with_name("ci.py"))
 ci = importlib.util.module_from_spec(spec)
@@ -12,6 +16,30 @@ spec.loader.exec_module(ci)
 
 
 class ConfigTests(unittest.TestCase):
+    def test_platform_aggregate_cannot_hide_a_failed_dt_gate(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp, patch.object(ci, "META", Path(temp)):
+            ci.write_json(ci.META / "stage-stock_dt_preservation.json", {"exit_code": 1})
+            ci.write_json(ci.META / "stage-compile_kernel.json", {"exit_code": 0})
+            ci.write_json(ci.META / "platform-products.json", {"passed": True})
+            with self.assertRaises(RuntimeError):
+                ci.platform_acceptance()
+            ci.write_json(ci.META / "stage-stock_dt_preservation.json", {"exit_code": 0})
+            ci.platform_acceptance()
+            self.assertTrue(json.loads((ci.META / "platform-gates.json").read_text())["passed"])
+
+    def test_dt_reference_comparison_ignores_only_phandle_identity(self):
+        a = {"/supply": {"phandle": struct.pack(">I", 1), "regulator-min-microvolt": struct.pack(">I", 1800000)},
+             "/consumer": {"vdd-supply": struct.pack(">I", 1)}}
+        b = {"/supply": {"phandle": struct.pack(">I", 22), "regulator-min-microvolt": struct.pack(">I", 1800000)},
+             "/consumer": {"vdd-supply": struct.pack(">I", 22)}}
+        self.assertEqual(fdt_summary(a), fdt_summary(b))
+        b["/supply"]["regulator-min-microvolt"] = struct.pack(">I", 3300000)
+        self.assertNotEqual(fdt_summary(a), fdt_summary(b))
+
+    def test_fdt_parser_rejects_truncated_header(self):
+        with self.assertRaises(ValueError):
+            parse_fdt(b"\xd0\x0d\xfe\xed")
+
     def test_native_prebuilt_mode_uses_environment_value(self):
         policy = json.loads((ci.SOURCE / "manifests/framework-repairs.json").read_text())["repairs"][0]
         expression = policy["after"].removeprefix("if ").removesuffix(":")
@@ -56,9 +84,9 @@ class ConfigTests(unittest.TestCase):
             ci.kleaf_api_compat(base, public, changed, policy)
 
     def valid_config(self):
-        return (ci.SOURCE / "configs/x652.config").read_text() + "\n" + "\n".join([
-            "CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", "CONFIG_DEVICE_MODULES_REGULATOR_MT6357=m",
-            "CONFIG_DEVICE_MODULE_COMMON_CLK_MT6765=m", "CONFIG_USB_MTK_HDRC=m"])
+        values = json.loads((ci.SOURCE / "manifests/platform.json").read_text())["required_config"]
+        return (ci.SOURCE / "configs/x652.config").read_text() + "\n" + "\n".join(
+            key + "=" + value for key, value in values.items())
 
     def test_requested_policy_resolves(self):
         self.assertEqual(ci.assert_config(self.valid_config()), {})
