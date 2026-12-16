@@ -512,7 +512,7 @@ def collect():
         for directory, dirs, files in os.walk(root, followlinks=False):
             for name in files:
                 if name not in {"Image", "Image.gz", "Image.lz4", "vmlinux", "System.map",
-                                "Module.symvers", "modules.order", ".config"} and not name.endswith((".ko", ".dtb", ".dtbo")):
+                                "Module.symvers", "modules.order", ".config", "signing_key.x509"} and not name.endswith((".ko", ".dtb", ".dtbo")):
                     continue
                 path = Path(directory) / name
                 if not path.is_file():

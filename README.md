@@ -151,3 +151,13 @@ development key, not a production signing setup. Only its public certificate
 fingerprint is recorded in CI. No KMI allowlist expansion, checker disable,
 dummy signature or private key dump is introduced. Actual KMI and hardware
 acceptance remain separate gates.
+
+Run49721359293 passed the shared-key configuration gates but modules_install
+failed because the module-only mixed build lacks certs/signing_key.x509. The
+pinned certs/Makefile produces that public certificate during the base kernel
+build; scripts/Makefile.modinst requires it when signing modules. Declare it as
+an additional base output and restore that exact base-owned File into the module
+output tree before installation, with an explicit Bazel action input. Ambiguous
+certificate providers fail. Public certificate artifacts are collected; this
+repair does not export private keys, regenerate a different certificate, or
+disable module signing/symbol checks.

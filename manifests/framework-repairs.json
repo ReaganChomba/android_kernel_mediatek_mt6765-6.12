@@ -21,6 +21,20 @@
       "before": "# CONFIG_MODULE_SIG_ALL is not set",
       "after": "CONFIG_MODULE_SIG_ALL=y",
       "reason": "This target rebuilds in-tree GKI modules from the same core source. Sign them using the same key trusted by the source-built base kernel, rather than misclassifying them as unsigned vendor modules. Keep the GKI symbol-protection check enabled."
+    },
+    {
+      "path": "build/bazel_mgk_rules/mgk.bzl",
+      "source_text_sha256_lf": "349495193575f6a9940707690a947fa02207c20bd17739b73aad109308b7baae",
+      "before": "                outs = DEFAULT_GKI_OUTS,",
+      "after": "                outs = DEFAULT_GKI_OUTS + ([\"certs/signing_key.x509\"] if \"x652.config\" in DEFCONFIG_OVERLAYS.split(\" \") else []),",
+      "reason": "Declare the actual public module-signing certificate produced by the base kernel so it is available through KernelBuildMixedTreeInfo; module-only builds do not generate this built-in certificate themselves."
+    },
+    {
+      "path": "build/kernel/kleaf/impl/kernel_build.bzl",
+      "source_text_sha256_lf": "14c7f8d6b05503bc4e60b2ddd4cd222a092345f464a4686128ae95ef4d3c0ce8",
+      "before": "        inputs.append(base_kernel[KernelBuildUnameInfo].kernel_release)\n        tools.append(ctx.executable._get_kmi_string)\n",
+      "after": "        inputs.append(base_kernel[KernelBuildUnameInfo].kernel_release)\n        tools.append(ctx.executable._get_kmi_string)\n\n        # The base kernel owns the certificate embedded in its trust store.\n        # Module-only mixed builds do not regenerate certs/signing_key.x509.\n        signing_certs = [file for file in base_kernel[KernelBuildMixedTreeInfo].files.to_list()\n                         if file.basename == \"signing_key.x509\"]\n        if len(signing_certs) > 1:\n            fail(\"Multiple base module-signing certificates are ambiguous\")\n        if signing_certs:\n            cmd += \"\"\"\n                mkdir -p \"${{OUT_DIR}}/certs\"\n                cp -L \"{certificate}\" \"${{OUT_DIR}}/certs/signing_key.x509\"\n            \"\"\".format(certificate = signing_certs[0].path)\n            inputs += signing_certs\n",
+      "reason": "Consume the public certificate from the declared base-kernel File provider and declare it as a module-install action input. Preserve certs/signing_key.x509 required by the pinned scripts/Makefile.modinst. No private key is copied/exported by this repair."
     }
   ]
 }
