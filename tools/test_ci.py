@@ -1,0 +1,231 @@
+"""Source-level regression checks; no kernel build or tool installation."""
+import importlib.util
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import struct
+from unittest.mock import patch
+
+from fdt_evidence import parse as parse_fdt, summary as fdt_summary
+
+spec = importlib.util.spec_from_file_location("bootstrap", Path(__file__).with_name("ci.py"))
+ci = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_platform_aggregate_cannot_hide_a_failed_dt_gate(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp, patch.object(ci, "META", Path(temp)):
+            ci.write_json(ci.META / "stage-stock_dt_preservation.json", {"exit_code": 1})
+            ci.write_json(ci.META / "stage-compile_kernel.json", {"exit_code": 0})
+            ci.write_json(ci.META / "platform-products.json", {"passed": True})
+            with self.assertRaises(RuntimeError):
+                ci.platform_acceptance()
+            ci.write_json(ci.META / "stage-stock_dt_preservation.json", {"exit_code": 0})
+            ci.platform_acceptance()
+            self.assertTrue(json.loads((ci.META / "platform-gates.json").read_text())["passed"])
+
+    def test_dt_reference_comparison_ignores_only_phandle_identity(self):
+        a = {"/supply": {"phandle": struct.pack(">I", 1), "regulator-min-microvolt": struct.pack(">I", 1800000)},
+             "/consumer": {"vdd-supply": struct.pack(">I", 1)}}
+        b = {"/supply": {"phandle": struct.pack(">I", 22), "regulator-min-microvolt": struct.pack(">I", 1800000)},
+             "/consumer": {"vdd-supply": struct.pack(">I", 22)}}
+        self.assertEqual(fdt_summary(a), fdt_summary(b))
+        b["/supply"]["regulator-min-microvolt"] = struct.pack(">I", 3300000)
+        self.assertNotEqual(fdt_summary(a), fdt_summary(b))
+
+    def test_fdt_parser_rejects_truncated_header(self):
+        with self.assertRaises(ValueError):
+            parse_fdt(b"\xd0\x0d\xfe\xed")
+
+    def test_native_prebuilt_mode_uses_environment_value(self):
+        policy = json.loads((ci.SOURCE / "manifests/framework-repairs.json").read_text())["repairs"][0]
+        expression = policy["after"].removeprefix("if ").removesuffix(":")
+        for mode, expected in [("no", False), ("ogki", False), ("yes", True), ("false", True)]:
+            self.assertEqual(eval(expression, {"OPLUS_USE_PREBUILT_BOOTIMAGE": mode}), expected)
+
+    def test_framework_binding_repair_rejects_changed_source(self):
+        policy = dict(json.loads((ci.SOURCE / "manifests/framework-repairs.json").read_text())["repairs"][0])
+        fixture = 'native_base_files = unchanged\n' + policy["before"] + '\n'
+        policy["source_text_sha256_lf"] = hashlib.sha256(fixture.encode()).hexdigest()
+        repaired = ci.repair_framework_source(fixture, policy)
+        self.assertIn('native_base_files = unchanged', repaired)
+        self.assertIn(policy["after"], repaired)
+        with self.assertRaises(RuntimeError):
+            ci.repair_framework_source(fixture + '# drift\n', policy)
+
+    def api_fixture(self):
+        upstream = (ci.SOURCE / "compat/kleaf/abi_update.bzl").read_text()
+        base = upstream.split("\nSTGDIFF_CHANGE_CODE", 1)[0]
+        policy = json.loads((ci.SOURCE / "manifests/kleaf-api-compat.json").read_text())
+        public = policy["export_anchor"] + "\nkernel_abi = _kernel_abi\n"
+        policy["public_sha256_lf"] = hashlib.sha256(public.encode()).hexdigest()
+        return base, public, upstream, policy
+
+    def test_real_multi_abi_backport_preserves_existing_rule(self):
+        base, public, upstream, policy = self.api_fixture()
+        result, exports = ci.kleaf_api_compat(base, public, upstream, policy)
+        self.assertTrue(result.startswith(base))
+        self.assertIn("def _multi_abi_update_impl(ctx):", result)
+        self.assertIn('target[DefaultInfo].files_to_run.executable.short_path', result)
+        self.assertIn('STGDIFF_CHANGE_CODE = 4', result)
+        self.assertIn('multi_abi_update = _multi_abi_update', exports)
+        self.assertIn('kernel_abi = _kernel_abi', exports)
+
+    def test_api_backport_rejects_framework_drift_and_unrelated_replacement(self):
+        base, public, upstream, policy = self.api_fixture()
+        with self.assertRaises(RuntimeError):
+            ci.kleaf_api_compat(base + "# drift\n", public, upstream, policy)
+        changed = "# changed old rule\n" + upstream
+        policy["upstream_sha256_lf"] = hashlib.sha256(changed.encode()).hexdigest()
+        with self.assertRaises(RuntimeError):
+            ci.kleaf_api_compat(base, public, changed, policy)
+
+    def valid_config(self):
+        values = json.loads((ci.SOURCE / "manifests/platform.json").read_text())["required_config"]
+        return (ci.SOURCE / "configs/x652.config").read_text() + "\n" + "\n".join(
+            key + "=" + value for key, value in values.items())
+
+    def test_requested_policy_resolves(self):
+        self.assertEqual(ci.assert_config(self.valid_config()), {})
+
+    def test_donor_tee_reenabled_fails(self):
+        bad = ci.assert_config(self.valid_config() + "\nCONFIG_TRUSTONIC_TEE_SUPPORT=m\n")
+        self.assertIn("CONFIG_TRUSTONIC_TEE_SUPPORT", bad)
+
+    def test_hardware_selector_lost_fails(self):
+        bad = ci.assert_config(self.valid_config().replace("CONFIG_DEVICE_MODULES_PINCTRL_MT6765=m", ""))
+        self.assertIn("CONFIG_DEVICE_MODULES_PINCTRL_MT6765", bad)
+
+    def test_unsupported_ffa_is_not_enabled_to_satisfy_a_stale_output(self):
+        bad = ci.assert_config(self.valid_config() + "\nCONFIG_ARM_FFA_TRANSPORT=m\n")
+        self.assertIn("CONFIG_ARM_FFA_TRANSPORT", bad)
+
+    def test_unsigned_core_rebuild_does_not_pass_the_config_gate(self):
+        bad = ci.assert_config(self.valid_config() + "\n# CONFIG_MODULE_SIG_ALL is not set\n")
+        self.assertIn("CONFIG_MODULE_SIG_ALL", bad)
+
+    def test_module_key_cannot_differ_from_the_bound_base_key(self):
+        bad = ci.assert_config(self.valid_config() + '\nCONFIG_MODULE_SIG_KEY="other.pem"\n')
+        self.assertIn("CONFIG_MODULE_SIG_KEY", bad)
+
+    def test_imported_common_output_aliases_are_scoped_by_the_deferral(self):
+        patch, names = ci.selection_patch('mgk_64_common_user_modules = mgk_module_user_outs\n')
+        self.assertEqual(names, ['mgk_64_common_user_modules'])
+        namespace = {"DEFCONFIG_OVERLAYS": "mt6765_overlay.config x652.config",
+                     "mgk_64_common_user_modules": ["drivers/firmware/arm_ffa/ffa-core.ko", "native.ko"],
+                     "type": lambda x: "string" if isinstance(x, str) else "list",
+                     "print": lambda *args: None}
+        exec(patch, namespace)
+        self.assertEqual(namespace["mgk_64_common_user_modules"], ["native.ko"])
+
+    def test_config_assertions_target_external_kconfig_not_pure_ack(self):
+        self.assertEqual(ci.MANIFEST["config_target"],
+                         "//kernel_device_modules-6.12:mgk_64_k612.user_config")
+        self.assertNotEqual(ci.MANIFEST["config_target"], ci.MANIFEST["base_config_target"])
+
+    def test_kconfig_closure_finds_nested_missing_includes_and_normalizes_slashes(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
+            root = Path(temp)
+            (root / "Kconfig.ext").write_text('source "$(KCONFIG_EXT_PREFIX)/child"\n')
+            (root / "child").write_text('source "$(KCONFIG_EXT_PREFIX)missing"\n')
+            result = ci.audit_kconfig_inputs(root)
+            self.assertEqual(result["missing"], ["missing"])
+            self.assertEqual(result["unresolved"], [])
+
+    def test_specific_donor_include_repair_retains_native_config_and_rejects_drift(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
+            root = Path(temp)
+            line = 'source "$(KCONFIG_EXT_PREFIX)oppo_missing"'
+            data = ('config MTK_VOW_SUPPORT\n\ttristate "Native VOW"\n' + line + '\n').encode()
+            (root / "Kconfig.ext").write_bytes(data)
+            policy = {"missing_include": "oppo_missing", "repairs": [{"path": "Kconfig.ext",
+                      "sha256_raw": hashlib.sha256(data).hexdigest(), "remove_line": line}], "line_endings": []}
+            ci.repair_kconfig_inputs(root, policy)
+            self.assertIn('config MTK_VOW_SUPPORT', (root / "Kconfig.ext").read_text())
+            self.assertEqual(ci.audit_kconfig_inputs(root)["missing"], [])
+            with self.assertRaises(RuntimeError):
+                ci.repair_kconfig_inputs(root, policy)
+
+    def test_exact_pins_and_rust_patch_release(self):
+        paths = {}
+        for item in ci.MANIFEST["archives"]:
+            self.assertRegex(item["commit"], r"^[0-9a-f]{40}$")
+            self.assertNotIn(item["path"], paths)
+            paths[item["path"]] = item
+        self.assertEqual(paths["prebuilts/rust/linux-x86/1.82.0.p2"]["subpath"], "linux-x86/1.82.0.p2")
+
+    def test_path_guard_rejects_escape(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
+            root = Path(temp)
+            ci.check_scope(root / "valid", root)
+            with self.assertRaises(RuntimeError):
+                ci.check_scope(root / ".." / "outside", root)
+
+    def test_deferred_outputs_removed_without_losing_platform_provider(self):
+        source = "mgk_64_devices = []\nmgk_64_platforms = {}\n"
+        patch, names = ci.selection_patch(source)
+        namespace = {"DEFCONFIG_OVERLAYS": "mt6765_overlay.config x652.config",
+                     "mgk_64_devices": ["drivers/tee/gud/600/mcDrvModule.ko", "drivers/clk/clk-mt6765.ko",
+                                        "drivers/firmware/arm_ffa/ffa-core.ko"],
+                     "mgk_64_platforms": {"drivers/gpu/mediatek/gpufreq/x.ko": "mt6765",
+                                          "drivers/regulator/mt6357-regulator.ko": "mt6765"},
+                     "type": lambda x: "dict" if isinstance(x, dict) else "string" if isinstance(x, str) else "list",
+                     "print": lambda *args: None}
+        exec(patch, namespace)
+        self.assertEqual(namespace["mgk_64_devices"], ["drivers/clk/clk-mt6765.ko"])
+        self.assertEqual(namespace["mgk_64_platforms"], {"drivers/regulator/mt6357-regulator.ko": "mt6765"})
+
+    def test_source_patch_has_x652_guard_and_refuses_duplicate(self):
+        with self.assertRaises(RuntimeError):
+            ci.selection_patch("_x652_stage_a_deferrals")
+        patch, _ = ci.selection_patch("mgk_64_devices = []\n")
+        namespace = {"DEFCONFIG_OVERLAYS": "other.config", "mgk_64_devices": ["drivers/tee/gud/x.ko"]}
+        exec(patch, namespace)
+        self.assertEqual(namespace["mgk_64_devices"], ["drivers/tee/gud/x.ko"])
+
+    def test_documentation_scope_preserves_pinned_local_overrides(self):
+        override = 'local_path_override(module_name = "rules_cc", path = "external/bazelbuild-rules_cc")'
+        text = 'bazel_dep(name = "stardoc", version = "0.7.2", dev_dependency = True, repo_name = "io_bazel_stardoc")\n' + override
+        result = ci.documentation_scope(text)
+        self.assertIn(override, result)
+        self.assertNotIn('name = "stardoc"', result)
+        with self.assertRaises(RuntimeError):
+            ci.documentation_scope(override)
+
+    def test_load_audit_ignores_documentation_examples_and_finds_real_missing_file(self):
+        with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp:
+            root = Path(temp)
+            package = root / ci.DM
+            package.mkdir()
+            (package / "BUILD.bazel").write_text('"""load("//fake:example.bzl")"""\nload(":real.bzl", "x")\n')
+            result = ci.audit_loads(root)
+            self.assertEqual(result["missing"], [str(Path(ci.DM) / "real.bzl")])
+
+    def test_selection_repair_requires_exact_audited_source(self):
+        source = 'live_registration = []\n        obsolete.pop("missing")\n'
+        policy = {"source_text_sha256_lf": hashlib.sha256(source.encode()).hexdigest(),
+                  "repairs": [{"line": 2, "source_call": '        obsolete.pop("missing")'}]}
+        fixed = ci.repair_selection(source, policy)
+        self.assertIn('live_registration = []', fixed)
+        self.assertNotIn('obsolete.pop(', fixed)
+        with self.assertRaises(RuntimeError):
+            ci.repair_selection(source + "changed\n", policy)
+
+    def test_provider_deferral_retains_config_and_source_inputs(self):
+        patch, names = ci.selection_patch('mgk_64_devices = []\nmgk_64_device_modules_srcs = []\nmgk_64_device_modules_kconfigs = []\n')
+        self.assertEqual(names, ["mgk_64_devices"])
+
+    def test_base_owned_modules_leave_extension_only_paths_intact(self):
+        text = 'eng = [\n    "fs/pstore/pstore_blk.ko",\n    "extension.ko",\n]\ndebug = [\n    "fs/pstore/pstore_blk.ko",\n]\n'
+        fixed = ci.reconcile_common_module_ownership(text, ["fs/pstore/pstore_blk.ko"])
+        self.assertIn('    "extension.ko",', fixed)
+        self.assertNotIn('    "fs/pstore/pstore_blk.ko",', fixed)
+        with self.assertRaises(RuntimeError):
+            ci.reconcile_common_module_ownership(fixed, ["fs/pstore/pstore_blk.ko"])
+
+
+if __name__ == "__main__":
+    unittest.main()

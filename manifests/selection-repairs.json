@@ -1,0 +1,865 @@
+{
+  "source_commit": "4d505a4292dab3176a45fec66dc85debc362e24c",
+  "source_text_sha256_lf": "9201e6097514a2c0dd89e3306a66ba76b1e377a811d7b9a647819faac273e0f6",
+  "overlays": "mt6765_overlay.config x652.config",
+  "model": "tools/model_selection.py",
+  "validation": "Strict repaired selection succeeds and all exported module lists/dicts equal the baseline idempotent-exclusion model. Actual Bazel remains required.",
+  "repairs": [
+    {
+      "line": 3827,
+      "collection": "mgk_64_platform_device_modules",
+      "operation": "pop",
+      "key": "drivers/clk/mediatek/clk-chk-mt6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_platform_device_modules.pop(\"drivers/clk/mediatek/clk-chk-mt6989.ko\")"
+    },
+    {
+      "line": 3828,
+      "collection": "mgk_64_platform_device_modules",
+      "operation": "pop",
+      "key": "drivers/clk/mediatek/pd-chk-mt6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_platform_device_modules.pop(\"drivers/clk/mediatek/pd-chk-mt6989.ko\")"
+    },
+    {
+      "line": 3829,
+      "collection": "mgk_64_platform_device_modules",
+      "operation": "pop",
+      "key": "drivers/clk/mediatek/clk-chk-mt6991.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_platform_device_modules.pop(\"drivers/clk/mediatek/clk-chk-mt6991.ko\")"
+    },
+    {
+      "line": 3830,
+      "collection": "mgk_64_platform_device_modules",
+      "operation": "pop",
+      "key": "drivers/clk/mediatek/pd-chk-mt6991.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_platform_device_modules.pop(\"drivers/clk/mediatek/pd-chk-mt6991.ko\")"
+    },
+    {
+      "line": 3833,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/sound/soc/codecs:mt6359p-accdet",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/sound/soc/codecs:mt6359p-accdet\".format(kernel_version))"
+    },
+    {
+      "line": 3875,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/gpu/drm/panel/mediatek-cust-panel-sample.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/gpu/drm/panel/mediatek-cust-panel-sample.ko\")"
+    },
+    {
+      "line": 3876,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/gpu/drm/panel/mediatek-drm-gateic.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/gpu/drm/panel/mediatek-drm-gateic.ko\")"
+    },
+    {
+      "line": 3877,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/gpu/drm/panel/mediatek-drm-panel-drv.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/gpu/drm/panel/mediatek-drm-panel-drv.ko\")"
+    },
+    {
+      "line": 3903,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/mdpm/mtk_mdpm.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/mdpm/mtk_mdpm.ko\")"
+    },
+    {
+      "line": 3919,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/backlight_cooling.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/backlight_cooling.ko\")"
+    },
+    {
+      "line": 3920,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/board_temp.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/board_temp.ko\")"
+    },
+    {
+      "line": 3921,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/charger_cooling.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/charger_cooling.ko\")"
+    },
+    {
+      "line": 3922,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/md_cooling_all.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/md_cooling_all.ko\")"
+    },
+    {
+      "line": 3923,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/pmic_temp.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/pmic_temp.ko\")"
+    },
+    {
+      "line": 3924,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/soc_temp_ldro.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/soc_temp_ldro.ko\")"
+    },
+    {
+      "line": 3925,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/soc_temp_lvts.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/soc_temp_lvts.ko\")"
+    },
+    {
+      "line": 3926,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/thermal_interface.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/thermal_interface.ko\")"
+    },
+    {
+      "line": 3928,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/thermal_trace.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/thermal_trace.ko\")"
+    },
+    {
+      "line": 3929,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/vtskin_temp.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/vtskin_temp.ko\")"
+    },
+    {
+      "line": 3930,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/thermal/mediatek/wifi_cooling.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/thermal/mediatek/wifi_cooling.ko\")"
+    },
+    {
+      "line": 3931,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-core.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-core.ko\")"
+    },
+    {
+      "line": 3932,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-ffa.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-ffa.ko\")"
+    },
+    {
+      "line": 3933,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-ipc.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-ipc.ko\")"
+    },
+    {
+      "line": 3934,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-log.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-log.ko\")"
+    },
+    {
+      "line": 3935,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-populate.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-populate.ko\")"
+    },
+    {
+      "line": 3936,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-smc.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-smc.ko\")"
+    },
+    {
+      "line": 3937,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-test.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-test.ko\")"
+    },
+    {
+      "line": 3938,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-virtio.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-virtio.ko\")"
+    },
+    {
+      "line": 3939,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/trusty/trusty-virtio-polling.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/trusty/trusty-virtio-polling.ko\")"
+    },
+    {
+      "line": 3960,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/sda/cache-parity.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/sda/cache-parity.ko\")"
+    },
+    {
+      "line": 3961,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/dma/mediatek/mtk-cqdma.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/dma/mediatek/mtk-cqdma.ko\")"
+    },
+    {
+      "line": 3963,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/pkvm_tmem/pkvm_tmem.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/pkvm_tmem/pkvm_tmem.ko\")"
+    },
+    {
+      "line": 3964,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/tee/teei/510/isee-ffa.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/tee/teei/510/isee-ffa.ko\")"
+    },
+    {
+      "line": 3973,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/sspm/v3/sspm_v3.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/sspm/v3/sspm_v3.ko\")"
+    },
+    {
+      "line": 3997,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/qos/mtk_qos.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/qos/mtk_qos.ko\")"
+    },
+    {
+      "line": 3999,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/ssc/debug/v1/mtk-ssc-dbg-v1.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/ssc/debug/v1/mtk-ssc-dbg-v1.ko\")"
+    },
+    {
+      "line": 4000,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/ssc/debug/v2/mtk-ssc-dbg-v2.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/ssc/debug/v2/mtk-ssc-dbg-v2.ko\")"
+    },
+    {
+      "line": 4001,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/ssc/mtk-ssc.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/ssc/mtk-ssc.ko\")"
+    },
+    {
+      "line": 4005,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug/v6991/subsys:mtk-swpm-audio-dbg-v6991",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug/v6991/subsys:mtk-swpm-audio-dbg-v6991\".format(kernel_version))"
+    },
+    {
+      "line": 4006,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug/v6993/subsys:mtk-swpm-audio-dbg-v6993",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug/v6993/subsys:mtk-swpm-audio-dbg-v6993\".format(kernel_version))"
+    },
+    {
+      "line": 4007,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug/v6991/subsys:mtk-swpm-disp-dbg-v6991",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug/v6991/subsys:mtk-swpm-disp-dbg-v6991\".format(kernel_version))"
+    },
+    {
+      "line": 4008,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-core-dbg-v6886.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-core-dbg-v6886.ko\")"
+    },
+    {
+      "line": 4009,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-cpu-dbg-v6886.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-cpu-dbg-v6886.ko\")"
+    },
+    {
+      "line": 4010,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-dbg-v6886.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-dbg-v6886.ko\")"
+    },
+    {
+      "line": 4011,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-mem-dbg-v6886.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6886/mtk-swpm-mem-dbg-v6886.ko\")"
+    },
+    {
+      "line": 4012,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-core-dbg-v6897.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-core-dbg-v6897.ko\")"
+    },
+    {
+      "line": 4013,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-cpu-dbg-v6897.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-cpu-dbg-v6897.ko\")"
+    },
+    {
+      "line": 4014,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-dbg-v6897.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-dbg-v6897.ko\")"
+    },
+    {
+      "line": 4015,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-mem-dbg-v6897.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-mem-dbg-v6897.ko\")"
+    },
+    {
+      "line": 4016,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-smap-dbg-v6983.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-smap-dbg-v6983.ko\")"
+    },
+    {
+      "line": 4017,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-core-dbg-v6983.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-core-dbg-v6983.ko\")"
+    },
+    {
+      "line": 4018,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-cpu-dbg-v6983.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-cpu-dbg-v6983.ko\")"
+    },
+    {
+      "line": 4019,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-dbg-v6983.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-dbg-v6983.ko\")"
+    },
+    {
+      "line": 4020,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-mem-dbg-v6983.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6983/mtk-swpm-mem-dbg-v6983.ko\")"
+    },
+    {
+      "line": 4021,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-smap-dbg-v6985.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-smap-dbg-v6985.ko\")"
+    },
+    {
+      "line": 4022,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-core-dbg-v6985.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-core-dbg-v6985.ko\")"
+    },
+    {
+      "line": 4023,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-cpu-dbg-v6985.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-cpu-dbg-v6985.ko\")"
+    },
+    {
+      "line": 4024,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-dbg-v6985.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-dbg-v6985.ko\")"
+    },
+    {
+      "line": 4025,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-mem-dbg-v6985.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6985/mtk-swpm-mem-dbg-v6985.ko\")"
+    },
+    {
+      "line": 4026,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug:mtk-swpm-dbg-v6991",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug:mtk-swpm-dbg-v6991\".format(kernel_version))"
+    },
+    {
+      "line": 4027,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug:mtk-swpm-dbg-v6993",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug:mtk-swpm-dbg-v6993\".format(kernel_version))"
+    },
+    {
+      "line": 4031,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/tinysys_scmi/tinysys-scmi.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/tinysys_scmi/tinysys-scmi.ko\")"
+    },
+    {
+      "line": 4033,
+      "collection": "mgk_64_kleaf_platform_modules",
+      "operation": "pop",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6886",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_platform_modules.pop(\"//kernel_device_modules-{}/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6886\".format(kernel_version))"
+    },
+    {
+      "line": 4035,
+      "collection": "mgk_64_kleaf_platform_modules",
+      "operation": "pop",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6897",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_platform_modules.pop(\"//kernel_device_modules-{}/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6897\".format(kernel_version))"
+    },
+    {
+      "line": 4036,
+      "collection": "mgk_64_kleaf_platform_modules",
+      "operation": "pop",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6983",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_platform_modules.pop(\"//kernel_device_modules-{}/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6983\".format(kernel_version))"
+    },
+    {
+      "line": 4037,
+      "collection": "mgk_64_kleaf_platform_modules",
+      "operation": "pop",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6985",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_platform_modules.pop(\"//kernel_device_modules-{}/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6985\".format(kernel_version))"
+    },
+    {
+      "line": 4044,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-audio-dbg-v6897.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6897/mtk-swpm-audio-dbg-v6897.ko\")"
+    },
+    {
+      "line": 4045,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-audio-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-audio-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4046,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-core-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-core-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4047,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-cpu-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-cpu-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4048,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4049,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-disp-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-disp-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4050,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-mem-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-mem-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4051,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-mml-dbg-v6989.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6989/mtk-swpm-mml-dbg-v6989.ko\")"
+    },
+    {
+      "line": 4052,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6991/mtk-swpm-disp-dbg-v6991.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6991/mtk-swpm-disp-dbg-v6991.ko\")"
+    },
+    {
+      "line": 4053,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6991/mtk-swpm-audio-dbg-v6991.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6991/mtk-swpm-audio-dbg-v6991.ko\")"
+    },
+    {
+      "line": 4054,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/swpm/modules/debug/v6991/mtk-swpm-mml-dbg-v6991.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/swpm/modules/debug/v6991/mtk-swpm-mml-dbg-v6991.ko\")"
+    },
+    {
+      "line": 4055,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug/v6991/subsys:mtk-swpm-isp-dbg-v6991",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug/v6991/subsys:mtk-swpm-isp-dbg-v6991\".format(kernel_version))"
+    },
+    {
+      "line": 4056,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug/v6993/subsys:mtk-swpm-disp-dbg-v6993",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug/v6993/subsys:mtk-swpm-disp-dbg-v6993\".format(kernel_version))"
+    },
+    {
+      "line": 4057,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/swpm/modules/debug/v6993/subsys:mtk-swpm-isp-dbg-v6993",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/swpm/modules/debug/v6993/subsys:mtk-swpm-isp-dbg-v6993\".format(kernel_version))"
+    },
+    {
+      "line": 4058,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/imgsensor/src/isp6s/imgsensor_isp6s.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/imgsensor/src/isp6s/imgsensor_isp6s.ko\")"
+    },
+    {
+      "line": 4062,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/cam_cal/src:camera_eeprom",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/cam_cal/src:camera_eeprom\".format(kernel_version))"
+    },
+    {
+      "line": 4065,
+      "collection": "mgk_64_kleaf_platform_modules",
+      "operation": "pop",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6989",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_platform_modules.pop(\"//kernel_device_modules-{}/drivers/misc/mediatek/cm_mgr:mtk_cm_mgr_mt6989\".format(kernel_version))"
+    },
+    {
+      "line": 4083,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/adsp/v1:adsp-v1",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/adsp/v1:adsp-v1\".format(kernel_version))"
+    },
+    {
+      "line": 4084,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/adsp/v2:adsp-v2",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/adsp/v2:adsp-v2\".format(kernel_version))"
+    },
+    {
+      "line": 4085,
+      "collection": "mgk_64_kleaf_device_modules",
+      "operation": "remove",
+      "key": "//kernel_device_modules-6.12/drivers/misc/mediatek/adsp/v3:adsp-v3",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_kleaf_device_modules.remove(\"//kernel_device_modules-{}/drivers/misc/mediatek/adsp/v3:adsp-v3\".format(kernel_version))"
+    },
+    {
+      "line": 4087,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/usb/usb_offload/usb_offload.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/usb/usb_offload/usb_offload.ko\")"
+    },
+    {
+      "line": 4101,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/apusys/apusys.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/apusys/apusys.ko\")"
+    },
+    {
+      "line": 4102,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/apusys/apu_aov.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/apusys/apu_aov.ko\")"
+    },
+    {
+      "line": 4103,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/apusys/power/apu_top.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/apusys/power/apu_top.ko\")"
+    },
+    {
+      "line": 4104,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/apusys/sapu/sapu.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/apusys/sapu/sapu.ko\")"
+    },
+    {
+      "line": 4105,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/sensor/2.0/sensorhub/sensorhub.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/sensor/2.0/sensorhub/sensorhub.ko\")"
+    },
+    {
+      "line": 4174,
+      "collection": "mgk_64_device_modules",
+      "operation": "remove",
+      "key": "drivers/misc/mediatek/performance/mtk_perf_ioctl_magt.ko",
+      "previous_removal_line": null,
+      "reason": "cleanup targets an entry already absent at this point",
+      "source_call": "        mgk_64_device_modules.remove(\"drivers/misc/mediatek/performance/mtk_perf_ioctl_magt.ko\")"
+    }
+  ],
+  "common_module_ownership": {
+    "modules": [
+      "fs/pstore/pstore_blk.ko",
+      "fs/pstore/pstore_zone.ko"
+    ],
+    "owner": "ACK get_gki_modules_list(arm64)",
+    "core_text_sha256_lf": "2229b72211de333325a8d63f2c939c6aadea5611c961dba8412f7aba87470ed4",
+    "extension_text_sha256_lf": "820e4b2388c1db680c72945a47aff85888be5bfa7f86bf8e8cd5da2f65648a33",
+    "reason": "MGK engineering/userdebug extras duplicate paths now owned by the ACK common list; retain one base declaration per module"
+  },
+  "ownership_relocations": [
+    {
+      "source_call": "        mgk_64_device_modules.append(\"//kernel_device_modules-{}/drivers/misc/mediatek/dvfsrc:dvfsrc-opp-mt6765\".format(kernel_version))",
+      "replacement_call": "        mgk_64_kleaf_device_modules.append(\"//kernel_device_modules-{}/drivers/misc/mediatek/dvfsrc:dvfsrc-opp-mt6765\".format(kernel_version))",
+      "producer": "kernel_device_modules-6.12/drivers/misc/mediatek/dvfsrc/BUILD.bazel",
+      "target": "dvfsrc-opp-mt6765",
+      "evidence": "define_mgk_ddk_ko declares the target and DRAMC dependency; kernel_module.outs requires relative filenames, not Bazel labels"
+    }
+  ]
+}

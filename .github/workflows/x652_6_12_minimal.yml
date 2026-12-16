@@ -1,431 +1,127 @@
-name: X652 6.12 minimal platform build (Stage A)
-
-on:
+name: X652 6.12 bootstrap and platform gates
+'on':
   workflow_dispatch:
     inputs:
-      modules_ref:
-        description: OPPO modules repo pinned commit (android_kernel_modules_and_devicetree_oppo_mt6993)
-        type: string
-        required: true
-        default: 4d505a4292dab3176a45fec66dc85debc362e24c
-      core_ref:
-        description: Core commit to mount at kernel-6.12 (ACK android16-6.12)
-        type: string
-        required: true
-        default: f9211ef4472fbebd7b5676947356400b4bc39f0c
       build_mode:
-        description: 'full = full mgk_64_k612 customer_modules_install closure (default); minimal = mgk_64_k612.user, a SMALLER OUTPUT target (kernel + common user modules) that STILL USES the full mgk_64_k612 platform config. A config-level minimal module graph is NOT implemented and remains documented work (no module-exclusion claims).'
+        description: platform compiles selected providers and checks stock DT preservation; bootstrap repeats Stage A; full_experiment adds donor modules. No mode is boot-ready.
         type: choice
-        required: false
-        default: full
+        default: platform
         options:
-          - full
-          - minimal
-      build_target:
-        description: Kleaf build target goal. Default full = verified mgk_64_k612 customer modules install label.
-        type: string
-        required: true
-        default: "//kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user"
-
+        - bootstrap
+        - full_experiment
+        - platform
 permissions:
   contents: read
-
 concurrency:
-  group: x652-6.12-build-${{ github.ref }}
+  group: x652-6.12-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
-  minimal-platform:
+  bootstrap:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      # Same immutable Ubuntu index; avoid Docker Hub's shared-runner IP limit.
+      # Verified index/amd64 manifest digests: manifests/runner-container.json.
+      image: mirror.gcr.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     defaults:
       run:
         shell: bash
     env:
       DEBIAN_FRONTEND: noninteractive
       LC_ALL: C
-      TZ: UTC
-      # @mgk_info key_value_repo synthesis (kernel/WORKSPACE loads @mgk_info//:dict.bzl + kernel_version.bzl)
+      CI_ROOT: ${{ github.workspace }}/ci
+      WS: ${{ github.workspace }}/repo/kernel
+      CORE: ${{ github.workspace }}/repo/kernel-6.12
+      INTEGRATION: ${{ github.workspace }}/integration
+      BUILD_MODE: ${{ inputs.build_mode || 'bootstrap' }}
       KERNEL_VERSION: kernel-6.12
       MODE: user
       KERNEL_BUILD_VARIANT: user
       SUPPORT_PLATFORM: mt6765
-      # X652-scoped overlays: mt6765 platform overlay + X652 secure-world fragment.
-      # auto/fpga/wifionly/thinmodem/entry_level dropped (automotive/FPGA/other-SoC product shims).
-      DEFCONFIG_OVERLAYS: "mt6765_overlay.config x652.config"
-      OPLUS_USE_PREBUILT_BOOTIMAGE: "false"
-      AOSP_GITILES: https://android.googlesource.com
-
+      DEFCONFIG_OVERLAYS: mt6765_overlay.config x652.config
+      OPLUS_USE_PREBUILT_BOOTIMAGE: 'no'
     steps:
-      - name: Install base prerequisites and record environment
-        run: |
-          set -euo pipefail
-          ci="$GITHUB_WORKSPACE/ci"
-          mkdir -p "$ci"/{logs,metadata,artifacts,toolchains}
-          {
-            echo "CI_ROOT=$ci"
-            echo "REPO=$GITHUB_WORKSPACE/repo"
-            echo "WS=$GITHUB_WORKSPACE/repo/kernel"
-            echo "CORE=$GITHUB_WORKSPACE/repo/kernel-6.12"
-          } >> "$GITHUB_ENV"
-          cat > /etc/apt/sources.list <<'SOURCES'
-          deb http://azure.archive.ubuntu.com/ubuntu jammy main universe
-          deb http://azure.archive.ubuntu.com/ubuntu jammy-updates main universe
-          deb http://azure.archive.ubuntu.com/ubuntu jammy-security main universe
-          SOURCES
-          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
-            -o APT::Update::Error-Mode=any update 2>&1 | tee "$ci/logs/apt-update.log"
-          apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            ca-certificates curl git file unzip zip xz-utils zstd python3 python3-pyelftools \
-            openjdk-17-jdk-headless rsync time \
-            2>&1 | tee "$ci/logs/apt-install.log"
-          java -version 2>&1 | tee "$ci/metadata/java-version.txt"
-          python3 --version | tee "$ci/metadata/python3-version.txt"
-          cat /etc/os-release > "$ci/metadata/os-release.txt"
-
-      - name: Check out OPPO modules repo (bazel workspace root is kernel/)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: oppo-source/android_kernel_modules_and_devicetree_oppo_mt6993
-          ref: ${{ inputs.modules_ref }}
-          token: ${{ secrets.KERNEL_SOURCE_TOKEN || github.token }}
-          path: repo
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Check out core into kernel-6.12 (ACK android16-6.12 @ pin, git fetch)
-        # actions/checkout only accepts {owner}/{repo}; AOSP is a non-GitHub host so
-        # clone the pinned commit with plain git (fetch by SHA). Matches proven 4.9
-        # CI pattern of downloading from android.googlesource.com.
-        run: |
-          set -euo pipefail
-          mkdir -p "$REPO"
-          git init -q "$CORE"
-          git -C "$CORE" remote add origin "$AOSP_GITILES/kernel/common"
-          git -C "$CORE" fetch --depth 1 origin "${{ inputs.core_ref }}"
-          git -C "$CORE" checkout -q FETCH_HEAD
-          git -C "$CORE" rev-parse HEAD > "$CI_ROOT/metadata/core-head.txt"
-          test -s "$CORE/Makefile" && echo "core Makefile present; HEAD=$(cat $CI_ROOT/metadata/core-head.txt)"
-
-      - name: Record workspace symlink integrity (proof of layout)
-        run: |
-          set -euo pipefail
-          cd "$WS"
-          {
-            ls -l WORKSPACE MODULE.bazel kernel-6.12 tools/bazel 2>&1
-            test -s "$CORE/Makefile" && echo 'core Makefile present'
-            test -s build/bazel_mgk_rules/mgk.bzl && echo 'mgk.bzl present'
-            test -d build/kernel/kleaf && echo 'kleaf present'
-          } | tee "$CI_ROOT/metadata/workspace-layout.txt"
-
-      - name: Stage x652.config X652 overlay fragment into merge config dir
-        # mgk.bzl resolves each DEFCONFIG_OVERLAYS entry at
-        # ${device_modules_dir}/kernel/configs/<overlay> and merges with
-        # merge_config.sh -m -r after gki_defconfig + mgk_64_k612_defconfig.
-        # x652.config unsets unported secure-world provider drivers (TRUSTONIC
-        # gud/600 and TEEI 515 are donor sources, NOT the X652 Microtrust280
-        # contract); it does NOT enable/claim a Microtrust driver.
-        run: |
-          set -euo pipefail
-          cfg_dir="$WS/kernel_device_modules-6.12/kernel/configs"
-          mkdir -p "$cfg_dir"
-          cat > "$cfg_dir/x652.config" <<'X652CFG'
-          # X652 (Infinix, MT6765) Linux 6.12 config fragment (Stage A minimal compile).
-          #
-          # Applied by merge_config.sh -m -r ON TOP of mgk_64_k612_defconfig plus
-          # mt6765_overlay.config (DEFCONFIG_OVERLAYS="mt6765_overlay.config x652.config").
-          # ASCII-only, merge_config-compatible Kconfig fragment syntax.
-          #
-          # Secure-world (TEE) disposition for the minimal compile:
-          # - The working 4.9 X652 firmware/secure world is Microtrust/Soter280
-          #   (established board evidence). This 6.12 platform source ships the
-          #   TRUSTONIC (drivers/tee/gud/600) and TEEI 515 (drivers/tee/teei/515)
-          #   providers, which are NOT the X652 secure world contract.
-          # - We deliberately do NOT enable a Microtrust driver and do NOT claim
-          #   Microtrust280 compatibility: a config/version-string change is not an
-          #   implementation. The Microtrust/Soter280 6.12 port remains an explicit
-          #   blocker (see config_migration_audit.md / port_status.md).
-          # - These symbols are defined (=m) in mgk_64_k612_defconfig. Unsetting them
-          #   here keeps the minimal compile out of unported secure-world code paths.
-          #
-          # CONFIG_TRUSTONIC_TEE_SUPPORT is not set
-          # CONFIG_TRUSTONIC_TRUSTED_UI is not set
-          # CONFIG_MICROTRUST_TEE_SUPPORT is not set
-          # CONFIG_TEE_PERF_SUPPORT is not set
-          X652CFG
-          python3 -c "import sys;d=open('$cfg_dir/x652.config','rb').read();d.decode('ascii');print('x652.config ASCII OK,',len(d),'bytes')"
-          sha256sum "$cfg_dir/x652.config" | tee "$CI_ROOT/metadata/x652-config.sha256"
-          ls -l "$cfg_dir/x652.config"
-
-      - name: Download pinned AOSP hermetic external/ deps (commit-pinned)
-        # Exact 40-char SHAs resolved ahead of time; each verified:
-        #   https://android.googlesource.com/<project>/+archive/<sha>.tar.gz -> 200
-        # pigz default branch is 'main' (master 404s) - pinning by SHA removes that.
-        # Group 2 appends the 9 bzlmod local_path_override repos declared in
-        # mgk.MODULE.bazel (external/python/absl-py, bazelbuild-rules_python, etc.).
-        # They are NOT checked into the OPPO repo (no .gitmodules), so there must be
-        # an external/<dir>/MODULE.bazel for each. Pins verified at design time.
-        run: |
-          set -euo pipefail
-          dl() {
-            local name="$1" project="$2" ref="$3"
-            local dest="$WS/$name" out="$CI_ROOT/toolchains/${name//\//_}.tar.gz"
-            mkdir -p "$(dirname "$dest")" "$CI_ROOT/toolchains"
-            if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
-              --max-time 1200 --proto '=https' \
-              --output "$out" "$AOSP_GITILES/$project/+archive/$ref.tar.gz"; then
-              echo "$name $project $ref" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
-              sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
-              mkdir -p "$dest" && tar -xzf "$out" -C "$dest"
-              echo "fetched $name -> $dest"
-            else
-              echo "FAILED_DEP $name $project $ref" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
-              exit 1
-            fi
-          }
-          # Group 1: hermetic build-time tools (libcap et al.)
-          dl external/libcap platform/external/libcap a72f6f4e97791a7f0a8e9a7f2dffbf26706956c5
-          dl external/libcap-ng platform/external/libcap-ng 8dd5e09d5faf27a871e8654ddaa2d2af7c696578
-          dl external/lz4 platform/external/lz4 f2a717445d3a8a1aaa5aeef1cb2e9a4bc739e9b1
-          dl external/toybox platform/external/toybox 59a869a838cfadbf6bc41cb400471ca9d2cae9b5
-          dl external/zlib platform/external/zlib f29fc757b1f27c182f36790eb0ccc6cf8ec27e8e
-          dl external/zopfli platform/external/zopfli 99852d61990655f83827f98870fa90a687cadae2
-          dl external/pigz platform/external/pigz 9bc9fa17d499ddde88b77820f6d063e16c0cdd42
-          dl prebuilts/build-tools platform/prebuilts/build-tools 07d9f1ce91469a888dd091aac1589f7e2b2f8d90
-          # Group 2: bzlmod local_path_override repos required by mgk.MODULE.bazel
-          dl external/python/absl-py platform/external/python/absl-py 5b421cafc7c99c63c8c5221f6d256dde1c27087b
-          dl external/bazel-contrib-bazel_features platform/external/bazel-contrib-bazel_features 428e27845412207011eb4081480a9b68cc95e029
-          dl external/bazel-skylib platform/external/bazel-skylib a14d5be09eb087a094d37fc735013e4aee15d6e2
-          dl external/bazelbuild-platforms platform/external/bazelbuild-platforms 678f26aa6d624b3f0ad3a6fd0411bd0e50e3630d
-          dl external/bazelbuild-rules_cc platform/external/bazelbuild-rules_cc 500b8a24ff8f346adbcfeefc08d6d47efbfbf3b7
-          dl external/bazelbuild-rules_license platform/external/bazelbuild-rules_license 5413b4bef5ac4ab2bfb64d9d0db31398890d6dcb
-          dl external/bazelbuild-rules_pkg platform/external/bazelbuild-rules_pkg 17c22cba3ac895605c81058587fd37e36170f741
-          dl external/bazelbuild-rules_python platform/external/bazelbuild-rules_python fc1a19922908f02b68b903ab8cd017107ed724e4
-          dl external/bazelbuild-rules_shell platform/external/bazelbuild-rules_shell 8353f6b81af4ea8550aacfe1bb690e3598692e8a
-          echo 'Hermetic external/ + build-tools + bzlmod repos fetched at commit pins; hashes recorded.'
-
-      - name: Provision Bazel toolchain bundle (kernel/prebuilts/build-tools @ main-kernel-2025)
-        # Kleaf's build/kernel/kleaf/bazel.py execve()s
-        #   prebuilts/kernel-build-tools/bazel/linux-x86_64/bazel
-        # (no fallback download), so this binary must exist before Bazel can launch.
-        # The android16-6.12 kernel manifest maps path=prebuilts/kernel-build-tools to
-        # SOM name kernel/prebuilts/build-tools and inherits branch main-kernel-2025
-        # (no explicit revision), so we pin that branch head
-        #   811c6e2938d53b3c318d7635b03931601a68c765 (+archive verified 200; tar keeps
-        # the bazel -> bazel-<ver>-linux-x86_64 symlink and exec bits).
-        # DECISION (recorded): candidate pin checked against the OPPO Kleaf vintage; the
-        # reported 'bazel version' below is the falsifiable check. If OPPO Kleaf needs a
-        # different Bazel release, the next error documents the required version.
-        run: |
-          set -euo pipefail
-          bt_pin="811c6e2938d53b3c318d7635b03931601a68c765"
-          url="$AOSP_GITILES/kernel/prebuilts/build-tools/+archive/$bt_pin.tar.gz"
-          out="$CI_ROOT/toolchains/kernel-build-tools-$bt_pin.tar.gz"
-          dest="$WS/prebuilts/kernel-build-tools"
-          mkdir -p "$dest" "$CI_ROOT/toolchains"
-          if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
-            --max-time 3000 --proto '=https' \
-            --output "$out" "$url"; then
-            sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
-            echo "kernel-build-tools $url pin $bt_pin (branch main-kernel-2025 head)" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
-          else
-            echo "FAILED_KERNEL_BUILD_TOOLS $url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
-            exit 1
-          fi
-          tar -xzf "$out" -C "$dest"
-          bdir="$dest/bazel/linux-x86_64"
-          if [[ ! -e "$bdir/bazel" ]] || [[ -L "$bdir/bazel" ]] || [[ ! -x "$bdir/bazel" ]]; then
-            ver=$(ls -1 "$bdir"/bazel-*-linux-x86_64 2>/dev/null | head -n1 | xargs -r basename)
-            if [[ -n "$ver" ]]; then chmod +x "$bdir/$ver" 2>/dev/null || true; ln -sfn "$ver" "$bdir/bazel"; fi
-          fi
-          chmod +x "$bdir/bazel" 2>/dev/null || true
-          test -x "$bdir/bazel" || { echo "bazel binary not executable at $bdir/bazel" | tee "$CI_ROOT/metadata/bazel-version.txt"; ls -la "$bdir"; exit 1; }
-          "$bdir/bazel" version | tee "$CI_ROOT/metadata/bazel-version.txt"
-          ls -la "$bdir" | tee -a "$CI_ROOT/metadata/bazel-version.txt"
-
-      - name: Provision clang r536225 + kleaf toolchain support (aosp prebuilt @ pin)
-        # OPPO build.config.constants sets CLANG_VERSION=r536225; kleaf's
-        # declare_toolchain_constants loads
-        #   //prebuilts/clang/host/linux-x86/kleaf:clang_toolchain_repository.bzl.
-        # Both clang-r536225/ and kleaf/ exist in project
-        #   platform/prebuilts/clang/host/linux-x86 at refs/heads/main tip
-        #   70a12c4fe88940ab2b0e6d763492dffa2f07e15a (verified by tree listing).
-        # Two commits-scoped +archive subtree downloads keep this reproducible.
-        #
-        # LAYOUT FIX (v6): gitiles +archive/<sha>/<subpath>.tar.gz emits the subpath
-        # CONTENTS at the archive root with NO <subpath>/ prefix (verified: the kleaf
-        # subtree archive lists BUILD.bazel, OWNERS, ... directly). So each subtree
-        # MUST be extracted into its own directory. Run 49093688643 step 10 failed
-        # with 'clang-r536225/bin/clang missing' because -C "$dest" planted entries
-        # at $dest/bin, $dest/lib instead of $dest/clang-r536225/bin. rm each tar
-        # after extraction (~1.1GB disk each).
-        run: |
-          set -euo pipefail
-          cl_pin="70a12c4fe88940ab2b0e6d763492dffa2f07e15a"
-          base="$AOSP_GITILES/platform/prebuilts/clang/host/linux-x86"
-          dest="$WS/prebuilts/clang/host/linux-x86"
-          mkdir -p "$dest" "$CI_ROOT/toolchains"
-          for sub in clang-r536225 kleaf; do
-            out="$CI_ROOT/toolchains/clang-$sub-$cl_pin.tar.gz"
-            url="$base/+archive/$cl_pin/$sub.tar.gz"
-            if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
-              --max-time 3000 --proto '=https' \
-              --output "$out" "$url"; then
-              sha256sum "$out" >> "$CI_ROOT/metadata/hermetic-deps.sha256"
-              echo "clang/$sub $url pin $cl_pin (refs/heads/main tip)" >> "$CI_ROOT/metadata/hermetic-deps.tsv"
-              mkdir -p "$dest/$sub"
-              tar -xzf "$out" -C "$dest/$sub"
-              rm -f "$out"
-            else
-              echo "FAILED_CLANG_SUBTREE $sub $url" | tee -a "$CI_ROOT/metadata/hermetic-deps.tsv"
-              exit 1
-            fi
-          done
-          test -x "$dest/clang-r536225/bin/clang" || { echo "clang-r536225/bin/clang missing" | tee "$CI_ROOT/metadata/clang-version.txt"; exit 1; }
-          test -s "$dest/kleaf/clang_toolchain_repository.bzl" || { echo "kleaf/clang_toolchain_repository.bzl missing" | tee "$CI_ROOT/metadata/clang-version.txt"; exit 1; }
-          "$dest/clang-r536225/bin/clang" --version | tee "$CI_ROOT/metadata/clang-version.txt"
-
-      - name: Resolve SOURCE_DATE_EPOCH and inject @mgk_info environment
-        run: |
-          set -euo pipefail
-          ts="$(git -C "$CORE" show -s --format=%ct HEAD 2>/dev/null || echo 0)"
-          if [[ "$ts" == "0" ]] || [[ -z "$ts" ]]; then ts="$(date +%s)"; fi
-          echo "SOURCE_DATE_EPOCH=$ts" >> "$GITHUB_ENV"
-          ( cd "$WS" && grep -n 'mgk_info\|DEFCONFIG_OVERLAYS\|KERNEL_VERSION' \
-              WORKSPACE build/bazel_mgk_rules/kleaf/bazel.WORKSPACE 2>/dev/null | head -40 \
-          ) | tee "$CI_ROOT/metadata/mgk_info_markers.txt"
-
-      - name: Pre-flight tool path verification (fail fast before build)
-        # Gate: never attempt the build until every tool path Kleaf will resolve exists.
-        # List each missing path and exit 1 so the Compile step cannot run half-provisioned.
-        run: |
-          set -euo pipefail
-          missing=""
-          chk() {
-            local desc="$1" path="$2"
-            if [[ -e "$path" ]]; then
-              echo "OK   $desc  $path"
-            else
-              echo "MISS $desc  $path"
-              missing=$(printf '%s\n%s' "$missing" "$path")
-            fi
-          }
-          chk "bazel bundle"       "$WS/prebuilts/kernel-build-tools/bazel/linux-x86_64/bazel"
-          chk "clang prebuilt"     "$WS/prebuilts/clang/host/linux-x86/clang-r536225/bin/clang"
-          chk "kleaf repo bzl"     "$WS/prebuilts/clang/host/linux-x86/kleaf/clang_toolchain_repository.bzl"
-          chk "external absl-py"   "$WS/external/python/absl-py/MODULE.bazel"
-          chk "external bazel_features" "$WS/external/bazel-contrib-bazel_features/MODULE.bazel"
-          chk "external skylib"    "$WS/external/bazel-skylib/MODULE.bazel"
-          chk "external platforms" "$WS/external/bazelbuild-platforms/MODULE.bazel"
-          chk "external rules_cc"  "$WS/external/bazelbuild-rules_cc/MODULE.bazel"
-          chk "external rules_license" "$WS/external/bazelbuild-rules_license/MODULE.bazel"
-          chk "external rules_pkg" "$WS/external/bazelbuild-rules_pkg/MODULE.bazel"
-          chk "external rules_python" "$WS/external/bazelbuild-rules_python/MODULE.bazel"
-          chk "external rules_shell" "$WS/external/bazelbuild-rules_shell/MODULE.bazel"
-          chk "ndk-r27 sysroot"    "$WS/prebuilts/ndk-r27/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr"
-          chk "hermetic libcap"    "$WS/external/libcap"
-          chk "build-tools"        "$WS/prebuilts/build-tools"
-          for c in python3 tar git make curl cmake flex bison; do
-            if ! command -v "$c" >/dev/null 2>&1; then echo "MISS host command $c"; missing=$(printf '%s\n%s' "$missing" "command:$c"); fi
-          done
-          printf '%s' "$missing" > "$CI_ROOT/metadata/preflight-missing.txt"
-          if [[ -n "$missing" ]]; then
-            echo "PREFLIGHT FAILED - missing tool paths:"
-            cat "$CI_ROOT/metadata/preflight-missing.txt"
-            exit 1
-          fi
-          echo "PREFLIGHT OK - all Kleaf tool paths present"
-
-      - name: Build mgk_64_k612 closure (full customer install OR minimal mgk_64_k612.user; recorded outcome)
-        # full (default) = //kernel_device_modules-6.12:mgk_64_k612_customer_modules_install.user,
-        # the verified modules_install target covering the whole mgk_64_k612 closure
-        # (independent MTK kleaf modules + in/out-of-tree device modules + user device
-        # modules + fsync2 licenses). NOT a trimmed "minimal closure subset" claim.
-        # minimal = //kernel_device_modules-6.12:mgk_64_k612.user, a SMALLER OUTPUT
-        # target: the device-tree kernel_build (outs=[".config"],
-        # module_implicit_outs=common_user_modules) producing kernel + common user
-        # modules. It STILL USES the full mgk_64_k612 platform config; a config-level
-        # minimal module graph is NOT implemented and is documented remaining work.
-        # Neither mode excludes or trims modules/configuration.
-        # Either may fail at provisioning/config/compile; that is recorded Stage-A
-        # evidence, not a compile claim. Exit code is captured AND propagated below.
-        id: compile
-        run: |
-          set -euo pipefail
-          if [[ "${{ inputs.build_mode }}" == "minimal" ]]; then
-            target="//kernel_device_modules-6.12:mgk_64_k612.user"
-            echo "build_mode=minimal -> $target" | tee "$CI_ROOT/metadata/build-mode.txt"
-          else
-            target="${{ inputs.build_target }}"
-            echo "build_mode=full -> $target" | tee "$CI_ROOT/metadata/build-mode.txt"
-          fi
-          cd "$WS"
-          set +e
-          if ! timeout 7200 ./tools/bazel build --noshow_progress "$target" 2>&1 | tee "$CI_ROOT/logs/bazel-build.log"; then
-            rc=${PIPESTATUS[0]}
-            echo "bazel_exit=$rc" > "$CI_ROOT/metadata/exit-code.txt"
-            echo "bazel_exit=$rc" | tee -a "$CI_ROOT/logs/bazel-build.log"
-          else
-            echo "bazel_exit=0" > "$CI_ROOT/metadata/exit-code.txt"
-            echo "bazel_exit=0" | tee -a "$CI_ROOT/logs/bazel-build.log"
-          fi
-          set -e
-          test -s "$CI_ROOT/metadata/exit-code.txt"
-          # Propagate the recorded bazel exit code so a Kernel/compile failure
-          # actually fails the job (a recorded-but-ignored exit would let the job
-          # succeed despite failure). The always() Collect/Upload steps still run.
-          rc=$(awk -F= '/^bazel_exit=/{print $2}' "$CI_ROOT/metadata/exit-code.txt")
-          echo "compile step exiting with recorded bazel_exit=$rc" | tee -a "$CI_ROOT/logs/bazel-build.log"
-          exit "$rc"
-
-      - name: Collect hashes and diagnostics (also on failure)
-        if: ${{ always() }}
-        run: |
-          set -euo pipefail
-          ci="$CI_ROOT"
-          mkdir -p "$ci"/{logs,metadata,artifacts}
-          if [[ -f "$ci/metadata/exit-code.txt" ]]; then cat "$ci/metadata/exit-code.txt"; fi
-          if [[ -d "$WS/bazel-bin" ]]; then
-            find "$WS/bazel-bin" \( -name '*.ko' -o -name 'vmlinux' -o -name 'Image' -o -name '*.dtb' \) \
-              -print 2>/dev/null | tee "$ci/metadata/bazel-outputs.txt" || true
-            if [[ -s "$ci/metadata/bazel-outputs.txt" ]]; then
-              while IFS= read -r f; do sha256sum "$f"; done < "$ci/metadata/bazel-outputs.txt" \
-                >> "$ci/metadata/artifact.sha256"
-            fi
-          fi
-          ( cd "$WS" && find build/bazel_mgk_rules build/kernel/kleaf kernel_device_modules-6.12 \
-              -type f \( -name '*.bzl' -o -name '*.bazel' -o -name 'Makefile' -o -name 'Kconfig' \) \
-              -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null \
-          ) > "$ci/metadata/closure-source.tree.sha256" || true
-          if command -v zstd >/dev/null; then
-            for pair in 'logs:logs' 'metadata:metadata'; do
-              d="${pair%%:*}"; l="${pair#*:}"
-              if [[ -d "$ci/$d" ]] && [[ -n "$(find "$ci/$d" -type f -print -quit)" ]]; then
-                tar -C "$ci/$d" -cf - . | zstd -T2 -3 -o "$ci/artifacts/x652-6.12-$l.tar.zst"
-              fi
-            done
-            if [[ -n "$(find "$ci/artifacts" -maxdepth 1 -type f -print -quit)" ]]; then
-              (cd "$ci/artifacts" && sha256sum ./*.tar.zst > SHA256SUMS)
-            fi
-          fi
-          {
-            echo '## X652 6.12 minimal platform build (Stage A)'
-            printf 'Compile outcome: `%s` (see metadata/exit-code.txt).\n' "${{ steps.compile.outcome }}"
-            echo 'Overlays: mt6765_overlay.config + x652.config (X652 scoped). Hermetic deps commit-pinned + single real NDK; core @ pin; workspace layout recorded. Build provenance only, not hardware validation.'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload logs, metadata, hashes (also on failure)
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: x652-6.12-minimal-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ci/artifacts/
-            ci/metadata/
-            ci/logs/
-          include-hidden-files: true
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
+    - name: Install bootstrap dependencies
+      run: |
+        set -euo pipefail
+        mkdir -p "$CI_ROOT"/{metadata,logs,downloads,products}
+        apt-get -o Acquire::Retries=3 update
+        apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl git file unzip zip xz-utils zstd python3 python3-pyelftools openjdk-17-jdk-headless rsync time perl make cmake flex bison device-tree-compiler
+        df -h > "$CI_ROOT/metadata/disk-initial.txt"
+        free -m > "$CI_ROOT/metadata/memory-initial.txt"
+    - name: Check out integration scripts
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: integration
+        persist-credentials: false
+    - name: Validate integration policy
+      run: python3 -m unittest discover -s "$INTEGRATION/tools" -p test_ci.py
+    - name: Check out pinned public MTK source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: oppo-source/android_kernel_modules_and_devicetree_oppo_mt6993
+        ref: 4d505a4292dab3176a45fec66dc85debc362e24c
+        path: repo
+        persist-credentials: false
+    - name: Check out pinned ACK and verify source identities
+      run: |
+        set -euo pipefail
+        git init -q "$CORE"
+        git -C "$CORE" remote add origin https://android.googlesource.com/kernel/common
+        git -C "$CORE" fetch --depth=1 origin f9211ef4472fbebd7b5676947356400b4bc39f0c
+        git -C "$CORE" checkout -q FETCH_HEAD
+        test "$(git -C "$CORE" rev-parse HEAD)" = f9211ef4472fbebd7b5676947356400b4bc39f0c
+        test "$(git -C "$WS/.." rev-parse HEAD)" = 4d505a4292dab3176a45fec66dc85debc362e24c
+        test -f "$WS/kernel-6.12/Makefile"
+        git -C "$CORE" rev-parse HEAD > "$CI_ROOT/metadata/core-head.txt"
+        git -C "$WS/.." rev-parse HEAD > "$CI_ROOT/metadata/modules-head.txt"
+        echo "SOURCE_DATE_EPOCH=$(git -C "$CORE" show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+        cp "$INTEGRATION/manifests/bootstrap.json" "$CI_ROOT/metadata/inputs.json"
+    - name: Restore immutable dependency archives
+      id: cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: ci/downloads
+        key: x652-linux-x86_64-layout7-${{ hashFiles('integration/manifests/bootstrap.json') }}
+        restore-keys: x652-linux-x86_64-layout7-
+    - name: Provision complete pinned toolchain input set
+      run: python3 "$INTEGRATION/tools/ci.py" provision
+    - name: Save downloaded inputs before build gates
+      if: always() && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: ci/downloads
+        key: x652-linux-x86_64-layout7-${{ hashFiles('integration/manifests/bootstrap.json') }}
+    - name: Apply documented Stage A selection adaptations
+      run: python3 "$INTEGRATION/tools/ci.py" source_patch
+    - name: Check all required paths and executables
+      run: python3 "$INTEGRATION/tools/ci.py" preflight
+    - name: Compile and compare stock symbolic DT references (not deployment DTBs)
+      if: inputs.build_mode == 'platform'
+      continue-on-error: true
+      run: python3 "$INTEGRATION/tools/ci.py" stock_dt_preservation
+    - name: Load and analyze the intended dependency graph
+      run: python3 "$INTEGRATION/tools/ci.py" analyze
+    - name: Generate and assert resolved configuration
+      run: python3 "$INTEGRATION/tools/ci.py" configuration
+    - name: Compile selected kernel target
+      run: python3 "$INTEGRATION/tools/ci.py" compile_kernel
+    - name: Require both platform and reference-DT results
+      if: always() && inputs.build_mode == 'platform'
+      run: python3 "$INTEGRATION/tools/ci.py" platform_acceptance
+    - name: Collect available products and diagnostics
+      run: python3 "$INTEGRATION/tools/ci.py" collect
+      if: always()
+    - name: Upload stage evidence and available build products
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x652-6.12-${{ inputs.build_mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ci/metadata/
+          ci/logs/
+          ci/products/
+          ci/board-reference/
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 14

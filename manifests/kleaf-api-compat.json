@@ -1,0 +1,12 @@
+{
+  "upstream_project": "kernel/build",
+  "upstream_commit": "49c23544dbfb75daa8adef329cb0d01b84d2a6ab",
+  "upstream_path": "kleaf/impl/abi/abi_update.bzl",
+  "selected_modules_commit": "4d505a4292dab3176a45fec66dc85debc362e24c",
+  "abi_sha256_lf": "d17a06ad0cd01ccf7cb35a4a8e52859244b367c1f26c63df74d931556ac5e72f",
+  "public_sha256_lf": "33ec1d09a21159370beddaf4ef6d4db7b45d5edf53ec216fa79c20ae9496930e",
+  "upstream_sha256_lf": "8a23b84e123c8d205c323ea04fd5e4105a91215d8eaceb15a649a4f21d753c6a",
+  "export_anchor": "load(\"//build/kernel/kleaf/impl:abi/kernel_abi.bzl\", _kernel_abi = \"kernel_abi\")",
+  "import_line": "load(\"//build/kernel/kleaf/impl:abi/abi_update.bzl\", _multi_abi_update = \"multi_abi_update\")",
+  "reason": "ACK BUILD.bazel imports the actual multi_abi_update rule. Existing abi_update file is an exact prefix of the pinned AOSP implementation; append missing rule and export only."
+}
