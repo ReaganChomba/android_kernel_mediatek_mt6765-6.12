@@ -136,3 +136,18 @@ fragment explicitly preserves that disabled transport. The real X652 secure
 world is Microtrust/Soter280, whose separate port remains blocked. Enabling a
 different secure transport to create an unused artifact would not integrate it.
 All other declared common outputs matched produced artifact paths in this run.
+
+Run49629249347 completed compilation, declared-output checks and staging, then
+GKI symbol protection rejected unsigned rebuilt core modules (including Rust
+Binder, HDA, 9p and efivarfs). The donor device sign.config disables MODULE_SIG_ALL
+while the base uses an independently generated key. These in-tree modules are
+rebuilt from the same core source and must use a key trusted by their base.
+
+For the scoped X652 source build, the base now uses the same native
+module_signing_key provider already used by the device build, and both config
+gates require MODULE_SIG_ALL=y and MODULE_SIG_KEY="mtk_signing_key.pem". The final
+sign fragment preserves that policy. This is the existing public donor
+development key, not a production signing setup. Only its public certificate
+fingerprint is recorded in CI. No KMI allowlist expansion, checker disable,
+dummy signature or private key dump is introduced. Actual KMI and hardware
+acceptance remain separate gates.

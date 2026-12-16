@@ -7,6 +7,20 @@
       "before": "if getattr(ctx.attr, \"OPLUS_USE_PREBUILT_BOOTIMAGE\", \"\") != \"ogki\" and getattr(ctx.attr, \"OPLUS_USE_PREBUILT_BOOTIMAGE\", \"\") != \"no\":",
       "after": "if OPLUS_USE_PREBUILT_BOOTIMAGE != \"ogki\" and OPLUS_USE_PREBUILT_BOOTIMAGE != \"no\":",
       "reason": "The imported @mgk_info environment value is the actual prebuilt-mode provider. No OPLUS_USE_PREBUILT_BOOTIMAGE rule attr exists. Reading getattr(ctx.attr,...,empty) incorrectly always requests external vendor/aosp_gki/vmlinux. Use the imported value; no is the native source-build enum."
+    },
+    {
+      "path": "build/bazel_mgk_rules/mgk.bzl",
+      "source_text_sha256_lf": "8adaded6b79f14cc1c1387d7c3c54b1e532a5d4538439ec5a5fd9cc50dc82b22",
+      "before": "                base_kernel = None,\n",
+      "after": "                base_kernel = None,\n                module_signing_key = \"certs/mtk_signing_key.pem\" if \"x652.config\" in DEFCONFIG_OVERLAYS.split(\" \") else None,\n",
+      "reason": "The source-built base kernel and rebuilt in-tree core modules must share the actual trusted signing key. The device kernel_build already supplies this native key provider; supply the same provider to its base kernel only for X652."
+    },
+    {
+      "path": "kernel_device_modules-6.12/kernel/configs/sign.config",
+      "source_text_sha256_lf": "4db7f2f2b1336873d9c5967f32d54bf961fb828a0a161fc22f243090124f8aa3",
+      "before": "# CONFIG_MODULE_SIG_ALL is not set",
+      "after": "CONFIG_MODULE_SIG_ALL=y",
+      "reason": "This target rebuilds in-tree GKI modules from the same core source. Sign them using the same key trusted by the source-built base kernel, rather than misclassifying them as unsigned vendor modules. Keep the GKI symbol-protection check enabled."
     }
   ]
 }

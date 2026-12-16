@@ -412,6 +412,8 @@ def preflight():
     write_json(META / "kconfig-input-closure.json", kconfigs)
     missing += ["Kconfig:" + path for path in kconfigs["missing"]]
     missing += ["Kconfig-unresolved:" + str(item) for item in kconfigs["unresolved"]]
+    if not (WS / DM / "certs/mtk_signing_key.pem").is_file():
+        missing.append("shared source-build module signing key")
     write_json(META / "preflight.json", {"missing": missing, "checked_paths": required})
     if missing:
         raise RuntimeError("Missing inputs:\n" + "\n".join(missing))
@@ -422,6 +424,9 @@ def preflight():
             raise RuntimeError("Not executable: " + path)
         flag = "version" if name == "bazel" else "--version"
         run([WS / path, flag], log=META / (name + "-version.txt"), timeout=180)
+    # Record only the public certificate fingerprint, never key contents.
+    run(["openssl", "x509", "-in", WS / DM / "certs/mtk_signing_key.pem",
+         "-noout", "-fingerprint", "-sha256"], log=META / "build-certificate.txt", timeout=30)
 
 
 def bazel(args, log):
@@ -466,10 +471,12 @@ def configuration():
     (META / "base-resolved.config").write_text(base)
     bad = assert_config(resolved)
     base_values = config_values(base)
-    core_required = ["CONFIG_ARM64", "CONFIG_MODULES", "CONFIG_OF", "CONFIG_PINCTRL",
-                     "CONFIG_REGULATOR", "CONFIG_USB"]
-    base_bad = {key: {"expected": "y", "actual": base_values.get(key, "n")}
-                for key in core_required if base_values.get(key) != "y"}
+    core_required = {key: "y" for key in ["CONFIG_ARM64", "CONFIG_MODULES", "CONFIG_OF",
+                     "CONFIG_PINCTRL", "CONFIG_REGULATOR", "CONFIG_USB", "CONFIG_MODULE_SIG",
+                     "CONFIG_MODULE_SIG_ALL"]}
+    core_required["CONFIG_MODULE_SIG_KEY"] = '"mtk_signing_key.pem"'
+    base_bad = {key: {"expected": expected, "actual": base_values.get(key, "n")}
+                for key, expected in core_required.items() if base_values.get(key) != expected}
     write_json(META / "config-assertions.json", {
         "config_target": target, "base_config_target": base_target,
         "mismatches": bad, "base_mismatches": base_bad, "passed": not bad and not base_bad})

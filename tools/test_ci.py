@@ -75,6 +75,14 @@ class ConfigTests(unittest.TestCase):
         bad = ci.assert_config(self.valid_config() + "\nCONFIG_ARM_FFA_TRANSPORT=m\n")
         self.assertIn("CONFIG_ARM_FFA_TRANSPORT", bad)
 
+    def test_unsigned_core_rebuild_does_not_pass_the_config_gate(self):
+        bad = ci.assert_config(self.valid_config() + "\n# CONFIG_MODULE_SIG_ALL is not set\n")
+        self.assertIn("CONFIG_MODULE_SIG_ALL", bad)
+
+    def test_module_key_cannot_differ_from_the_bound_base_key(self):
+        bad = ci.assert_config(self.valid_config() + '\nCONFIG_MODULE_SIG_KEY="other.pem"\n')
+        self.assertIn("CONFIG_MODULE_SIG_KEY", bad)
+
     def test_imported_common_output_aliases_are_scoped_by_the_deferral(self):
         patch, names = ci.selection_patch('mgk_64_common_user_modules = mgk_module_user_outs\n')
         self.assertEqual(names, ['mgk_64_common_user_modules'])
