@@ -150,5 +150,21 @@
     "CONFIG_DEVICE_MODULES_MMC_MTK_SW_CQHCI": "m",
     "CONFIG_DEVICE_MODULES_SERIAL_8250_MT6577": "m",
     "CONFIG_USB_MTK_HDRC": "m"
-  }
+  },
+  "source_repairs": [
+    {
+      "path": "kernel_device_modules-6.12/drivers/regulator/mt6357-regulator.c",
+      "source_text_sha256_lf": "ba13a24cd92ffcc3ca46d8f27361d89be0fe379b28ee14a02f2845a33138e766",
+      "before": "#include <linux/of_device.h>\n",
+      "after": "#include <linux/of.h>\n#include <linux/of_device.h>\n",
+      "reason": "The vendor driver uses of_match_ptr() in all five descriptor macros. Pinned ACK declares the macro in linux/of.h; include that header directly as ACK's MT6357 driver does. Regulator matches, voltages and register settings remain intact.",
+      "observed_in_run": 49900555307,
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "ack_reference_paths": [
+        "include/linux/of.h",
+        "include/linux/regulator/driver.h",
+        "drivers/regulator/mt6357-regulator.c"
+      ]
+    }
+  ]
 }

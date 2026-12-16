@@ -5,6 +5,11 @@ import json
 
 def apply(ci):
     manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+    for repair in manifest["source_repairs"]:
+        path = ci.WS / repair["path"]
+        ci.check_scope(path, ci.WS)
+        source = path.read_text(encoding="utf-8")
+        path.write_text(ci.repair_framework_source(source, repair), encoding="utf-8")
     modified = set()
     for item in manifest["additions"]:
         path = ci.WS / item["path"]

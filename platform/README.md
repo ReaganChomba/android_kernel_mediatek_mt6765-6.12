@@ -58,6 +58,18 @@ remain 0x11002000/0x11003000; USB is USB20/MUSB.
 
 ## Validation and limits
 
+Run 49900555307 passed graph, configuration and stock DT checks, then failed
+while compiling the MT6357 regulator. The vendor file used `of_match_ptr()`
+without including its defining header. The platform manifest adds
+`<linux/of.h>` under the pinned source hash, matching the ACK MT6357 driver's
+includes. All five descriptor macros retain their original match strings.
+
+The same run logged signing errors for external DDK modules. The pinned
+`scripts/Makefile.modinst` treats external signing failures as nonfatal, and
+Kleaf's external module environment is designed for unsigned modules.
+Platform provider output checks establish build products. Deployment signing
+and module loading still need their own validation.
+
 Local source checks parse all staged BUILD additions against pinned originals,
 verify source guards and exact-source driver paths, and compare the existing
 stock/validated merged FDT evidence. They do not run a local kernel build.
