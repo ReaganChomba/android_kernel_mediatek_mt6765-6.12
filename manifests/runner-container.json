@@ -1,0 +1,24 @@
+{
+  "verified_utc": "2026-12-16T20:43:58.807158+00:00",
+  "failed_run": 49896131314,
+  "failure_stage": "Initialize containers",
+  "failure": "Docker Hub toomanyrequests: too many failed login attempts for username or IP address",
+  "image": "mirror.gcr.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
+  "index_sha256_verified": "sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
+  "linux_amd64_manifest_sha256_verified": "sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9",
+  "blobs_accessible": [
+    {
+      "digest": "sha256:4c738ec33362ed21d54f5e6ca4eadc9f2707fd6516cd7eb5be2a772dfdfaa938",
+      "size": 2052,
+      "head_status": 200
+    },
+    {
+      "digest": "sha256:ba082564e6605eeb2e1abc91a762985d2e8afea393433de08e798c1eee36d028",
+      "size": 30069815,
+      "head_status": 200
+    }
+  ],
+  "rootfs_downloaded_or_executed_locally": false,
+  "documentation": "https://cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images",
+  "limitation": "Public cache availability is not guaranteed; digest pins prevent changing image content if the tag or cache changes."
+}

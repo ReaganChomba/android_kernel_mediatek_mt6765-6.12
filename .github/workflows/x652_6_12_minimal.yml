@@ -20,7 +20,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     container:
-      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      # Same immutable Ubuntu index; avoid Docker Hub's shared-runner IP limit.
+      # Verified index/amd64 manifest digests: manifests/runner-container.json.
+      image: mirror.gcr.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     defaults:
       run:
         shell: bash

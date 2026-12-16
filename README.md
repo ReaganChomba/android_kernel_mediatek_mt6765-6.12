@@ -169,3 +169,10 @@ assertions and a stock symbolic-DT preservation gate. See platform/README.md.
 The reference DT artifacts preserve board evidence and are not deployment DTBs.
 No platform-driver compilation or modern DT-binding success is implied before
 the Stage B CI result passes. The working 4.9 tree remains unchanged.
+
+Run49896131314 failed before checkout: Docker Hub rejected the pinned Ubuntu
+container pull with a shared-runner IP/login rate limit. The workflow now pulls
+the identical image digest from mirror.gcr.io. Index and linux/amd64 manifest
+bytes were hash-verified, and config/rootfs blob HEAD requests succeeded; see
+`manifests/runner-container.json`. The cache is an availability dependency, not
+a different OS/toolchain. No local container or kernel build was performed.
