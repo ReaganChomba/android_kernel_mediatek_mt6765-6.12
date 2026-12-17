@@ -36,6 +36,16 @@ Outputs and `x652-board-dt.json` are uploaded under `ci/board-x652/`.
 Local run (WSL, no kernel build):
 `python3 tools/board_x652.py check --dm <kernel_device_modules-6.12> --out <dir> --cpp cpp`
 
-This is not a deployable or hardware-accepted image. Open items (eMMC pad
-tuning, USB T-PHY build target, USB host VBUS, display TE mux, secure memory,
-CCCI) are listed in `base.json` and repeated in the report.
+eMMC (msdc0) electrical values are X652 values and are gated
+(`msdc0_electrical`):
+- `hs400-ds-delay = <0x13014>` comes from the 4.9 HS400 autok result
+  (DS 12/0/20), which was identical in five captured boots.
+- Pad drive strength and pulls per pin state come from the stock msdc0 states
+  and 4.9 `msdc_pin_config_by_id()`. They use the same IOCFG_LT fields as the
+  6.12 pin table.
+
+The T-PHY (`phy-mtk-tphy.ko`) is now a platform build target.
+
+This is not a deployable or hardware-accepted image. Open items (USB host
+VBUS, display TE mux, secure memory, CCCI) are listed in `base.json` and
+repeated in the report.

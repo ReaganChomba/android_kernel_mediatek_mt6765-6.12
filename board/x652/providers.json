@@ -17,6 +17,6 @@
     {"label": "mmc1", "compatible": "mediatek,mt6765-mmc", "driver": "drivers/mmc/host/mtk-mmc.c", "stock_path": "/msdc@11240000", "built": true},
     {"label": "usb", "compatible": "mediatek,mt6765-usb20", "driver": "drivers/misc/mediatek/usb/usb20/musb_core.c", "stock_path": "/usb0@11200000", "built": true},
     {"label": "otg_iddig", "compatible": "mediatek,usb_iddig_bi_eint", "driver": "drivers/misc/mediatek/usb/usb20/usb20_host.c", "stock_path": "/otg_iddig", "built": true},
-    {"label": "u2phy0", "compatible": "mediatek,generic-tphy-v1", "driver": "drivers/phy/mediatek/phy-mtk-tphy.c", "built": false}
+    {"label": "u2phy0", "compatible": "mediatek,generic-tphy-v1", "driver": "drivers/phy/mediatek/phy-mtk-tphy.c", "built": true}
   ]
 }

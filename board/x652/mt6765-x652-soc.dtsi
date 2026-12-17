@@ -15,6 +15,74 @@
 	/delete-property/ vbus-supply;
 };
 
+/*
+ * eMMC (msdc0). 4.9 tuned the HS400 data strobe at runtime (autok); five
+ * captured X652 boots (stock and rebuilt) all settle on DS DLY1=12 DLY2=0
+ * DLY3=20. The 6.12 MT6765 host has no HS400 tuning and writes this fixed
+ * value to EMMC50_PAD_DS_TUNE (same field layout as 4.9 TOP_EMMC50_PAD_DS_TUNE):
+ * DLY_SEL(16)=1 | DLY1(14:10)=12 | DLY2(9:5)=0 | DLY3(4:0)=20.
+ */
+&mmc0 {
+	hs400-ds-delay = <0x13014>;
+};
+
+/*
+ * msdc0 pad drive and pulls from X652 4.9: msdc0@default/@hs200/@hs400
+ * drive-strength and msdc_pin_config_by_id(). The 4.9 MSDC0_GPIO_DRV,
+ * PUPD, R0 and R1 fields are the same IOCFG_LT bits that the 6.12 pin table
+ * uses for GPIO122..133, and 6.12 MT6765 writes drive-strength raw.
+ */
+&mmc0_pins_default {
+	pins_cmd_dat {
+		drive-strength = <3>;
+	};
+	pins_clk {
+		drive-strength = <3>;
+	};
+	pins_ds {
+		drive-strength = <3>;
+	};
+	pins_rst {
+		drive-strength = <3>;
+	};
+};
+
+&mmc0_pins_uhs {
+	/* 4.9 HS200/HS400 drive: CMD 3, DAT 4, so CMD and DAT are split. */
+	/delete-node/ pins_cmd_dat;
+	pins_cmd {
+		pinmux = <PINMUX_GPIO122__FUNC_AUX1_MSDC0_CMD>;
+		input-enable;
+		drive-strength = <3>;
+		bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+	};
+	pins_dat {
+		pinmux = <PINMUX_GPIO123__FUNC_MSDC0_DAT0>,
+			 <PINMUX_GPIO128__FUNC_MSDC0_DAT1>,
+			 <PINMUX_GPIO125__FUNC_MSDC0_DAT2>,
+			 <PINMUX_GPIO132__FUNC_AUX1_MSDC0_DAT3>,
+			 <PINMUX_GPIO126__FUNC_MSDC0_DAT4>,
+			 <PINMUX_GPIO129__FUNC_MSDC0_DAT5>,
+			 <PINMUX_GPIO127__FUNC_MSDC0_DAT6>,
+			 <PINMUX_GPIO130__FUNC_AUX1_MSDC0_DAT7>;
+		input-enable;
+		drive-strength = <4>;
+		bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+	};
+	pins_rst {
+		drive-strength = <3>;
+		/* 4.9 keeps the RSTB pull-up during operation (donor: none). */
+		bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+	};
+};
+
+&mmc0_pins_pull_down {
+	pins_rst {
+		/* 4.9 MSDC_PIN_PULL_DOWN: RSTB pull-up with R1R0 = 10. */
+		bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+	};
+};
+
 &reserved_memory {
 	/* Fixed X652 debug carve-outs directly below the ATF reservation. */
 	ram_console-reserved-memory@47c80000 {

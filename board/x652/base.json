@@ -15,13 +15,34 @@
     "mediatek/mt6765-disable-unused.dtsi"
   ],
   "dropped_donor_tail": [
-    {"item": "#include \"mediatek/mt6370.dtsi\"", "reason": "Donor MT6370 sub-PMIC/charger/backlight; X652 uses MT6357 only"},
-    {"item": "#include \"mediatek/rt9471.dtsi\"", "reason": "Donor RT9471 charger; not on X652"},
-    {"item": "#include \"mediatek/trusty.dtsi\"", "reason": "Donor Trusty TEE; X652 requires Microtrust/Soter280 (no substitute)"},
-    {"item": "&mt6370_backlight, &mt6370_chg, &mt6370", "reason": "Overrides for the removed MT6370 product nodes"},
-    {"item": "&mtk_charger_type { charger = <&mt6370_chg>; }", "reason": "Points at the removed MT6370 charger"},
-    {"item": "&mt_pmic_vaud28_ldo_reg { regulator-always-on; }", "reason": "Donor 'GKI test' setting; X652 4.9 vaud28 is not always-on"},
-    {"item": "&mddriver { md-vmodem-supply; md-vmodem = <800000 800000>; }", "reason": "Donor modem voltage setting without X652 evidence; CCCI/modem is a separate closure"}
+    {
+      "item": "#include \"mediatek/mt6370.dtsi\"",
+      "reason": "Donor MT6370 sub-PMIC/charger/backlight; X652 uses MT6357 only"
+    },
+    {
+      "item": "#include \"mediatek/rt9471.dtsi\"",
+      "reason": "Donor RT9471 charger; not on X652"
+    },
+    {
+      "item": "#include \"mediatek/trusty.dtsi\"",
+      "reason": "Donor Trusty TEE; X652 requires Microtrust/Soter280 (no substitute)"
+    },
+    {
+      "item": "&mt6370_backlight, &mt6370_chg, &mt6370",
+      "reason": "Overrides for the removed MT6370 product nodes"
+    },
+    {
+      "item": "&mtk_charger_type { charger = <&mt6370_chg>; }",
+      "reason": "Points at the removed MT6370 charger"
+    },
+    {
+      "item": "&mt_pmic_vaud28_ldo_reg { regulator-always-on; }",
+      "reason": "Donor 'GKI test' setting; X652 4.9 vaud28 is not always-on"
+    },
+    {
+      "item": "&mddriver { md-vmodem-supply; md-vmodem = <800000 800000>; }",
+      "reason": "Donor modem voltage setting without X652 evidence; CCCI/modem is a separate closure"
+    }
   ],
   "x652_layer": "mt6765-x652-soc.dtsi",
   "reserved_memory_exceptions": {
@@ -34,14 +55,6 @@
     "flashlights_aw3644": "Kconfig entry exists but the pinned 6.12 tree has no AW3644 driver source; camera/flash closure"
   },
   "open_items": [
-    {
-      "id": "B2b-msdc0-electrical",
-      "summary": "X652 4.9 eMMC pad drive (default cmd/dat/clk/rst/ds=3; HS200/HS400 cmd=3 dat=4 clk=4 rst=3 ds=4) differs from donor mmc0 states (default unset, UHS all 4). Donor hs400-ds-delay 0x12814 has no X652 4.9 equivalent. Needs 4.9 MSDC driving/autok evidence before changing either."
-    },
-    {
-      "id": "B2-usb-tphy",
-      "summary": "usb phys = <&u2port0> needs drivers/phy/mediatek/phy-mtk-tphy.c (mediatek,generic-tphy-v1), which is not one of the 16 platform build targets yet."
-    },
     {
       "id": "usb-host-vbus",
       "summary": "X652 VBUS is a GPIO42 external boost (stock high/low/high enable sequence and OTG_CTL battery gating). 6.12 usb20_host.c requests regulator usb-otg-vbus; no X652 equivalent is declared yet. Host mode will not power VBUS."
@@ -58,5 +71,117 @@
       "id": "ccci-sim-hotplug",
       "summary": "md1_sim1_hot_plug_eint keeps the stock two-cell interrupts value under the root interrupt parent; CCCI reads it directly. Modem closure."
     }
-  ]
+  ],
+  "msdc0_electrical": {
+    "evidence": "HS400 DS from [AUTOK] DS [DLY1:12 DLY2:0 DLY3:20] in five captured X652 boots (boot_capture_20261212 stock x2/rebuilt, boot_instability_20261205 recovery); drive from stock msdc0@default/@hs200/@hs400; pulls from 4.9 msdc_pin_config_by_id(MSDC_PIN_PULL_UP/DOWN) decoded through the 6.12 pupd/r0/r1 ranges (same IOCFG_LT +0x30/+0x50/+0x60 bits).",
+    "hs400-ds-delay": 77844,
+    "groups": {
+      "cmd": [
+        122
+      ],
+      "dat": [
+        123,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        132
+      ],
+      "clk": [
+        124
+      ],
+      "ds": [
+        131
+      ],
+      "rst": [
+        133
+      ]
+    },
+    "states": {
+      "mmc0_pins_default": {
+        "cmd": [
+          "bias-pull-up",
+          101,
+          3
+        ],
+        "dat": [
+          "bias-pull-up",
+          101,
+          3
+        ],
+        "clk": [
+          "bias-pull-down",
+          102,
+          3
+        ],
+        "ds": [
+          "bias-pull-down",
+          102,
+          3
+        ],
+        "rst": [
+          "bias-pull-up",
+          101,
+          3
+        ]
+      },
+      "mmc0_pins_uhs": {
+        "cmd": [
+          "bias-pull-up",
+          101,
+          3
+        ],
+        "dat": [
+          "bias-pull-up",
+          101,
+          4
+        ],
+        "clk": [
+          "bias-pull-down",
+          102,
+          4
+        ],
+        "ds": [
+          "bias-pull-down",
+          102,
+          4
+        ],
+        "rst": [
+          "bias-pull-up",
+          101,
+          3
+        ]
+      },
+      "mmc0_pins_pull_down": {
+        "cmd": [
+          "bias-pull-down",
+          102,
+          null
+        ],
+        "dat": [
+          "bias-pull-down",
+          102,
+          null
+        ],
+        "clk": [
+          "bias-pull-down",
+          102,
+          null
+        ],
+        "ds": [
+          "bias-pull-down",
+          102,
+          null
+        ],
+        "rst": [
+          "bias-pull-up",
+          102,
+          null
+        ]
+      }
+    },
+    "note": "6.12 selects state_uhs on the 1.8 V signal switch (HS200/HS400); 4.9 used identical HS200 and HS400 drive. The AUX2 *_mux states are only used with msdc_gpio=2 and are left as donor."
+  }
 }

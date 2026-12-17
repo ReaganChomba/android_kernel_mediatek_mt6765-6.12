@@ -399,6 +399,30 @@ def gate_pinconf(merged, pins):
     return {"passed": not failures, "failures": failures, "pin_states_checked": checked}
 
 
+def gate_msdc0(merged):
+    """X652 4.9 eMMC electrical values (base.json msdc0_electrical) must survive."""
+    spec = load("base.json")["msdc0_electrical"]
+    failures = []
+    _, mmc0 = merged.label("mmc0")
+    if u32s(mmc0.get("hs400-ds-delay", b"")) != [spec["hs400-ds-delay"]]:
+        failures.append("mmc0 hs400-ds-delay is not %#x" % spec["hs400-ds-delay"])
+    group_of = {pin: name for name, pins in spec["groups"].items() for pin in pins}
+    for label, expected in spec["states"].items():
+        path, _ = merged.label(label)
+        seen = {}
+        for sub, props in merged.children(path).items():
+            if "pinmux" not in props:
+                continue
+            bias = [(k, u32s(props[k])[0] if props[k] else 1) for k in ("bias-pull-up", "bias-pull-down") if k in props]
+            drive = u32s(props["drive-strength"])[0] if "drive-strength" in props else None
+            for value in u32s(props["pinmux"]):
+                seen[value >> 8] = [bias[0][0], bias[0][1], drive] if len(bias) == 1 else ["?", bias, drive]
+        for pin, group in group_of.items():
+            if seen.get(pin) != expected[group]:
+                failures.append("%s GPIO%d (%s): %s != %s" % (label, pin, group, seen.get(pin), expected[group]))
+    return {"passed": not failures, "failures": failures, "states": sorted(spec["states"])}
+
+
 # ---------------------------------------------------------------- build/check
 def run(argv, log):
     proc = subprocess.run([str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -430,6 +454,7 @@ def check(dm, out, cpp):
         "reserved_memory": gate_reserved(merged, stock),
         "eint": gate_eint(merged, pins),
         "pinconf": gate_pinconf(merged, pins),
+        "msdc0_electrical": gate_msdc0(merged),
     }
     report["warnings"] = {name: (out / name).read_text().count("Warning") for name in ("dtc-base.log", "dtc-overlay.log")}
     report["artifacts"] = {p.name: sha_file(p) for p in sorted(out.glob("*.dtb*"))}
