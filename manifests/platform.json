@@ -37,6 +37,12 @@
       "before": "\tname = \"mtk-mmc-dbg\",\n\tsrcs = [\n\t\t\"mtk-mmc-dbg.c\",\n\t],\n\theader_deps = [\n",
       "after": "\tname = \"mtk-mmc-dbg\",\n\tsrcs = [\n\t\t\"mtk-mmc-dbg.c\",\n\t],\n\theader_deps = [\n\t\t\"//kernel-6.12:x652_mmc_headers\",\n",
       "reason": "Stage the ACK MMC core queue declaration for the native MMC debug driver."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/BUILD.bazel",
+      "before": "\tname = \"cqhci\",\n",
+      "after": "\tname = \"cqhci\",\n\theader_deps = [\"//kernel-6.12:x652_mmc_headers\"],\n",
+      "reason": "Stage the same ACK CQHCI and crypto declarations for the native CQHCI producer and its MMC and BlockTag consumers."
     }
   ],
   "providers": [
@@ -176,13 +182,13 @@
       "path": "BUILD.bazel",
       "source_text_sha256_lf": "db70fffbf5c0a327609ed41f48ddc0c145874bd6a846cba3a124bec29bdf7a90",
       "before": "exports_files([\n    \"Makefile\",\n])\n",
-      "after": "exports_files([\n    \"Makefile\",\n])\n\n# Private FunctionFS input for the X652 MediaTek USB20 controller.\nddk_headers(\n    name = \"x652_musb_functionfs_headers\",\n    hdrs = [\"drivers/usb/gadget/function/u_fs.h\"],\n    includes = [\"drivers/usb/gadget/function\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20:__pkg__\"],\n)\n\n# Private ACK headers for the selected X652 DDK providers.\nddk_headers(\n    name = \"x652_apdma_headers\",\n    hdrs = [\"drivers/dma/virt-dma.h\", \"drivers/dma/dmaengine.h\", \"drivers/tty/serial/8250/8250.h\", \"drivers/tty/serial/serial_base.h\", \"drivers/tty/serial/serial_mctrl_gpio.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/dma/mediatek:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_8250_headers\",\n    hdrs = [\"drivers/tty/serial/8250/8250.h\", \"drivers/tty/serial/serial_base.h\", \"drivers/tty/serial/serial_mctrl_gpio.h\"],\n    includes = [\".\", \"drivers/tty/serial/8250\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/tty/serial/8250:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_pinctrl_headers\",\n    hdrs = [\"drivers/pinctrl/core.h\", \"drivers/pinctrl/pinconf.h\", \"drivers/pinctrl/pinctrl-utils.h\", \"drivers/pinctrl/pinmux.h\", \"drivers/gpio/gpiolib.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/pinctrl/mediatek:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_mrdump_headers\",\n    hdrs = [\"drivers/android/debug_kinfo.h\", \"kernel/printk/printk_ringbuffer.h\", \"kernel/workqueue_internal.h\", \"kernel/sched/sched.h\", \"kernel/sched/cpupri.h\", \"kernel/sched/cpudeadline.h\", \"kernel/sched/features.h\", \"kernel/sched/stats.h\", \"kernel/sched/ext.h\"],\n    includes = [\"drivers/android\", \"kernel\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/aee/mrdump:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_scmi_headers\",\n    hdrs = [\"drivers/firmware/arm_scmi/common.h\", \"drivers/firmware/arm_scmi/notify.h\", \"drivers/firmware/arm_scmi/protocols.h\"],\n    includes = [\"drivers/firmware/arm_scmi\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/tinysys_scmi:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_mmc_headers\",\n    hdrs = [\"drivers/mmc/core/card.h\", \"drivers/mmc/core/queue.h\", \"drivers/mmc/core/mmc_ops.h\", \"drivers/mmc/core/core.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/mmc/host:__pkg__\", \"//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_fuse_headers\",\n    hdrs = [\"fs/fuse/fuse_i.h\"],\n    includes = [\"fs/fuse\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_ufs_private_headers\",\n    hdrs = [\"drivers/ufs/core/ufshcd-priv.h\"],\n    includes = [\"drivers/ufs/core\"],\n    visibility = [\n        \"//kernel_device_modules-6.12/drivers/soc/oplus/storage:__pkg__\",\n        \"//vendor/oplus/kernel/storage:__pkg__\",\n    ],\n)\n",
+      "after": "exports_files([\n    \"Makefile\",\n])\n\n# Private FunctionFS input for the X652 MediaTek USB20 controller.\nddk_headers(\n    name = \"x652_musb_functionfs_headers\",\n    hdrs = [\"drivers/usb/gadget/function/u_fs.h\"],\n    includes = [\"drivers/usb/gadget/function\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20:__pkg__\"],\n)\n\n# Private ACK headers for the selected X652 DDK providers.\nddk_headers(\n    name = \"x652_apdma_headers\",\n    hdrs = [\"drivers/dma/virt-dma.h\", \"drivers/dma/dmaengine.h\", \"drivers/tty/serial/8250/8250.h\", \"drivers/tty/serial/serial_base.h\", \"drivers/tty/serial/serial_mctrl_gpio.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/dma/mediatek:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_8250_headers\",\n    hdrs = [\"drivers/tty/serial/8250/8250.h\", \"drivers/tty/serial/serial_base.h\", \"drivers/tty/serial/serial_mctrl_gpio.h\"],\n    includes = [\".\", \"drivers/tty/serial/8250\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/tty/serial/8250:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_pinctrl_headers\",\n    hdrs = [\"drivers/pinctrl/core.h\", \"drivers/pinctrl/pinconf.h\", \"drivers/pinctrl/pinctrl-utils.h\", \"drivers/pinctrl/pinmux.h\", \"drivers/gpio/gpiolib.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/pinctrl/mediatek:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_mrdump_headers\",\n    hdrs = [\"drivers/android/debug_kinfo.h\", \"kernel/printk/printk_ringbuffer.h\", \"kernel/workqueue_internal.h\", \"kernel/sched/sched.h\", \"kernel/sched/cpupri.h\", \"kernel/sched/cpudeadline.h\", \"kernel/sched/features.h\", \"kernel/sched/stats.h\", \"kernel/sched/ext.h\"],\n    includes = [\"drivers/android\", \"kernel\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/aee/mrdump:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_scmi_headers\",\n    hdrs = [\"drivers/firmware/arm_scmi/common.h\", \"drivers/firmware/arm_scmi/notify.h\", \"drivers/firmware/arm_scmi/protocols.h\"],\n    includes = [\"drivers/firmware/arm_scmi\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/tinysys_scmi:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_mmc_headers\",\n    hdrs = [\n        \"drivers/mmc/core/card.h\",\n        \"drivers/mmc/core/queue.h\",\n        \"drivers/mmc/core/mmc_ops.h\",\n        \"drivers/mmc/core/core.h\",\n        \"drivers/mmc/host/cqhci.h\",\n        \"drivers/mmc/host/cqhci-crypto.h\",\n    ],\n    includes = [\".\", \"drivers/mmc/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/mmc/host:__pkg__\", \"//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_fuse_headers\",\n    hdrs = [\"fs/fuse/fuse_i.h\"],\n    includes = [\"fs/fuse\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_ufs_private_headers\",\n    hdrs = [\"drivers/ufs/core/ufshcd-priv.h\"],\n    includes = [\"drivers/ufs/core\"],\n    visibility = [\n        \"//kernel_device_modules-6.12/drivers/soc/oplus/storage:__pkg__\",\n        \"//kernel_device_modules-6.12/drivers/ufs:__pkg__\",\n        \"//vendor/oplus/kernel/storage:__pkg__\",\n    ],\n)\n\nddk_headers(\n    name = \"x652_ufs_mtk_headers\",\n    hdrs = [\n        \"drivers/devfreq/governor.h\",\n        \"drivers/ufs/core/ufshcd-crypto.h\",\n        \"drivers/ufs/host/ufshcd-pltfrm.h\",\n    ],\n    includes = [\"drivers/devfreq\", \"drivers/ufs/core\", \"drivers/ufs/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/ufs:__pkg__\"],\n)\n",
       "reason": "Expose the pinned FunctionFS header to the MUSB package sandbox through DDK headers. Declare other private ACK headers used by the platform providers with visibility restricted to their consumers.",
       "observed_in_run": 49919384555,
       "tree": "ack",
       "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
       "additional_observed_in_run": 49942128521,
-      "latest_observed_in_run": 49961068800
+      "latest_observed_in_run": 49983808277
     },
     {
       "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/BUILD.bazel",
@@ -416,6 +422,46 @@
       "reason": "Stage the existing ACK UFS private declarations for the donor MediaTek diagnostic target. X652 storage remains eMMC.",
       "observed_in_run": 49961068800,
       "tree": "oppo"
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/BUILD.bazel",
+      "source_text_sha256_lf": "56e90c1ff2f2047b13636569dde137bd4045d0960206223ba50afe9253f6c8f8",
+      "before": "    name = \"pinctrl-mtk-common-v2_debug\",\n    header_deps = [\"//kernel-6.12:x652_pinctrl_headers\"],\n",
+      "after": "    name = \"pinctrl-mtk-common-v2_debug\",\n    header_deps = [\n        \":pinctrl_mtk_header\",\n        \"//kernel-6.12:x652_pinctrl_headers\",\n    ],\n",
+      "reason": "Declare the existing vendor pinctrl header set, including mtk-eint.h, in each consumer action.",
+      "observed_in_run": 49983808277
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/BUILD.bazel",
+      "source_text_sha256_lf": "45d80bc9feeee1f648f8b4a29b11ac1f403e88f8956a30860842abf79978383f",
+      "before": "    name = \"pinctrl-{}\".format(p),\n    header_deps = [\"//kernel-6.12:x652_pinctrl_headers\"],\n",
+      "after": "    name = \"pinctrl-{}\".format(p),\n    header_deps = [\n        \":pinctrl_mtk_header\",\n        \"//kernel-6.12:x652_pinctrl_headers\",\n    ],\n",
+      "reason": "Declare the existing vendor pinctrl header set, including mtk-eint.h, in each consumer action.",
+      "observed_in_run": 49983808277
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/ufs/BUILD.bazel",
+      "source_text_sha256_lf": "3598db9debe21711e567b96c2d3878b6adea68c9dc66df5c37237b87fd4c8abb",
+      "before": "\tname = \"ufs-mediatek-dbg\",\n\tsrcs = [\n\t\t\"ufs-mediatek-dbg.c\",\n\t],\n\n\theader_deps = [\n",
+      "after": "\tname = \"ufs-mediatek-dbg\",\n\tsrcs = [\n\t\t\"ufs-mediatek-dbg.c\",\n\t],\n\n\theader_deps = [\n\t\t\"//kernel-6.12:x652_ufs_private_headers\",\n\t\t\"//kernel-6.12:x652_ufs_mtk_headers\",\n",
+      "reason": "Declare the pinned ACK devfreq and UFS core and platform headers already used by the driver.",
+      "observed_in_run": 49983808277
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/ufs/BUILD.bazel",
+      "source_text_sha256_lf": "df84450accd6d4504cefea7b86dcf8a1f8a9276478bfc86d02c2c65d01e950b3",
+      "before": "\tname = \"ufs-mediatek-mod\",\n\tsrcs = [\n\t],\n\n\theader_deps = [\n",
+      "after": "\tname = \"ufs-mediatek-mod\",\n\tsrcs = [\n\t],\n\n\theader_deps = [\n\t\t\"//kernel-6.12:x652_ufs_private_headers\",\n\t\t\"//kernel-6.12:x652_ufs_mtk_headers\",\n",
+      "reason": "Declare the pinned ACK devfreq and UFS core and platform headers already used by the driver.",
+      "observed_in_run": 49983808277
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/ufs/BUILD.bazel",
+      "source_text_sha256_lf": "a11d713363b3e187d371f2dd50d5f889621d852fe73048276ab295d475f6be8e",
+      "before": "\tname = \"ufs-mediatek-mod-ise\",\n\tsrcs = [\n\t],\n\n\theader_deps = [\n",
+      "after": "\tname = \"ufs-mediatek-mod-ise\",\n\tsrcs = [\n\t],\n\n\theader_deps = [\n\t\t\"//kernel-6.12:x652_ufs_private_headers\",\n\t\t\"//kernel-6.12:x652_ufs_mtk_headers\",\n",
+      "reason": "Declare the pinned ACK devfreq and UFS core and platform headers already used by the driver.",
+      "observed_in_run": 49983808277
     }
   ]
 }

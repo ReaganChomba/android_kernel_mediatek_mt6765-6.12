@@ -99,6 +99,12 @@ their ACK MMC core headers. The UFS diagnostic build dependency does not
 describe the X652 storage hardware, which the working 4.9 tree identifies as
 eMMC.
 
+Run 49983808277 exposed three additional headers consumed through those
+dependencies. The pinctrl actions now use the existing vendor EINT header
+set. BlockTag and the native CQHCI target share the pinned ACK CQHCI headers.
+The donor MediaTek UFS targets declare their ACK devfreq and UFS private
+headers directly.
+
 These runs logged signing errors for external DDK modules. The pinned
 `scripts/Makefile.modinst` treats external signing failures as nonfatal, and
 Kleaf's external module environment is designed for unsigned modules.
