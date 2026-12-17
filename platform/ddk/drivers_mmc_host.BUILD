@@ -13,6 +13,7 @@ define_mgk_ddk_ko(
     header_deps = [
         "//kernel-6.12:x652_mmc_headers",
         "//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:headers",
+        "//kernel_device_modules-6.12/drivers/ufs:headers",
     ],
     ko_deps = ["//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:blocktag"],
     copts = ["-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include"],

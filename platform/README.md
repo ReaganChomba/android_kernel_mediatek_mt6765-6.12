@@ -105,6 +105,12 @@ set. BlockTag and the native CQHCI target share the pinned ACK CQHCI headers.
 The donor MediaTek UFS targets declare their ACK devfreq and UFS private
 headers directly.
 
+Run 50039548832 also produced the MT6765 pinctrl module, bringing the result
+to 14 of 16 requested outputs. The follow-up stages vendor headers for the
+software CQHCI and MMC debug actions and ACK MMC core headers for RPMB.
+This adapts the compile inputs of the existing eMMC implementation. Runtime
+and secure firmware compatibility remain separate checks.
+
 These runs logged signing errors for external DDK modules. The pinned
 `scripts/Makefile.modinst` treats external signing failures as nonfatal, and
 Kleaf's external module environment is designed for unsigned modules.
