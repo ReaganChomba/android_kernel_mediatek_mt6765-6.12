@@ -91,6 +91,14 @@ as the pinned MT6877 power-gate caller does. The Oplus device-info dependency
 uses the public ACK procfs data accessor. The donor mrdump bootloader contract
 still requires separate board validation against the working X652 baseline.
 
+Run 49961068800 cleared those compile errors and produced 13 of the 16
+requested module filenames. The follow-up adds direct header dependencies
+for the MT6765 pinctrl and pinctrl debug actions, BlockTag's FUSE tracer,
+and the donor Oplus UFS diagnostics. Both MMC producers now explicitly stage
+their ACK MMC core headers. The UFS diagnostic build dependency does not
+describe the X652 storage hardware, which the working 4.9 tree identifies as
+eMMC.
+
 These runs logged signing errors for external DDK modules. The pinned
 `scripts/Makefile.modinst` treats external signing failures as nonfatal, and
 Kleaf's external module environment is designed for unsigned modules.

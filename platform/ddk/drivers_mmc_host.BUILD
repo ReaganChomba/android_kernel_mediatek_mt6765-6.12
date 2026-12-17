@@ -10,7 +10,10 @@ define_mgk_ddk_ko(
     },
     hdrs = glob(["**/*.h"]),
     includes = ["."],
-    header_deps = ["//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:headers"],
+    header_deps = [
+        "//kernel-6.12:x652_mmc_headers",
+        "//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:headers",
+    ],
     ko_deps = ["//kernel_device_modules-6.12/drivers/misc/mediatek/blocktag:blocktag"],
     copts = ["-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include"],
 )

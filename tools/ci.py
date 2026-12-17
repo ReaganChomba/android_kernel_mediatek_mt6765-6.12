@@ -294,7 +294,10 @@ def source_patch():
                "reason": "Microtrust280 and target GPU port not implemented; native config disables ARM_FFA_TRANSPORT, so its absent ffa-core output is not declared; no donor substitution"})
     paths = ["kernel"]
     if MODE == "platform":
-        paths.append("vendor/oplus/kernel/device_info/device_info/device_info.c")
+        paths.extend([
+            "vendor/oplus/kernel/device_info/device_info/device_info.c",
+            "vendor/oplus/kernel/storage/oplus_storage_modules.bzl",
+        ])
     run(["git", "diff", "--no-ext-diff", "--", *paths], cwd=WS.parent,
         log=META / "source-adaptations.diff")
 
