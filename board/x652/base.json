@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "scope": "Stage B2a: X652 6.12 base DTB and board DTBO generated from pinned inputs. Not a deployable or hardware-accepted image.",
+  "donor": {
+    "path": "arch/arm64/boot/dts/mediatek/mt6765.dts",
+    "tree": "kernel_device_modules-6.12 @ modules pin 4d505a4292dab3176a45fec66dc85debc362e24c",
+    "sha256_lf": "28fc7354fe807d2dedcf1f158dee3ab0e2de769d0d57d61c75caa4e571808a0e",
+    "include_block_start": "#include \"mediatek/cust_mt6765_msdc.dtsi\"",
+    "tail_sha256_lf": "fecdf4ec905327ebf7778dacfe3548f2ebe4ae57c2867dfff9791e8059644842"
+  },
+  "keep_includes": [
+    "mediatek/cust_mt6765_msdc.dtsi",
+    "mediatek/mt6357.dtsi",
+    "mediatek/bat_setting/mt6765_battery_prop.dtsi",
+    "mediatek/mt6765-disable-unused.dtsi"
+  ],
+  "dropped_donor_tail": [
+    {"item": "#include \"mediatek/mt6370.dtsi\"", "reason": "Donor MT6370 sub-PMIC/charger/backlight; X652 uses MT6357 only"},
+    {"item": "#include \"mediatek/rt9471.dtsi\"", "reason": "Donor RT9471 charger; not on X652"},
+    {"item": "#include \"mediatek/trusty.dtsi\"", "reason": "Donor Trusty TEE; X652 requires Microtrust/Soter280 (no substitute)"},
+    {"item": "&mt6370_backlight, &mt6370_chg, &mt6370", "reason": "Overrides for the removed MT6370 product nodes"},
+    {"item": "&mtk_charger_type { charger = <&mt6370_chg>; }", "reason": "Points at the removed MT6370 charger"},
+    {"item": "&mt_pmic_vaud28_ldo_reg { regulator-always-on; }", "reason": "Donor 'GKI test' setting; X652 4.9 vaud28 is not always-on"},
+    {"item": "&mddriver { md-vmodem-supply; md-vmodem = <800000 800000>; }", "reason": "Donor modem voltage setting without X652 evidence; CCCI/modem is a separate closure"}
+  ],
+  "x652_layer": "mt6765-x652-soc.dtsi",
+  "reserved_memory_exceptions": {
+    "wifi-reserve-memory": {
+      "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"
+    }
+  },
+  "deferred_overlay_targets": {
+    "bat_gm30": "The pinned 6.12 gauge reads none of the bat_gm30 properties (EMBEDDED_SEL etc.); battery/gauge closure",
+    "flashlights_aw3644": "Kconfig entry exists but the pinned 6.12 tree has no AW3644 driver source; camera/flash closure"
+  },
+  "open_items": [
+    {
+      "id": "B2b-msdc0-electrical",
+      "summary": "X652 4.9 eMMC pad drive (default cmd/dat/clk/rst/ds=3; HS200/HS400 cmd=3 dat=4 clk=4 rst=3 ds=4) differs from donor mmc0 states (default unset, UHS all 4). Donor hs400-ds-delay 0x12814 has no X652 4.9 equivalent. Needs 4.9 MSDC driving/autok evidence before changing either."
+    },
+    {
+      "id": "B2-usb-tphy",
+      "summary": "usb phys = <&u2port0> needs drivers/phy/mediatek/phy-mtk-tphy.c (mediatek,generic-tphy-v1), which is not one of the 16 platform build targets yet."
+    },
+    {
+      "id": "usb-host-vbus",
+      "summary": "X652 VBUS is a GPIO42 external boost (stock high/low/high enable sequence and OTG_CTL battery gating). 6.12 usb20_host.c requests regulator usb-otg-vbus; no X652 equivalent is declared yet. Host mode will not power VBUS."
+    },
+    {
+      "id": "display-te-eint-mux",
+      "summary": "Stock dsi_te uses EINT 44 with eint mux mode 1; the 6.12 pin table muxes GPIO44 to mode 0 when the IRQ is requested. Display closure must decide."
+    },
+    {
+      "id": "secure-memory",
+      "summary": "Donor SSMR pool (ssmr-reserved-cma_memory 256 MiB), its ssmr consumer, memory-ssmr-features and ion-carveout-heap are removed. X652 4.9 (CONFIG_MTK_SSMR=y, no secure video path) used the loader-provided zone-movable-cma-memory. Microtrust TEE closure."
+    },
+    {
+      "id": "ccci-sim-hotplug",
+      "summary": "md1_sim1_hot_plug_eint keeps the stock two-cell interrupts value under the root interrupt parent; CCCI reads it directly. Modem closure."
+    }
+  ]
+}

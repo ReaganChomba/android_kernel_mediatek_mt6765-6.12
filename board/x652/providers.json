@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "note": "Critical Stage B2 providers. Each label must exist in the merged X652 DTB, carry the compatible, not be disabled, and the compatible must appear in the pinned driver source. stock_path is used for report-only property comparison.",
+  "providers": [
+    {"label": "pwrap", "compatible": "mediatek,mt6765-pwrap", "driver": "drivers/soc/mediatek/mtk-pmic-wrap.c", "stock_path": "/pwrap@1000d000", "built": true},
+    {"label": "main_pmic", "compatible": "mediatek,mt6357", "driver": "drivers/mfd/mt6397-core.c", "parent": "pwrap", "stock_path": "/mt-pmic", "built": true},
+    {"label": "mt6357regulator", "compatible": "mediatek,mt6357-regulator", "driver": "drivers/mfd/mt6397-core.c", "parent": "main_pmic", "built": true},
+    {"label": "pio", "compatible": "mediatek,mt6765-pinctrl", "driver": "drivers/pinctrl/mediatek/pinctrl-mt6765.c", "stock_path": "/pinctrl@1000b000", "built": true},
+    {"label": "scpsys", "compatible": "mediatek,mt6765-scpsys", "driver": "drivers/soc/mediatek/mtk-scpsys-mt6765.c", "built": true},
+    {"label": "scpsys_clk", "compatible": "mediatek,scpsys-clk", "driver": "drivers/clk/mediatek/clk-mt6765-pg.c", "stock_path": "/scpsys@10001000", "built": true},
+    {"label": "topckgen", "compatible": "mediatek,mt6765-topckgen", "driver": "drivers/clk/mediatek/clk-mt6765.c", "stock_path": "/topckgen@10000000", "built": true},
+    {"label": "apmixed", "compatible": "mediatek,mt6765-apmixedsys", "driver": "drivers/clk/mediatek/clk-mt6765.c", "stock_path": "/apmixed@1000c000", "built": true},
+    {"label": "infracfg_ao", "compatible": "mediatek,mt6765-infracfg", "driver": "drivers/clk/mediatek/clk-mt6765.c", "stock_path": "/infracfg_ao@10001000", "built": true},
+    {"label": "uart0", "compatible": "mediatek,mt6577-uart", "driver": "drivers/tty/serial/8250/8250_mtk.c", "stock_path": "/serial@11020000", "built": true},
+    {"label": "uart1", "compatible": "mediatek,mt6577-uart", "driver": "drivers/tty/serial/8250/8250_mtk.c", "stock_path": "/serial@11030000", "built": true},
+    {"label": "mmc0", "compatible": "mediatek,mt6765-mmc", "driver": "drivers/mmc/host/mtk-mmc.c", "stock_path": "/msdc@11230000", "built": true},
+    {"label": "mmc1", "compatible": "mediatek,mt6765-mmc", "driver": "drivers/mmc/host/mtk-mmc.c", "stock_path": "/msdc@11240000", "built": true},
+    {"label": "usb", "compatible": "mediatek,mt6765-usb20", "driver": "drivers/misc/mediatek/usb/usb20/musb_core.c", "stock_path": "/usb0@11200000", "built": true},
+    {"label": "otg_iddig", "compatible": "mediatek,usb_iddig_bi_eint", "driver": "drivers/misc/mediatek/usb/usb20/usb20_host.c", "stock_path": "/otg_iddig", "built": true},
+    {"label": "u2phy0", "compatible": "mediatek,generic-tphy-v1", "driver": "drivers/phy/mediatek/phy-mtk-tphy.c", "built": false}
+  ]
+}

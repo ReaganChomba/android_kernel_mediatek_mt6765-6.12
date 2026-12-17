@@ -2,6 +2,7 @@
 import importlib.util
 import hashlib
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,13 +20,39 @@ class ConfigTests(unittest.TestCase):
     def test_platform_aggregate_cannot_hide_a_failed_dt_gate(self):
         with tempfile.TemporaryDirectory(dir=ci.SOURCE) as temp, patch.object(ci, "META", Path(temp)):
             ci.write_json(ci.META / "stage-stock_dt_preservation.json", {"exit_code": 1})
+            ci.write_json(ci.META / "stage-x652_board_dt.json", {"exit_code": 0})
             ci.write_json(ci.META / "stage-compile_kernel.json", {"exit_code": 0})
             ci.write_json(ci.META / "platform-products.json", {"passed": True})
             with self.assertRaises(RuntimeError):
                 ci.platform_acceptance()
             ci.write_json(ci.META / "stage-stock_dt_preservation.json", {"exit_code": 0})
+            ci.write_json(ci.META / "stage-x652_board_dt.json", {"exit_code": 1})
+            with self.assertRaises(RuntimeError):
+                ci.platform_acceptance()
+            ci.write_json(ci.META / "stage-x652_board_dt.json", {"exit_code": 0})
             ci.platform_acceptance()
             self.assertTrue(json.loads((ci.META / "platform-gates.json").read_text())["passed"])
+
+    def test_x652_eint_resolution_mirrors_612_virtual_gpio_lookup(self):
+        import board_x652
+        gpio = '"GPIO%d"'
+        pins = {n: {"eint_n": n, "eint_m": 0, "funcs": [(0, gpio % n)], "pull": "PU_PD"} for n in range(4)}
+        pins[3] = {"eint_n": 9, "eint_m": 0, "funcs": [(0, "NULL")], "pull": None}
+        self.assertEqual(board_x652.resolve_eint(pins, 2), {"gpio": 2, "eint_m": 0, "virtual": False})
+        self.assertEqual(board_x652.resolve_eint(pins, 9), {"gpio": 3, "eint_m": 0, "virtual": True})
+        self.assertIsNone(board_x652.resolve_eint(pins, 7))
+
+    def test_x652_overlay_is_generated_from_stock_reference(self):
+        import board_x652
+        text = board_x652.OVERLAY.read_text()
+        self.assertTrue(text.startswith("/dts-v1/;\n/plugin/;\n\n" + board_x652.HEADER))
+        stock = board_x652.STOCK_OVERLAY.read_text()
+        for fragment in board_x652.load("base.json")["deferred_overlay_targets"]:
+            self.assertIn("<&%s>" % fragment, stock)
+            self.assertNotIn("<&%s>" % fragment, text)
+        self.assertNotIn("regulator-default-on", text)
+        self.assertEqual(len(re.findall(r"interrupts = <0x[0-9a-f]+ 0x[0-9a-f]+ 0x", text)), 0)
+        self.assertIn("interrupts = <0x90 0x04>;", text)
 
     def test_dt_reference_comparison_ignores_only_phandle_identity(self):
         a = {"/supply": {"phandle": struct.pack(">I", 1), "regulator-min-microvolt": struct.pack(">I", 1800000)},

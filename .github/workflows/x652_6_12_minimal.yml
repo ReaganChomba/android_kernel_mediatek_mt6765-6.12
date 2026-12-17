@@ -100,6 +100,10 @@ jobs:
       if: inputs.build_mode == 'platform'
       continue-on-error: true
       run: python3 "$INTEGRATION/tools/ci.py" stock_dt_preservation
+    - name: Build X652 6.12 board DT and run static binding gates (not deployable)
+      if: inputs.build_mode == 'platform'
+      continue-on-error: true
+      run: python3 "$INTEGRATION/tools/ci.py" x652_board_dt
     - name: Load and analyze the intended dependency graph
       run: python3 "$INTEGRATION/tools/ci.py" analyze
     - name: Generate and assert resolved configuration
@@ -122,6 +126,7 @@ jobs:
           ci/logs/
           ci/products/
           ci/board-reference/
+          ci/board-x652/
         include-hidden-files: true
         if-no-files-found: error
         retention-days: 14

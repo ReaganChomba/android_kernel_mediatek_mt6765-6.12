@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X652 (Infinix H627) SoC-level layer appended to the pinned 6.12 MT6765
+ * base by tools/board_x652.py. Every value below comes from the working
+ * X652 4.9 tree (board/reference/mt6765-stock-reference.dts, commit
+ * d5a5407e2). Donor product nodes are removed, never re-tuned here.
+ */
+
+/*
+ * The donor points VBUS at its MT6370 OTG regulator, which X652 does not
+ * have. X652 VBUS is an external boost enabled through GPIO42; its 6.12
+ * control path is an open USB-host closure item (see base.json).
+ */
+&extcon_usb {
+	/delete-property/ vbus-supply;
+};
+
+&reserved_memory {
+	/* Fixed X652 debug carve-outs directly below the ATF reservation. */
+	ram_console-reserved-memory@47c80000 {
+		compatible = "mediatek,ram_console";
+		reg = <0 0x47c80000 0 0x10000>;
+	};
+
+	pstore-reserved-memory@47c90000 {
+		compatible = "mediatek,pstore";
+		reg = <0 0x47c90000 0 0xe0000>;
+	};
+
+	minirdump-reserved-memory@47d70000 {
+		compatible = "mediatek,minirdump";
+		reg = <0 0x47d70000 0 0x10000>;
+	};
+
+	/* Microtrust (Soter280) shared memory, kept for the TEE port. */
+	soter-shared-mem {
+		compatible = "microtrust,shared_mem";
+		no-map;
+		size = <0 0x200000>;
+		alloc-ranges = <0 0x40000000 0 0x50000000>;
+	};
+
+	/* X652 Wi-Fi reservation size; the 6.12 binding compatible is kept. */
+	wifi-reserve-memory {
+		size = <0 0x300000>;
+	};
+
+	/* Donor-only carve-outs with no X652 counterpart. */
+	/delete-node/ ssmr-reserved-cma_memory;
+	/delete-node/ ion-carveout-heap;
+};
+
+/*
+ * Donor SSMR pool consumers and their donor-product sizes (SVP 256 MiB, WFD,
+ * protected region). X652 4.9 has no secure video path and used the
+ * loader-provided zone-movable-cma-memory instead; secure memory is part of
+ * the Microtrust TEE closure.
+ */
+/ {
+	/delete-node/ ssmr;
+	/delete-node/ memory-ssmr-features;
+};

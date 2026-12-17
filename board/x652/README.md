@@ -1,0 +1,41 @@
+# X652 6.12 board DT (Stage B2a)
+
+Generated and checked by `tools/board_x652.py`; in CI it runs as the
+`x652_board_dt` stage (platform mode), and `platform_acceptance` requires it.
+Outputs and `x652-board-dt.json` are uploaded under `ci/board-x652/`.
+
+- **Base** `mt6765-x652.dtb`: pinned `kernel_device_modules-6.12` `mt6765.dts`
+  (hash-checked). Its donor product tail (MT6370, RT9471, Trusty, and the
+  overrides that use them) is dropped; see `base.json`. Then
+  `mt6765-x652-soc.dtsi` is appended. That layer restores the X652 4.9 reserved
+  memory (ram_console, pstore and minirdump below ATF, Soter shared memory,
+  3 MiB Wi-Fi). It also removes donor-only carve-outs and SSMR consumers, and
+  the donor MT6370 VBUS reference.
+- **Board overlay** `x652-h627.dtso`: generated from the validated stock overlay.
+  Do not edit it by hand. Its rules are taken from the 4.9 and pinned 6.12
+  driver source:
+  - pio EINT `<eint type gpio mux>` becomes `<eint type>`. Each EINT is resolved
+    through the 6.12 pin table: EINT 144 maps to virtual GPIO180, and TE's mux
+    difference is recorded.
+  - `bias-pull-down = <0>` on PU/PD pins becomes a bare `bias-pull-down`, because
+    4.9 enabled the pull and 6.12 treats 0 as "disable".
+  - 4.9 `regulator-default-on = <1>` (LDO off at boot) is dropped; the 6.12
+    core turns unused LDOs off at late init.
+  - The `bat_gm30` and `flashlights_aw3644` fragments are deferred.
+- **Gates**:
+  - All 16 critical providers resolve to their compatible strings in the pinned
+    drivers, and PWrap > MT6357 > regulator is the parent chain.
+  - All 32 MT6357 regulator constraints equal the stock values, and their node
+    names match the driver.
+  - Reserved memory equals stock, and no static region collides with the 23
+    loader reservations or ATF 0x47d80000..0x47dd0000.
+  - Every pio EINT user can be requested.
+  - Every pinmux and bias argument is valid for 6.12.
+  - The committed overlay is byte-identical to a fresh translation.
+
+Local run (WSL, no kernel build):
+`python3 tools/board_x652.py check --dm <kernel_device_modules-6.12> --out <dir> --cpp cpp`
+
+This is not a deployable or hardware-accepted image. Open items (eMMC pad
+tuning, USB T-PHY build target, USB host VBUS, display TE mux, secure memory,
+CCCI) are listed in `base.json` and repeated in the report.
