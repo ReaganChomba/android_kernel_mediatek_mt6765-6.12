@@ -443,17 +443,54 @@ def gate_otg_vbus(merged):
     return {"passed": not failures, "failures": failures}
 
 
-def gate_dsi_te(dm, merged):
-    """GPIO44 must keep DSI_TE (mode 1); a 6.12 EINT request would remux it to mode 0."""
+DSI_TE_PINMUX = (44 << 8) | 1  # PINMUX_GPIO44__FUNC_DSI_TE (pinctrl-mtk-mt6765.h: GPIO44 function 1)
+
+
+def provider_packages():
+    """Bazel package directories (relative to DM) of every X652 platform provider."""
+    labels = [p["label"] for p in json.loads((SOURCE / "manifests/platform.json").read_text())["providers"]]
+    return sorted({label.split(":", 1)[0].split("/", 3)[3] for label in labels})
+
+
+def te_restore_states(merged):
+    """Nodes whose "mode_te_te" pinctrl state muxes GPIO44 back to DSI_TE."""
+    found = []
+    for path, node in merged.nodes.items():
+        names = strings(node.get("pinctrl-names", b""))
+        if "mode_te_te" not in names:
+            continue
+        phandles = u32s(node.get("pinctrl-%d" % names.index("mode_te_te"), b""))
+        groups = [merged.by_phandle[p] for p in phandles if p in merged.by_phandle]
+        pinmux = [v for g in groups for child in merged.children(g).values() for v in u32s(child.get("pinmux", b""))]
+        if DSI_TE_PINMUX in pinmux:
+            found.append(path)
+    return found
+
+
+def gate_dsi_te(dm, merged, packages=None):
+    """GPIO44 must stay in DSI_TE (function 1).
+
+    6.12 mtk_disp_recovery.c (ESD EINT mode) requests the dsi_te EINT, which remuxes the
+    pin for the EINT, then selects the display pinctrl state "mode_te_te" to restore the
+    TE function. 4.9 restored it in the EINT xlate (eintmux) instead, so the stock X652
+    DT has no such state. Fail when a module X652 loads uses the EINT without that state.
+    """
     _, node = merged.label("dsi_te")
     compatible = strings(node.get("compatible", b""))
+    packages = provider_packages() if packages is None else packages
     consumers = []
     for source in sorted(Path(dm, "drivers").rglob("*.c")):
         data = source.read_bytes()
         if any(c.encode() in data for c in compatible):
-            consumers.append(str(source.relative_to(dm)))
-    failures = ["%s requests the dsi_te EINT; resolve the eint mux before enabling it" % c for c in consumers]
-    return {"passed": not failures, "failures": failures, "compatible": compatible}
+            consumers.append(source.relative_to(dm).as_posix())
+    loaded = [c for c in consumers if any(c.startswith(p + "/") for p in packages)]
+    restore = te_restore_states(merged)
+    failures = [] if restore else [
+        "%s is in an X652 provider package and requests the dsi_te EINT, but no mode_te_te state restores "
+        "GPIO44 to DSI_TE" % c for c in loaded]
+    return {"passed": not failures, "failures": failures, "compatible": compatible,
+            "loaded_consumers": loaded, "deferred_consumers": sorted(set(consumers) - set(loaded)),
+            "mode_te_te_states": restore, "provider_packages": packages}
 
 
 # ---------------------------------------------------------------- build/check

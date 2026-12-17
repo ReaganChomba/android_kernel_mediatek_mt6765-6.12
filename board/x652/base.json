@@ -65,7 +65,7 @@
     },
     {
       "id": "display-te-eint-mux (deferred: display)",
-      "summary": "4.9 X652 requested EINT 44 only from disp_recovery ESD EINT mode. Its four-cell xlate set GPIO44 to eintmux 1 (DSI_TE), so the pad kept the DSI TE function. The 6.12 table has eint_m 0 for GPIO44, so an EINT request would remux the pad to GPIO and cut TE from DSI. No pinned 6.12 driver requests the dsi_te node; gate dsi_te_unconsumed fails if one appears. The display/FT8006P port must keep GPIO44 in DSI_TE mode."
+      "summary": "4.9 X652 requested EINT 44 only from disp_recovery ESD EINT mode. Its four-cell xlate set GPIO44 to eintmux 1 (DSI_TE), so the pad kept the DSI TE function. The 6.12 table has eint_m 0 for GPIO44, so an EINT request would remux the pad to GPIO and cut TE from DSI. The pinned 6.12 mediatek_v2 DRM does request it: mtk_disp_recovery.c ESD EINT init gets the compatible from mtk_dsi.c (REQ_ESD_EINT_COMPAT), calls request_irq, then selects display pinctrl state mode_te_te to restore the TE function. The stock X652 DT has no mode_te_te state. mediatek-drm is outside the X652 provider set, so nothing loaded requests the EINT. Gate dsi_te_unconsumed fails if a provider package uses the EINT without a mode_te_te state muxing GPIO44 to function 1. The display/FT8006P port must add that state."
     },
     {
       "id": "secure-memory",

@@ -177,6 +177,8 @@ def ci_validate(ci):
     report = closure(root, paths)
     report["root"] = str(root.relative_to(ci.WS.resolve())) if root.is_relative_to(ci.WS.resolve()) else str(root)
     ci.write_json(ci.META / "x652-module-closure.json", report)
+    print(json.dumps({k: report.get(k) for k in ("passed", "failures", "root", "vermagic", "closure_size",
+                                                 "extra_modules", "without_of_alias", "load_order")}, indent=1))
     if not report["passed"]:
         raise RuntimeError("X652 module closure failed: " + "; ".join(report["failures"]))
     return report

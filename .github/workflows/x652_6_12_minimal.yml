@@ -120,6 +120,17 @@ jobs:
     - name: Collect available products and diagnostics
       run: python3 "$INTEGRATION/tools/ci.py" collect
       if: always()
+    - name: Upload stage metadata separately (small, readable without the products)
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x652-6.12-${{ inputs.build_mode }}-metadata-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ci/metadata/
+          ci/board-x652/x652-board-dt.json
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: 14
     - name: Upload stage evidence and available build products
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -59,8 +59,12 @@ vermagic. It also records which board compatibles are matched by a module OF
 alias and writes a dependency-first load order to
 `metadata/x652-module-closure.json` for the later packaging stage.
 
-GPIO44 keeps its DSI_TE function because no 6.12 driver requests the `dsi_te`
-EINT. The `dsi_te_unconsumed` gate fails if one appears.
+GPIO44 keeps its DSI_TE function because no X652-loaded module requests the
+`dsi_te` EINT. The 6.12 display driver (`mediatek_v2`, not in the provider set)
+does request it from its ESD path and then restores the pad through the display
+pinctrl state `mode_te_te`, which the stock X652 DT lacks. The `dsi_te_unconsumed`
+gate fails if a provider package uses the EINT without a `mode_te_te` state that
+muxes GPIO44 to function 1 (DSI_TE).
 
 This is not a deployable or hardware-accepted image. Open items (OTG_CTL and
 low-battery gating, USB device role, display TE mux, secure memory, CCCI) are
