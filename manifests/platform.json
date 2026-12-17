@@ -29,8 +29,14 @@
     {
       "path": "kernel_device_modules-6.12/drivers/mmc/host/BUILD.bazel",
       "before": "\n\tname = \"mtk-mmc\",\n\tsrcs = [\n\t\t\"mtk-mmc.c\",\n\t],\n\theader_deps = [\n\t\t\"//kernel_device_modules-{}/drivers/misc/mediatek/blocktag:headers\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/ufs:headers\".format(kernel_version),\n\t],\n\thdrs = [\n\t\t\"mtk-mmc-dbg.h\",\n\t\t\"mtk-mmc.h\",\n\t],\n\tko_deps = [\n\t\t\"//kernel_device_modules-{}/drivers/misc/mediatek/blocktag:blocktag\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:cqhci\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/char/rpmb:rpmb-mtk\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc-dbg\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/pinctrl/mediatek:pinctrl-mtk-common-v2_debug\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/soc/mediatek:mtk-dvfsrc\".format(kernel_version),\n\t],\n\tincludes = [\n\t\t\".\",\n\t],\n\tcopts = [\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/char/rpmb/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/blocktag/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/ufs/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/mmc/host/\",\n\t\t\"-I$(srctree)/drivers/ufs/\",\n\t\t\"-I$(srctree)/drivers/mmc/host/\",\n\t\t\"-I$(srctree)/include/ufs/\",\n\t],\n    out = \"mtk-mmc.ko\",",
-      "after": "\n\tname = \"mtk-mmc\",\n\tsrcs = [\n\t\t\"mtk-mmc.c\",\n\t],\n\theader_deps = [\n\t\t\"//kernel_device_modules-{}/drivers/misc/mediatek/blocktag:headers\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/ufs:headers\".format(kernel_version),\n\t],\n\thdrs = [\n\t\t\"mtk-mmc-dbg.h\",\n\t\t\"mtk-mmc.h\",\n\t],\n\tko_deps = [\n\t\t\"//kernel_device_modules-{}/drivers/misc/mediatek/blocktag:blocktag\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:cqhci\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc-swcqhci\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/char/rpmb:rpmb-mtk\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc-dbg\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/pinctrl/mediatek:pinctrl-mtk-common-v2_debug\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/soc/mediatek:mtk-dvfsrc\".format(kernel_version),\n\t],\n\tincludes = [\n\t\t\".\",\n\t],\n\tcopts = [\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/char/rpmb/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/blocktag/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/ufs/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/mmc/host/\",\n\t\t\"-I$(srctree)/drivers/ufs/\",\n\t\t\"-I$(srctree)/drivers/mmc/host/\",\n\t\t\"-I$(srctree)/include/ufs/\",\n\t],\n    out = \"mtk-mmc.ko\",",
+      "after": "\n\tname = \"mtk-mmc\",\n\tsrcs = [\n\t\t\"mtk-mmc.c\",\n\t],\n\theader_deps = [\n\t\t\"//kernel-6.12:x652_mmc_headers\",\n\t\t\"//kernel_device_modules-{}/drivers/misc/mediatek/blocktag:headers\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/ufs:headers\".format(kernel_version),\n\t],\n\thdrs = [\n\t\t\"mtk-mmc-dbg.h\",\n\t\t\"mtk-mmc.h\",\n\t],\n\tko_deps = [\n\t\t\"//kernel_device_modules-{}/drivers/misc/mediatek/blocktag:blocktag\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:cqhci\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc-swcqhci\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/char/rpmb:rpmb-mtk\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/mmc/host:mtk-mmc-dbg\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/pinctrl/mediatek:pinctrl-mtk-common-v2_debug\".format(kernel_version),\n\t\t\"//kernel_device_modules-{}/drivers/soc/mediatek:mtk-dvfsrc\".format(kernel_version),\n\t],\n\tincludes = [\n\t\t\".\",\n\t],\n\tcopts = [\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/char/rpmb/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/blocktag/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/ufs/\",\n\t\t\"-I$(DEVICE_MODULES_PATH)/drivers/mmc/host/\",\n\t\t\"-I$(srctree)/drivers/ufs/\",\n\t\t\"-I$(srctree)/drivers/mmc/host/\",\n\t\t\"-I$(srctree)/include/ufs/\",\n\t],\n    out = \"mtk-mmc.ko\",",
       "reason": "Bind swcq_init producer required by enabled native software-CQHCI host code."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/BUILD.bazel",
+      "before": "\tname = \"mtk-mmc-dbg\",\n\tsrcs = [\n\t\t\"mtk-mmc-dbg.c\",\n\t],\n\theader_deps = [\n",
+      "after": "\tname = \"mtk-mmc-dbg\",\n\tsrcs = [\n\t\t\"mtk-mmc-dbg.c\",\n\t],\n\theader_deps = [\n\t\t\"//kernel-6.12:x652_mmc_headers\",\n",
+      "reason": "Stage the ACK MMC core queue declaration for the native MMC debug driver."
     }
   ],
   "providers": [
@@ -170,11 +176,12 @@
       "path": "BUILD.bazel",
       "source_text_sha256_lf": "db70fffbf5c0a327609ed41f48ddc0c145874bd6a846cba3a124bec29bdf7a90",
       "before": "exports_files([\n    \"Makefile\",\n])\n",
-      "after": "exports_files([\n    \"Makefile\",\n])\n\n# Private FunctionFS input for the X652 MediaTek USB20 controller.\nddk_headers(\n    name = \"x652_musb_functionfs_headers\",\n    hdrs = [\"drivers/usb/gadget/function/u_fs.h\"],\n    includes = [\"drivers/usb/gadget/function\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20:__pkg__\"],\n)\n",
-      "reason": "Expose the pinned FunctionFS header to the MUSB package sandbox through DDK headers.",
+      "after": "exports_files([\n    \"Makefile\",\n])\n\n# Private FunctionFS input for the X652 MediaTek USB20 controller.\nddk_headers(\n    name = \"x652_musb_functionfs_headers\",\n    hdrs = [\"drivers/usb/gadget/function/u_fs.h\"],\n    includes = [\"drivers/usb/gadget/function\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20:__pkg__\"],\n)\n\n# Private ACK headers for the selected X652 DDK providers.\nddk_headers(\n    name = \"x652_apdma_headers\",\n    hdrs = [\"drivers/dma/virt-dma.h\", \"drivers/dma/dmaengine.h\", \"drivers/tty/serial/8250/8250.h\", \"drivers/tty/serial/serial_base.h\", \"drivers/tty/serial/serial_mctrl_gpio.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/dma/mediatek:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_8250_headers\",\n    hdrs = [\"drivers/tty/serial/8250/8250.h\", \"drivers/tty/serial/serial_base.h\", \"drivers/tty/serial/serial_mctrl_gpio.h\"],\n    includes = [\".\", \"drivers/tty/serial/8250\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/tty/serial/8250:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_pinctrl_headers\",\n    hdrs = [\"drivers/pinctrl/core.h\", \"drivers/pinctrl/pinconf.h\", \"drivers/pinctrl/pinctrl-utils.h\", \"drivers/pinctrl/pinmux.h\", \"drivers/gpio/gpiolib.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/pinctrl/mediatek:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_mrdump_headers\",\n    hdrs = [\"drivers/android/debug_kinfo.h\", \"kernel/printk/printk_ringbuffer.h\", \"kernel/workqueue_internal.h\", \"kernel/sched/sched.h\", \"kernel/sched/cpupri.h\", \"kernel/sched/cpudeadline.h\", \"kernel/sched/features.h\", \"kernel/sched/stats.h\", \"kernel/sched/ext.h\"],\n    includes = [\"drivers/android\", \"kernel\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/aee/mrdump:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_scmi_headers\",\n    hdrs = [\"drivers/firmware/arm_scmi/common.h\", \"drivers/firmware/arm_scmi/notify.h\", \"drivers/firmware/arm_scmi/protocols.h\"],\n    includes = [\"drivers/firmware/arm_scmi\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/tinysys_scmi:__pkg__\"],\n)\n\nddk_headers(\n    name = \"x652_mmc_headers\",\n    hdrs = [\"drivers/mmc/core/card.h\", \"drivers/mmc/core/queue.h\", \"drivers/mmc/core/mmc_ops.h\", \"drivers/mmc/core/core.h\"],\n    includes = [\".\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/mmc/host:__pkg__\"],\n)\n",
+      "reason": "Expose the pinned FunctionFS header to the MUSB package sandbox through DDK headers. Declare other private ACK headers used by the platform providers with visibility restricted to their consumers.",
       "observed_in_run": 49919384555,
       "tree": "ack",
-      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c"
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "additional_observed_in_run": 49942128521
     },
     {
       "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/BUILD.bazel",
@@ -188,6 +195,193 @@
         "drivers/usb/gadget/function/u_fs.h",
         "drivers/usb/gadget/function/f_fs.c"
       ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/dma/mediatek/BUILD.bazel",
+      "source_text_sha256_lf": "e21da3a12a7592cc8e00714e124d5aa091652ff9c6eae8e9c3f139f17a291ae9",
+      "before": "    name = \"mtk-uart-apdma\",\n",
+      "after": "    name = \"mtk-uart-apdma\",\n    header_deps = [\"//kernel-6.12:x652_apdma_headers\"],\n",
+      "reason": "Stage the pinned ACK header dependency x652_apdma_headers for mtk-uart-apdma.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/tty/serial/8250/BUILD.bazel",
+      "source_text_sha256_lf": "2659bb04c76cd55cbbb9750989fb8a83cf1be58bb3b9286ec66c1473fc345d4f",
+      "before": "    name = \"8250_mtk\",\n    srcs = [\n        \"8250_mtk.c\",\n    ],\n    ko_deps = [\n        \"//kernel_device_modules-{}/drivers/dma/mediatek:mtk-uart-apdma\".format(kernel_version),\n        \"//kernel_device_modules-{}/drivers/misc/mediatek/sda:irq-dbg\".format(kernel_version),\n    ],\n    hdrs = glob([\"8250_mtk.h\"]),\n    includes = [\".\"],\n    header_deps = [\n",
+      "after": "    name = \"8250_mtk\",\n    srcs = [\n        \"8250_mtk.c\",\n    ],\n    ko_deps = [\n        \"//kernel_device_modules-{}/drivers/dma/mediatek:mtk-uart-apdma\".format(kernel_version),\n        \"//kernel_device_modules-{}/drivers/misc/mediatek/sda:irq-dbg\".format(kernel_version),\n    ],\n    hdrs = glob([\"8250_mtk.h\"]),\n    includes = [\".\"],\n    header_deps = [\n        \"//kernel-6.12:x652_8250_headers\",\n",
+      "reason": "Stage the pinned ACK header dependency x652_8250_headers for 8250_mtk.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/BUILD.bazel",
+      "source_text_sha256_lf": "056d10bb212a0647c772b057108193dc142325078e6cf98b949a4bf67c3f28f6",
+      "before": "    name = \"pinctrl-mtk-v2\",\n",
+      "after": "    name = \"pinctrl-mtk-v2\",\n    header_deps = [\"//kernel-6.12:x652_pinctrl_headers\"],\n",
+      "reason": "Stage the pinned ACK header dependency x652_pinctrl_headers for pinctrl-mtk-v2.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/aee/mrdump/BUILD.bazel",
+      "source_text_sha256_lf": "5b422b08eb67424ea26b47b4457284dfe9d2d2c7a8f837f9027f5fd247f7bf70",
+      "before": "    name = \"mrdump\",\n",
+      "after": "    name = \"mrdump\",\n    header_deps = [\"//kernel-6.12:x652_mrdump_headers\"],\n",
+      "reason": "Stage the pinned ACK header dependency x652_mrdump_headers for mrdump.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/tinysys_scmi/BUILD.bazel",
+      "source_text_sha256_lf": "3d54d32f5d03b6e5f7190406da3203766496487722c6195df340b0995b95aabc",
+      "before": "    name = \"tinysys-scmi\",\n",
+      "after": "    name = \"tinysys-scmi\",\n    header_deps = [\"//kernel-6.12:x652_scmi_headers\"],\n",
+      "reason": "Stage the pinned ACK header dependency x652_scmi_headers for tinysys-scmi.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/dma/mediatek/mtk-uart-apdma.c",
+      "source_text_sha256_lf": "1432d6f45b7001e2bb298e804fcc84763d377afd122fc6cfd8093331c4b25164",
+      "before": "#include \"../virt-dma.h\"\n",
+      "after": "#include <drivers/dma/virt-dma.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/dma/mediatek/mtk-uart-apdma.c",
+      "source_text_sha256_lf": "24e21fc7593d1c761b0935075c025d17da6eecc4af503b8ba2f885aa1886de8c",
+      "before": "#include \"../../tty/serial/8250/8250.h\"\n",
+      "after": "#include <drivers/tty/serial/8250/8250.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/tty/serial/8250/8250_mtk.c",
+      "source_text_sha256_lf": "69c3b7e9fe7a1a136c301e5c8a6e484abdb79d5759fa002fa80c7b6e70039f9a",
+      "before": "#include \"../serial_base.h\"\n",
+      "after": "#include <drivers/tty/serial/serial_base.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/pinctrl-paris.h",
+      "source_text_sha256_lf": "983b8be7fca053879ab21fe518f3835b39c423c37c959537e9fd65631ec45578",
+      "before": "#include \"../core.h\"\n",
+      "after": "#include <drivers/pinctrl/core.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/pinctrl-paris.h",
+      "source_text_sha256_lf": "86c784833e35a6597a49b43de460d172e56a73e19f056fab3dc358c75d0ab7c3",
+      "before": "#include \"../pinconf.h\"\n",
+      "after": "#include <drivers/pinctrl/pinconf.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/pinctrl-paris.h",
+      "source_text_sha256_lf": "c6c30660fdc9ae2909a31278645b982ebeeff7439b88701786ddd3607c5ece1a",
+      "before": "#include \"../pinctrl-utils.h\"\n",
+      "after": "#include <drivers/pinctrl/pinctrl-utils.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/pinctrl-paris.h",
+      "source_text_sha256_lf": "a9eb76ca3a77a3279f080f33f5a21be74987c9fbf91ee4c7d285a6822dc92804",
+      "before": "#include \"../pinmux.h\"\n",
+      "after": "#include <drivers/pinctrl/pinmux.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2_debug.c",
+      "source_text_sha256_lf": "43bc48abfae9e2cd967daef31887b49c1b76e1481f2180af4c83412926d7044b",
+      "before": "#include <../../gpio/gpiolib.h>\n",
+      "after": "#include <drivers/gpio/gpiolib.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/mtk-mmc.c",
+      "source_text_sha256_lf": "ea5764a8f381064ddbdfebd5223b902a8c799f56ae7a0c7dab331e2f38190173",
+      "before": "#include \"../core/card.h\"\n",
+      "after": "#include <drivers/mmc/core/card.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/mtk-mmc.c",
+      "source_text_sha256_lf": "d364bb87c15cff3164791f67eb3241b1577da1165fd0d4f79992eece7f21d933",
+      "before": "#include \"../core/queue.h\"\n",
+      "after": "#include <drivers/mmc/core/queue.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/mtk-mmc.c",
+      "source_text_sha256_lf": "981300e28c6ad216b389991730e2bad3ee8b3417a228e68267d2a56e8c85e404",
+      "before": "#include \"../core/mmc_ops.h\"\n",
+      "after": "#include <drivers/mmc/core/mmc_ops.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/mtk-mmc.c",
+      "source_text_sha256_lf": "b6622844d9a983c9a41d10c05e4ed4c665624bc1662c02cbeeb2037cadca2de8",
+      "before": "#include \"../core/core.h\"\n",
+      "after": "#include <drivers/mmc/core/core.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/mtk-mmc-swcqhci.h",
+      "source_text_sha256_lf": "76a8489b2c1c8a4c7a11a31253dcb1600e9214d8fbf76232ba09beb889d45f53",
+      "before": "#include \"../core/queue.h\"\n",
+      "after": "#include <drivers/mmc/core/queue.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/mmc/host/mtk-mmc-dbg.c",
+      "source_text_sha256_lf": "eebcf7322ed95b29f56e2d1ca53fe5693fc6c1e185c3aa4324fb223381cdc4bb",
+      "before": "#include \"../core/queue.h\"\n",
+      "after": "#include <drivers/mmc/core/queue.h>\n",
+      "reason": "Resolve the original private include through the explicit ACK DDK header dependency.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/clk/mediatek/clk-mt6765-pg.h",
+      "source_text_sha256_lf": "26fd0dbf28bc1729dc08c8567605f584089b0a71b8e36cf96f7005a4ef5c29a2",
+      "before": "extern struct provider_clk *get_all_provider_clks(void);\n",
+      "after": "",
+      "reason": "Use the authoritative declaration in clkchk.h.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/clk/mediatek/clk-mt6765-pg.c",
+      "source_text_sha256_lf": "b0a21820ee2081aaf55617960cd2d686d65e8e8957e6f99a21313e0af2f55e50",
+      "before": "get_all_provider_clks();",
+      "after": "get_all_provider_clks(true);",
+      "reason": "Power-gate lookup uses the internal clock provider cache, matching the analogous MT6877 power-gate caller.",
+      "observed_in_run": 49942128521
+    },
+    {
+      "path": "vendor/oplus/kernel/device_info/device_info/device_info.c",
+      "source_text_sha256_lf": "f40e687e508f1c797cd139ee774904a6077e516c11b73e3ad61c4d4b8e7b09e3",
+      "before": "#include \"../../../../fs/proc/internal.h\"\n",
+      "after": "",
+      "reason": "The public linux/proc_fs.h already declares the proc data accessor.",
+      "observed_in_run": 49942128521,
+      "tree": "oppo"
+    },
+    {
+      "path": "vendor/oplus/kernel/device_info/device_info/device_info.c",
+      "source_text_sha256_lf": "4237d44f508c9d6c5bbe187ba4d47959f182ddf35ee240ee813370501bed9e72",
+      "before": "PDE_DATA(inode)",
+      "after": "pde_data(inode)",
+      "reason": "Use ACK's public proc inode data accessor without changing proc entries or exported functions.",
+      "observed_in_run": 49942128521,
+      "tree": "oppo",
+      "expected_count": 5
     }
   ]
 }

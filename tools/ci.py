@@ -292,7 +292,10 @@ def source_patch():
             cwd=WS.parent / "kernel-6.12", log=META / "platform-ack-adaptations.diff")
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
                "reason": "Microtrust280 and target GPU port not implemented; native config disables ARM_FFA_TRANSPORT, so its absent ffa-core output is not declared; no donor substitution"})
-    run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
+    paths = ["kernel"]
+    if MODE == "platform":
+        paths.append("vendor/oplus/kernel/device_info/device_info/device_info.c")
+    run(["git", "diff", "--no-ext-diff", "--", *paths], cwd=WS.parent,
         log=META / "source-adaptations.diff")
 
 
@@ -309,8 +312,9 @@ def documentation_scope(text):
 def repair_framework_source(text, policy):
     if hashlib.sha256(text.encode()).hexdigest() != policy["source_text_sha256_lf"]:
         raise RuntimeError("Framework source changed: " + policy["path"])
-    if text.count(policy["before"]) != 1:
-        raise RuntimeError("Expected one audited framework binding")
+    expected = policy.get("expected_count", 1)
+    if text.count(policy["before"]) != expected:
+        raise RuntimeError(f"Expected {expected} audited framework binding(s): {policy['path']}")
     return text.replace(policy["before"], policy["after"])
 
 

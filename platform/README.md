@@ -77,7 +77,21 @@ The platform build now keeps compiling independent targets after a failure.
 The full provider gate still requires a successful build and every requested
 module output.
 
-The same run logged signing errors for external DDK modules. The pinned
+Run 49942128521 produced MT6357 and both MUSB modules and again passed the
+configuration and stock DT checks. The working X652 4.9 commit `d5a5407e2`
+establishes the MT6765 clock and power-gate pair, UART DMA, pinctrl, mrdump,
+SSPM and eMMC as baseline functions. The 6.12 provider closure keeps its
+native implementations and uses pinned ACK headers for UART DMA and 8250,
+pinctrl, mrdump, TinySys SCMI and the MMC host stack. TinySys SCMI is a donor
+build dependency. X652's 4.9 SSPM implementation does not demonstrate that
+the newer firmware protocol will work on the board.
+
+The clock power-gate lookup now uses the current internal clock cache API,
+as the pinned MT6877 power-gate caller does. The Oplus device-info dependency
+uses the public ACK procfs data accessor. The donor mrdump bootloader contract
+still requires separate board validation against the working X652 baseline.
+
+These runs logged signing errors for external DDK modules. The pinned
 `scripts/Makefile.modinst` treats external signing failures as nonfatal, and
 Kleaf's external module environment is designed for unsigned modules.
 Platform provider output checks establish build products. Deployment signing
