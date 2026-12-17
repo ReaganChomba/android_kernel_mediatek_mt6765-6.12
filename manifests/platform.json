@@ -484,6 +484,62 @@
       "after": "#include <drivers/mmc/core/core.h>\n#include <drivers/mmc/core/mmc_ops.h>\n#include \"mtk-mmc.h\"\n#include <drivers/mmc/core/queue.h>\n",
       "reason": "Resolve the original eMMC core headers via the scoped ACK header group. The RPMB implementation is unchanged.",
       "observed_in_run": 50039548832
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "ac59c5cd097a70295b827f12bc7c49bb8dbf2cde17de64fb382214da2d4c711e",
+      "before": "#include <linux/phy/phy.h>\n",
+      "after": "#include <linux/phy/phy.h>\n#include <linux/pinctrl/consumer.h>\n",
+      "reason": "Declare the pinctrl consumer API used for the X652 GPIO42 OTG boost enable states.",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "4fa23590034945c85cf204d504b55064b5243057a9ae96259d76005c6830e423",
+      "before": "static struct\t\tregulator *reg_vbus;\n",
+      "after": "static struct\t\tregulator *reg_vbus;\n/*\n * X652: OTG VBUS comes from an external boost whose enable line is GPIO42.\n * The board DT attaches drvvbus_init/low/high pinctrl states to otg_iddig;\n * the MT6357 has no OTG boost and X652 has no usb-otg-vbus regulator.\n */\nstatic struct pinctrl *x652_drvvbus_pinctrl;\nstatic struct pinctrl_state *x652_drvvbus_low;\nstatic struct pinctrl_state *x652_drvvbus_high;\n",
+      "reason": "Hold the X652 drvvbus pinctrl states looked up from the otg_iddig node.",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "caedfef6e2b0234719181af47298b41dcbdb447d8308c24440a52983541a07a5",
+      "before": "static void _set_vbus(int is_on)\n{\n\tif (!reg_vbus) {\n",
+      "after": "static bool x652_drvvbus_ready(void)\n{\n\treturn !IS_ERR_OR_NULL(x652_drvvbus_pinctrl) &&\n\t\t!IS_ERR_OR_NULL(x652_drvvbus_low) &&\n\t\t!IS_ERR_OR_NULL(x652_drvvbus_high);\n}\n\nstatic void x652_extern_otg_ctl(bool en)\n{\n\tDBG(0, \"%s : enable<%d>\\n\", __func__, en);\n\n\tif (en) {\n\t\t/* Stock enable sequence: high, low, high with no delays. */\n\t\tpinctrl_select_state(x652_drvvbus_pinctrl, x652_drvvbus_high);\n\t\tpinctrl_select_state(x652_drvvbus_pinctrl, x652_drvvbus_low);\n\t\tpinctrl_select_state(x652_drvvbus_pinctrl, x652_drvvbus_high);\n\t} else {\n\t\tpinctrl_select_state(x652_drvvbus_pinctrl, x652_drvvbus_low);\n\t}\n}\n\nstatic void x652_init_drvvbus(struct device *dev)\n{\n\tstruct pinctrl *pinctrl = devm_pinctrl_get(dev);\n\n\tif (IS_ERR(pinctrl)) {\n\t\tDBG(0, \"Cannot find usb pinctrl!\\n\");\n\t\treturn;\n\t}\n\t/* Stock looks up drvvbus_init but never selects it. */\n\tx652_drvvbus_low = pinctrl_lookup_state(pinctrl, \"drvvbus_low\");\n\tx652_drvvbus_high = pinctrl_lookup_state(pinctrl, \"drvvbus_high\");\n\tif (IS_ERR(x652_drvvbus_low) || IS_ERR(x652_drvvbus_high)) {\n\t\tDBG(0, \"Cannot find usb pinctrl drvvbus_low/high\\n\");\n\t\treturn;\n\t}\n\tx652_drvvbus_pinctrl = pinctrl;\n\tDBG(0, \"%s: end Init Drive VBUS\\n\", __func__);\n}\n\nstatic void _set_vbus(int is_on)\n{\n\tif (x652_drvvbus_ready()) {\n\t\tDBG(0, \"op<%d>, status<%d>\\n\", is_on, vbus_on);\n\t\tif (is_on && !vbus_on) {\n\t\t\tvbus_on = true;\n\t\t\tx652_extern_otg_ctl(true);\n\t\t} else if (!is_on && vbus_on) {\n\t\t\tvbus_on = false;\n\t\t\tx652_extern_otg_ctl(false);\n\t\t}\n\t\treturn;\n\t}\n\n\tif (!reg_vbus) {\n",
+      "reason": "Drive VBUS through the X652 GPIO42 boost states when they exist (stock usb20_extern_otg_ctl sequence); otherwise keep the native usb-otg-vbus regulator path unchanged.",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "4dd85d1bb2497dc6f41275fd8631b52f5e2564b3c9047ac97fabb01dd28c11f1",
+      "before": "\t\tif (!mtk_musb->host_suspend)\n\t\t\t__pm_stay_awake(mtk_musb->usb_lock);\n",
+      "after": "\t\tif (!mtk_musb->host_suspend)\n\t\t\t__pm_stay_awake(mtk_musb->usb_lock);\n\t\t/* X652 4.9: VBUS on before musb_platform_enable(). */\n\t\tif (x652_drvvbus_ready())\n\t\t\t_set_vbus(1);\n",
+      "reason": "The pinned host work never switches VBUS for ID-pin hosts; 4.9 X652 enabled it here, before musb_platform_enable().",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "e7e22c84a2ea8a2762882b21b13c317c6d1726fa0c4cc2c7b6fe7724f3a2f59b",
+      "before": "\t\tmusb_stop(mtk_musb);\n\t\tDBG(0, \"musb stopped\\n\");\n\t\tspin_unlock_irqrestore(&mtk_musb->lock, flags);\n",
+      "after": "\t\tmusb_stop(mtk_musb);\n\t\tDBG(0, \"musb stopped\\n\");\n\t\tspin_unlock_irqrestore(&mtk_musb->lock, flags);\n\t\t/*\n\t\t * X652 4.9 switched VBUS off on host exit. Pin state selection may\n\t\t * sleep, so it runs after the controller lock is released.\n\t\t */\n\t\tif (x652_drvvbus_ready())\n\t\t\t_set_vbus(0);\n",
+      "reason": "Switch the X652 boost off on host exit, outside the spinlock because pinctrl state selection can sleep.",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "65bd10d0cd67be369356a5b0a6cb0708267079e2dfe137a74f77e9dbb63fb4d5",
+      "before": "\t\t\tiddig_eint_num, ret);\n\t\treturn ret;\n\t}\n\n\treturn 0;\n}\n",
+      "after": "\t\t\tiddig_eint_num, ret);\n\t\treturn ret;\n\t}\n\n\tx652_init_drvvbus(dev);\n\treturn 0;\n}\n",
+      "reason": "Look up the drvvbus states in otg_iddig probe after the ID EINT is requested, as stock mt_ext_otg_init_drvvbus did.",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/usb20_host.c",
+      "source_text_sha256_lf": "c827824c1d35903fe1faba6058489b33defd8427c7ab9860d0733af9c2469662",
+      "before": "#if IS_ENABLED(CONFIG_MTK_USB_TYPEC)\n\tDBG(0, \"host controlled by TYPEC\\n\");\n\ttypec_control = 1;\n#if IS_ENABLED(CONFIG_TCPC_CLASS)\n\tDBG(0, \"host controlled by IDDIG\\n\");\n\tiddig_int_init();\n\tvbus_control = 1;\n#endif /* CONFIG_TCPC_CLASS */\n#endif /* CONFIG_MTK_USB_TYPEC */\n",
+      "after": "\t/*\n\t * X652 is micro-USB with the ID pin on EINT 41 and no Type-C port\n\t * controller. 4.9 X652 (CONFIG_MTK_USB_TYPEC unset) used IDDIG\n\t * control with typec_control = 0, which do_host_work needs to re-arm\n\t * the one-shot ID EINT with the opposite polarity.\n\t */\n\tDBG(0, \"host controlled by IDDIG\\n\");\n\tiddig_int_init();\n\tvbus_control = 1;\n",
+      "reason": "With the pinned configs (MTK_USB_TYPEC=m, TCPC_CLASS=m) typec_control became 1, so do_host_work skipped switch_int_to_device/host and the ID EINT, disabled in its handler, was never re-armed. Select the 4.9 X652 IDDIG control.",
+      "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
     }
   ]
 }

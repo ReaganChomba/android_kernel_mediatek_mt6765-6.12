@@ -423,6 +423,26 @@ def gate_msdc0(merged):
     return {"passed": not failures, "failures": failures, "states": sorted(spec["states"])}
 
 
+def gate_otg_vbus(merged):
+    """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
+    spec = load("base.json")["otg_vbus"]
+    failures = []
+    _, node = merged.label("otg_iddig")
+    names = strings(node.get("pinctrl-names", b""))
+    for state, want in spec["states"].items():
+        if state not in names:
+            failures.append("otg_iddig has no %s state" % state)
+            continue
+        group = merged.by_phandle[u32s(node["pinctrl-%d" % names.index(state)])[0]]
+        subs = [v for v in merged.children(group).values() if "pinmux" in v]
+        got = [[u32s(v["pinmux"]), u32s(v.get("slew-rate", b"")), sorted(k for k in ("output-low", "output-high") if k in v)] for v in subs]
+        if got != [[[spec["pinmux"]], [1], want]]:
+            failures.append("%s: %s" % (state, got))
+    if u32s(node.get("interrupts", b"")) != spec["interrupts"]:
+        failures.append("otg_iddig interrupts %s" % u32s(node.get("interrupts", b"")))
+    return {"passed": not failures, "failures": failures}
+
+
 # ---------------------------------------------------------------- build/check
 def run(argv, log):
     proc = subprocess.run([str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -455,6 +475,7 @@ def check(dm, out, cpp):
         "eint": gate_eint(merged, pins),
         "pinconf": gate_pinconf(merged, pins),
         "msdc0_electrical": gate_msdc0(merged),
+        "otg_vbus": gate_otg_vbus(merged),
     }
     report["warnings"] = {name: (out / name).read_text().count("Warning") for name in ("dtc-base.log", "dtc-overlay.log")}
     report["artifacts"] = {p.name: sha_file(p) for p in sorted(out.glob("*.dtb*"))}

@@ -46,6 +46,12 @@ eMMC (msdc0) electrical values are X652 values and are gated
 
 The T-PHY (`phy-mtk-tphy.ko`) is now a platform build target.
 
-This is not a deployable or hardware-accepted image. Open items (USB host
-VBUS, display TE mux, secure memory, CCCI) are listed in `base.json` and
-repeated in the report.
+USB host VBUS works as on X652 4.9. Audited source repairs to
+`usb20_host.c` drive the GPIO42 external boost through the `otg_iddig`
+drvvbus states, using the stock high/low/high enable sequence. They also
+restore the 4.9 ID-pin control, because with Type-C configs the ID EINT was
+never re-armed. The `otg_vbus` gate checks the states and the ID EINT.
+
+This is not a deployable or hardware-accepted image. Open items (OTG_CTL and
+low-battery gating, USB device role, display TE mux, secure memory, CCCI) are
+listed in `base.json` and repeated in the report.

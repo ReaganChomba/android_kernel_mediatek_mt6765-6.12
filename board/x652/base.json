@@ -56,8 +56,12 @@
   },
   "open_items": [
     {
-      "id": "usb-host-vbus",
-      "summary": "X652 VBUS is a GPIO42 external boost (stock high/low/high enable sequence and OTG_CTL battery gating). 6.12 usb20_host.c requests regulator usb-otg-vbus; no X652 equivalent is declared yet. Host mode will not power VBUS."
+      "id": "usb-otg-ctl-gating",
+      "summary": "Stock X652 gates OTG VBUS in normal boot behind the tran_battery OTG_CTL switch (off at boot) and turns it off at 1..5 % UI SOC. Neither tran_battery nor a gauge exists on 6.12 yet, so the ported boost follows the ID pin ungated. Power/gauge closure."
+    },
+    {
+      "id": "usb-device-role",
+      "summary": "The usb node is a role switch (needed: do_host_work uses otg_sx.role_sw). Nothing sets the device role or VBUS_VALID: the donor uses mediatek,extcon-usb with the mt6370 charger type and TCPC, and no extcon-usb driver was found in the local pinned checkout. 4.9 X652 connected the gadget from the MT6357 charger type detection. Needed for adb; power closure."
     },
     {
       "id": "display-te-eint-mux",
@@ -183,5 +187,22 @@
       }
     },
     "note": "6.12 selects state_uhs on the 1.8 V signal switch (HS200/HS400); 4.9 used identical HS200 and HS400 drive. The AUX2 *_mux states are only used with msdc_gpio=2 and are left as donor."
+  },
+  "otg_vbus": {
+    "evidence": "4.9 x652/otg-usb-host-20261217 49ca6ce50 (stock mt_ext_otg_init_drvvbus/usb20_extern_otg_ctl); stock overlay otg_iddig drvvbus states.",
+    "pinmux": 10752,
+    "interrupts": [
+      41,
+      8
+    ],
+    "states": {
+      "drvvbus_low": [
+        "output-low"
+      ],
+      "drvvbus_high": [
+        "output-high"
+      ]
+    },
+    "source": "manifests/platform.json source_repairs for drivers/misc/mediatek/usb/usb20/usb20_host.c"
   }
 }
