@@ -443,6 +443,19 @@ def gate_otg_vbus(merged):
     return {"passed": not failures, "failures": failures}
 
 
+def gate_dsi_te(dm, merged):
+    """GPIO44 must keep DSI_TE (mode 1); a 6.12 EINT request would remux it to mode 0."""
+    _, node = merged.label("dsi_te")
+    compatible = strings(node.get("compatible", b""))
+    consumers = []
+    for source in sorted(Path(dm, "drivers").rglob("*.c")):
+        data = source.read_bytes()
+        if any(c.encode() in data for c in compatible):
+            consumers.append(str(source.relative_to(dm)))
+    failures = ["%s requests the dsi_te EINT; resolve the eint mux before enabling it" % c for c in consumers]
+    return {"passed": not failures, "failures": failures, "compatible": compatible}
+
+
 # ---------------------------------------------------------------- build/check
 def run(argv, log):
     proc = subprocess.run([str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -476,6 +489,7 @@ def check(dm, out, cpp):
         "pinconf": gate_pinconf(merged, pins),
         "msdc0_electrical": gate_msdc0(merged),
         "otg_vbus": gate_otg_vbus(merged),
+        "dsi_te_unconsumed": gate_dsi_te(dm, merged),
     }
     report["warnings"] = {name: (out / name).read_text().count("Warning") for name in ("dtc-base.log", "dtc-overlay.log")}
     report["artifacts"] = {p.name: sha_file(p) for p in sorted(out.glob("*.dtb*"))}

@@ -110,6 +110,10 @@ jobs:
       run: python3 "$INTEGRATION/tools/ci.py" configuration
     - name: Compile selected kernel target
       run: python3 "$INTEGRATION/tools/ci.py" compile_kernel
+    - name: Resolve X652 provider module dependencies and load order (static, not deployable)
+      if: always() && inputs.build_mode == 'platform'
+      continue-on-error: true
+      run: python3 "$INTEGRATION/tools/ci.py" x652_module_closure
     - name: Require both platform and reference-DT results
       if: always() && inputs.build_mode == 'platform'
       run: python3 "$INTEGRATION/tools/ci.py" platform_acceptance

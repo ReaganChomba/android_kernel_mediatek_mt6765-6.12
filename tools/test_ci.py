@@ -30,6 +30,9 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ci.platform_acceptance()
             ci.write_json(ci.META / "stage-x652_board_dt.json", {"exit_code": 0})
+            with self.assertRaises(RuntimeError):
+                ci.platform_acceptance()
+            ci.write_json(ci.META / "stage-x652_module_closure.json", {"exit_code": 0})
             ci.platform_acceptance()
             self.assertTrue(json.loads((ci.META / "platform-gates.json").read_text())["passed"])
 
@@ -252,6 +255,51 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn('    "fs/pstore/pstore_blk.ko",', fixed)
         with self.assertRaises(RuntimeError):
             ci.reconcile_common_module_ownership(fixed, ["fs/pstore/pstore_blk.ko"])
+
+
+def _fake_module(path, fields):
+    """Minimal ELF64 LE object with a .modinfo section, for module_closure tests."""
+    modinfo = b"".join(f.encode() + b"\0" for f in fields)
+    shstr = b"\0.modinfo\0.shstrtab\0"
+    body_off = 64
+    shstr_off = body_off + len(modinfo)
+    shoff = shstr_off + len(shstr)
+    header = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+    header += struct.pack("<HHIQQQIHHHHHH", 1, 183, 1, 0, 0, shoff, 0, 64, 0, 0, 64, 3, 2)
+    sections = bytes(64)
+    sections += struct.pack("<IIQQQQIIQQ", 1, 1, 0, 0, body_off, len(modinfo), 0, 0, 1, 0)
+    sections += struct.pack("<IIQQQQIIQQ", 10, 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(header + modinfo + shstr + sections)
+
+
+class ModuleClosureTest(unittest.TestCase):
+    def test_closure_resolves_dependencies_in_load_order(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vm = "vermagic=6.12.0 SMP preempt mod_unload aarch64"
+            _fake_module(root / "a/mtk-mmc.ko", ["name=mtk_mmc", "depends=mmc_core_x,pinctrl-base", vm,
+                                                 "alias=of:N*T*Cmediatek,mt6765-mmcC*"])
+            _fake_module(root / "b/mmc_core_x.ko", ["name=mmc_core_x", "depends=", vm])
+            _fake_module(root / "c/pinctrl-base.ko", ["name=pinctrl_base", "depends=mmc_core_x", vm])
+            self.assertEqual(mc.modinfo(root / "a/mtk-mmc.ko")["depends"], ["mmc_core_x,pinctrl-base"])
+            report = mc.closure(root, ["a/mtk-mmc.ko"])
+            self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual([m["name"] for m in report["load_order"]], ["mmc_core_x", "pinctrl_base", "mtk_mmc"])
+            mmc = [c for c in report["compatible_coverage"] if c["label"] == "mmc0"][0]
+            self.assertEqual(mmc["modules"], ["mtk_mmc"])
+
+    def test_closure_fails_on_missing_dependency_and_vermagic(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _fake_module(root / "x.ko", ["name=x", "depends=y,absent", "vermagic=6.12.0 A"])
+            _fake_module(root / "y.ko", ["name=y", "depends=", "vermagic=6.12.0 B"])
+            report = mc.closure(root, ["x.ko"])
+            self.assertFalse(report["passed"])
+            self.assertTrue(any("absent" in f for f in report["failures"]))
+            self.assertTrue(any("vermagic" in f for f in report["failures"]))
 
 
 if __name__ == "__main__":

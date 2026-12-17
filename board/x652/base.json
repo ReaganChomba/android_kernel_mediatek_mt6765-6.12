@@ -64,8 +64,8 @@
       "summary": "The usb node is a role switch (needed: do_host_work uses otg_sx.role_sw). Nothing sets the device role or VBUS_VALID: the donor uses mediatek,extcon-usb with the mt6370 charger type and TCPC, and no extcon-usb driver was found in the local pinned checkout. 4.9 X652 connected the gadget from the MT6357 charger type detection. Needed for adb; power closure."
     },
     {
-      "id": "display-te-eint-mux",
-      "summary": "Stock dsi_te uses EINT 44 with eint mux mode 1; the 6.12 pin table muxes GPIO44 to mode 0 when the IRQ is requested. Display closure must decide."
+      "id": "display-te-eint-mux (deferred: display)",
+      "summary": "4.9 X652 requested EINT 44 only from disp_recovery ESD EINT mode. Its four-cell xlate set GPIO44 to eintmux 1 (DSI_TE), so the pad kept the DSI TE function. The 6.12 table has eint_m 0 for GPIO44, so an EINT request would remux the pad to GPIO and cut TE from DSI. No pinned 6.12 driver requests the dsi_te node; gate dsi_te_unconsumed fails if one appears. The display/FT8006P port must keep GPIO44 in DSI_TE mode."
     },
     {
       "id": "secure-memory",

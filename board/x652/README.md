@@ -52,6 +52,16 @@ drvvbus states, using the stock high/low/high enable sequence. They also
 restore the 4.9 ID-pin control, because with Type-C configs the ID EINT was
 never re-armed. The `otg_vbus` gate checks the states and the ID EINT.
 
+`tools/module_closure.py` (CI stage `x652_module_closure`, required by
+platform acceptance) reads `.modinfo` from the built modules. Starting from the
+17 platform providers, it fails on any unresolved `depends` or differing
+vermagic. It also records which board compatibles are matched by a module OF
+alias and writes a dependency-first load order to
+`metadata/x652-module-closure.json` for the later packaging stage.
+
+GPIO44 keeps its DSI_TE function because no 6.12 driver requests the `dsi_te`
+EINT. The `dsi_te_unconsumed` gate fails if one appears.
+
 This is not a deployable or hardware-accepted image. Open items (OTG_CTL and
 low-battery gating, USB device role, display TE mux, secure memory, CCCI) are
 listed in `base.json` and repeated in the report.
