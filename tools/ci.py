@@ -288,6 +288,8 @@ def source_patch():
     if MODE == "platform":
         import provider_gate
         provider_gate.apply(sys.modules[__name__])
+        run(["git", "diff", "--no-ext-diff", "--", "BUILD.bazel"],
+            cwd=WS.parent / "kernel-6.12", log=META / "platform-ack-adaptations.diff")
     write_json(META / "stage-a-deferrals.json", {"paths": DEFER, "collections": names,
                "reason": "Microtrust280 and target GPU port not implemented; native config disables ARM_FFA_TRANSPORT, so its absent ffa-core output is not declared; no donor substitution"})
     run(["git", "diff", "--no-ext-diff", "--", "kernel"], cwd=WS.parent,
@@ -495,7 +497,10 @@ def configuration():
 
 
 def compile_kernel():
-    bazel(["build", "--jobs=2", MANIFEST["modes"][MODE]], "compile.log")
+    args = ["build", "--jobs=2"]
+    if MODE == "platform":
+        args.append("--keep_going")
+    bazel([*args, MANIFEST["modes"][MODE]], "compile.log")
     if MODE == "platform":
         import provider_gate
         provider_gate.check_products(sys.modules[__name__])

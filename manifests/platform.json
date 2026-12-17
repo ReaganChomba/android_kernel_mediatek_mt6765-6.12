@@ -165,6 +165,29 @@
         "include/linux/regulator/driver.h",
         "drivers/regulator/mt6357-regulator.c"
       ]
+    },
+    {
+      "path": "BUILD.bazel",
+      "source_text_sha256_lf": "db70fffbf5c0a327609ed41f48ddc0c145874bd6a846cba3a124bec29bdf7a90",
+      "before": "exports_files([\n    \"Makefile\",\n])\n",
+      "after": "exports_files([\n    \"Makefile\",\n])\n\n# Private FunctionFS input for the X652 MediaTek USB20 controller.\nddk_headers(\n    name = \"x652_musb_functionfs_headers\",\n    hdrs = [\"drivers/usb/gadget/function/u_fs.h\"],\n    includes = [\"drivers/usb/gadget/function\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20:__pkg__\"],\n)\n",
+      "reason": "Expose the pinned FunctionFS header to the MUSB package sandbox through DDK headers.",
+      "observed_in_run": 49919384555,
+      "tree": "ack",
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c"
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/BUILD.bazel",
+      "source_text_sha256_lf": "2a5fa3d197cec99e93dee8dcb555cae6f0e3753d69b2276aa1fbbb9727dc925a",
+      "before": "    name = \"musb_hdrc\",\n",
+      "after": "    name = \"musb_hdrc\",\n    header_deps = [\"//kernel-6.12:x652_musb_functionfs_headers\"],\n",
+      "reason": "Declare the header input. The existing compiler include directory does not stage files in Bazel.",
+      "observed_in_run": 49919384555,
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "ack_reference_paths": [
+        "drivers/usb/gadget/function/u_fs.h",
+        "drivers/usb/gadget/function/f_fs.c"
+      ]
     }
   ]
 }

@@ -6,8 +6,9 @@ import json
 def apply(ci):
     manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
     for repair in manifest["source_repairs"]:
-        path = ci.WS / repair["path"]
-        ci.check_scope(path, ci.WS)
+        root = ci.WS.parent / "kernel-6.12" if repair.get("tree") == "ack" else ci.WS
+        path = root / repair["path"]
+        ci.check_scope(path, root)
         source = path.read_text(encoding="utf-8")
         path.write_text(ci.repair_framework_source(source, repair), encoding="utf-8")
     modified = set()

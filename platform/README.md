@@ -64,6 +64,19 @@ without including its defining header. The platform manifest adds
 `<linux/of.h>` under the pinned source hash, matching the ACK MT6357 driver's
 includes. All five descriptor macros retain their original match strings.
 
+Run 49919384555 compiled the regulator and passed the stock DT check. The
+MUSB target then failed because its compiler include path referenced
+`drivers/usb/gadget/function/u_fs.h`, but Bazel did not stage that private
+ACK header. The platform source repairs declare a package scoped DDK header
+target in ACK and add it to `musb_hdrc`'s header dependencies. The donor
+`ffs_function` declaration matches the pinned ACK layout through the embedded
+`usb_function`. ACK appends `cur_alt` after that member. The driver continues
+to use ACK's `ffs_data` declaration from the real header.
+
+The platform build now keeps compiling independent targets after a failure.
+The full provider gate still requires a successful build and every requested
+module output.
+
 The same run logged signing errors for external DDK modules. The pinned
 `scripts/Makefile.modinst` treats external signing failures as nonfatal, and
 Kleaf's external module environment is designed for unsigned modules.
