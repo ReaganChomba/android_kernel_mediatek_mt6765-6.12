@@ -43,6 +43,12 @@
       "before": "\tname = \"cqhci\",\n",
       "after": "\tname = \"cqhci\",\n\theader_deps = [\"//kernel-6.12:x652_mmc_headers\"],\n",
       "reason": "Stage the same ACK CQHCI and crypto declarations for the native CQHCI producer and its MMC and BlockTag consumers."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/regulator/BUILD.bazel",
+      "before": "    name = \"mtk-dvfsrc-regulator\",\n",
+      "after": "    name = \"mtk-dvfsrc-regulator\",\n    header_deps = [\"//kernel-6.12:x652_regulator_headers\"],\n",
+      "reason": "Stage the ACK regulator core internal.h for the DVFSRC vcore regulator provider."
     }
   ],
   "providers": [
@@ -201,6 +207,16 @@
       "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
       "additional_observed_in_run": 49942128521,
       "latest_observed_in_run": 50039548832
+    },
+    {
+      "path": "BUILD.bazel",
+      "tree": "ack",
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "source_text_sha256_lf": "72f42309dbe5a01cccb358fac8296804105f8a5b17376bf61320f283d334a014",
+      "before": "ddk_headers(\n    name = \"x652_ufs_mtk_headers\",\n    hdrs = [\n        \"drivers/devfreq/governor.h\",\n        \"drivers/ufs/core/ufshcd-crypto.h\",\n        \"drivers/ufs/host/ufshcd-pltfrm.h\",\n    ],\n    includes = [\"drivers/devfreq\", \"drivers/ufs/core\", \"drivers/ufs/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/ufs:__pkg__\"],\n)\n",
+      "after": "ddk_headers(\n    name = \"x652_ufs_mtk_headers\",\n    hdrs = [\n        \"drivers/devfreq/governor.h\",\n        \"drivers/ufs/core/ufshcd-crypto.h\",\n        \"drivers/ufs/host/ufshcd-pltfrm.h\",\n    ],\n    includes = [\"drivers/devfreq\", \"drivers/ufs/core\", \"drivers/ufs/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/ufs:__pkg__\"],\n)\n\n# Private ACK regulator core header for the DVFSRC vcore regulator provider.\nddk_headers(\n    name = \"x652_regulator_headers\",\n    hdrs = [\"drivers/regulator/internal.h\"],\n    includes = [\"drivers/regulator\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/regulator:__pkg__\"],\n)\n",
+      "reason": "mtk-dvfsrc-regulator.c includes the ACK regulator core private header internal.h (run 50457625751: 'internal.h' file not found). Expose only that header, visible only to the vendor regulator package.",
+      "observed_in_run": 50457625751
     },
     {
       "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/BUILD.bazel",

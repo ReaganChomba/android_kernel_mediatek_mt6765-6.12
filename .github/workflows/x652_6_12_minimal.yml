@@ -127,6 +127,7 @@ jobs:
         name: x652-6.12-${{ inputs.build_mode }}-metadata-${{ github.run_id }}-${{ github.run_attempt }}
         path: |
           ci/metadata/
+          ci/logs/
           ci/board-x652/x652-board-dt.json
         include-hidden-files: true
         if-no-files-found: warn
