@@ -344,9 +344,17 @@ class ModuleClosureTest(unittest.TestCase):
                      "/ck": {"compatible": b"fixed-clock\0", "#clock-cells": u(0), "phandle": u(9)}}
             report = mc.closure(root, ["p.ko"], dt, board, [], nodes)
             self.assertEqual(report["supplier_coverage"][0]["suppliers"],
-                             [{"property": "clocks", "supplier": "/ck", "modules": []}])
-            self.assertEqual(report["suppliers_without_closure_module"], ["/ck"])
+                             [{"property": "clocks", "supplier": "/ck", "status": "okay", "modules": [], "builtin": []}])
+            self.assertEqual(report["suppliers_without_driver"], ["/ck"])
+            self.assertTrue(report["passed"], report["failures"])  # no kernel image: report only
+            report = mc.closure(root, ["p.ko"], dt, board, [], nodes, b"..\0fixed-clock\0..")
             self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual(report["supplier_coverage"][0]["suppliers"][0]["builtin"], ["fixed-clock"])
+            report = mc.closure(root, ["p.ko"], dt, board, [], nodes, b"..\0fixed-clock-other\0..")
+            self.assertTrue(any("pio clocks supplier /ck has no driver" in f for f in report["failures"]))
+            nodes["/ck"]["status"] = b"disabled\0"
+            report = mc.closure(root, ["p.ko"], dt, board, [], nodes)
+            self.assertFalse(report["passed"])  # a disabled supplier never probes
 
     def test_resource_suppliers_follow_cells_and_owners(self):
         import module_closure as mc

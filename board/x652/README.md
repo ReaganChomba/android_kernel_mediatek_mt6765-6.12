@@ -74,10 +74,12 @@ tx/rx DMA in both the 4.9 stock DT and the merged 6.12 DT. A reviewed entry
 that stops occurring also fails, so the list cannot go stale.
 
 `supplier_coverage` follows each board provider's `clocks`, `power-domains`,
-`phys`, `dmas`, `*-supply` and `pinctrl-N` phandles to the supplying device and
-lists the closure modules that match it. Suppliers with no closure module are
-reported in `suppliers_without_closure_module`. This is report-only because GKI
-built-in drivers (for example `fixed-clock`) are not visible in module data.
+`phys`, `dmas`, `*-supply` and `pinctrl-N` phandles to the supplying device.
+Each supplier must be enabled and matched by a closure module or by a built-in
+driver, meaning its compatible is embedded in the built `vmlinux` (for example
+`fixed-clock`). Otherwise the consumer can never finish probing, and the closure
+fails. Example: mmc0 `dvfsrc-vcore-supply` needs a dvfsrc driver. The `scpsys`
+clocks from camsys, imgsys and mmsys_config are matched by `clk-mt6765.c`.
 
 eMMC `mtk_mmc` pulls in the UFS stack: `rpmb_mtk` links `ufs_mediatek_mod`
 because `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m`. X652 has no UFS host

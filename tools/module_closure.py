@@ -147,7 +147,8 @@ def resource_suppliers(nodes, path):
     return sorted(set(found))
 
 
-def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bindings=None, dt_nodes=None):
+def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bindings=None, dt_nodes=None,
+            builtin_image=None):
     modules = index_modules(root)
     preferred = set(provider_paths)
     by_path = {rel: name for name, items in modules.items() for rel, _ in items}
@@ -235,8 +236,10 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
     if dt_compatibles is not None:
         stale = sorted("%s (%s)" % k for k in allowed if dependency_bindings.get(k[0], {}).get(k[1]) is None)
         failures.extend("reviewed dependency binding no longer occurs: " + s for s in stale)
-    # Resource suppliers of each board provider node (report-only: GKI built-in
-    # drivers are invisible here, so an uncovered supplier is a lead, not a verdict).
+    # Resource suppliers of each board provider node. A supplier must be an enabled
+    # device matched by a closure module or, when the kernel image is given, by a
+    # built-in driver (its compatible embedded in vmlinux); otherwise the consumer
+    # can never finish probing.
     supplier_coverage, uncovered = [], set()
     if dt_nodes is not None:
         symbols = {k: v.rstrip(b"\0").decode() for k, v in dt_nodes.get("/__symbols__", {}).items()}
@@ -246,21 +249,36 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
             return sorted({n for n in chosen for c in comps
                            if alias_matches(chosen[n]["aliases"], c) or b"\0" + c.encode() + b"\0" in images[n]})
 
+        def builtin(path):
+            if builtin_image is None:
+                return []
+            comps = dt_nodes[path]["compatible"].rstrip(b"\0").decode(errors="replace").split("\0")
+            return [c for c in comps if b"\0" + c.encode() + b"\0" in builtin_image]
+
         for item in board:
             path = symbols.get(item["label"])
             if path not in dt_nodes:
                 continue
             rows = []
             for prop, supplier in resource_suppliers(dt_nodes, path):
-                ok = supplier in dt_nodes and "compatible" in dt_nodes[supplier]
+                supplier = supplier or "no owning device node"
+                node = dt_nodes.get(supplier, {})
+                status = node.get("status", b"okay\0").rstrip(b"\0").decode(errors="replace")
+                ok = "compatible" in node and status in ("okay", "ok")
                 mods = covering(supplier) if ok else []
-                rows.append({"property": prop, "supplier": supplier, "modules": mods})
-                if not mods:
+                kernel = builtin(supplier) if ok and not mods else []
+                rows.append({"property": prop, "supplier": supplier, "status": status if node else None,
+                             "modules": mods, "builtin": kernel})
+                if not mods and not kernel:
                     uncovered.add(supplier)
+                    if builtin_image is not None or not ok:
+                        failures.append("%s %s supplier %s has no driver in the closure or the kernel image"
+                                        % (item["label"], prop, supplier))
             supplier_coverage.append({"label": item["label"], "suppliers": rows})
     return {
         "supplier_coverage": supplier_coverage,
-        "suppliers_without_closure_module": sorted(uncovered),
+        "suppliers_without_driver": sorted(uncovered),
+        "builtin_image_checked": builtin_image is not None,
         "passed": not failures,
         "failures": failures,
         "vermagic": vermagic,
@@ -293,13 +311,20 @@ def ci_validate(ci):
     sys.path.insert(0, str(HERE))
     from fdt_evidence import parse as parse_fdt
     dt = parse_fdt((ci.CI / "board-x652/x652-merged.check.dtb").read_bytes())
-    report = closure(root, paths, enabled_compatibles(dt), dt_nodes=dt)
+    bin_dir = ci.WS / "bazel-bin" / ci.DM
+    kernels = [bin_dir / "mgk_64_k612.user_kbuild_mixed_tree/vmlinux",
+               bin_dir / "mgk_64_k612_kernel_aarch64.user/vmlinux"]
+    vmlinux = next((k for k in kernels if k.is_file()), None)
+    if vmlinux is None:
+        raise RuntimeError("no vmlinux for the built-in supplier check: %s" % [str(k) for k in kernels])
+    report = closure(root, paths, enabled_compatibles(dt), dt_nodes=dt, builtin_image=vmlinux.read_bytes())
+    report["builtin_image"] = str(vmlinux.relative_to(ci.WS))
     report["root"] = str(root.relative_to(ci.WS.resolve())) if root.is_relative_to(ci.WS.resolve()) else str(root)
     ci.write_json(ci.META / "x652-module-closure.json", report)
     print(json.dumps({k: report.get(k) for k in ("passed", "failures", "root", "vermagic", "closure_size",
                                                  "extra_modules", "explicit_load_required",
                                                  "dependency_bindings", "unreviewed_dependency_bindings",
-                                                 "suppliers_without_closure_module", "load_order")}, indent=1))
+                                                 "suppliers_without_driver", "builtin_image", "load_order")}, indent=1))
     if not report["passed"]:
         raise RuntimeError("X652 module closure failed: " + "; ".join(report["failures"]))
     return report
