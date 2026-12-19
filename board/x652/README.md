@@ -85,7 +85,14 @@ A `*-supply` that points at a regulator child node also needs a module (or the
 built-in image) that registers a regulator by that node name. Regulator
 drivers match `regulator_desc.of_match` against child node names. The
 consumer's own driver is excluded, because it holds the supply id string.
-This caught mmc0 `dvfsrc-vcore-supply`:
+Other consumers hold that string too: `ufs-mediatek.c` requests
+`"dvfsrc-vcore"`, and in run 50473547281 the name-only rule counted
+`ufs_mediatek_mod` as a registrar. A module therefore counts only if it also
+imports `devm_regulator_register` or `regulator_register`; name-only matches are
+reported as `name_without_registration`. Checked on that run's modules:
+`mtk-dvfsrc-regulator.ko` and `mt6357-regulator.ko` import
+`devm_regulator_register`, and `ufs-mediatek-mod.ko` does not.
+This rule caught mmc0 `dvfsrc-vcore-supply`:
 - The X652 DT gives mmc0 `req-vcore = <800000>`, and `mtk-mmc.c` requests
   that vcore through the regulator on runtime resume.
 - `mtk-dvfsrc.c` (in the closure) only creates the `mtk-dvfsrc-regulator`
@@ -96,6 +103,24 @@ This caught mmc0 `dvfsrc-vcore-supply`:
 - `mtk-dvfsrc-regulator.ko` is now a platform provider. Its match table has
   `mediatek,mt6765-dvfsrc` with MT6765 vcore/vscp tables, and MTK maps it to
   the mt6761 family in `mgk_64.bzl`.
+
+After the closure passes, the stage copies the closure modules into
+`products/x652-modules/lib/modules/0.0/` and writes `modules.load` in closure
+load order. It then runs the pinned `prebuilts/kernel-build-tools` depmod with
+`-e -F System.map` (the System.map next to the checked vmlinux). The stage fails
+on:
+- any "unknown symbol" or "disagrees" warning;
+- a `modules.dep` entry that differs from the transitive modinfo `depends`;
+- a module listed before its dependencies;
+- a board node with an OF alias that `modules.alias` would not autoload.
+
+The report is `metadata/x652-module-staging.json`, and `modules.load`, `.dep`,
+`.alias` and `.softdep` are copied to `metadata/x652-modules.*`. This is not a
+ramdisk or image, and nothing is deployed.
+
+Local check against run 50473547281's 37 modules (kmod 29 depmod): passed,
+about 20 MB. Removing `__ksymtab_devm_regulator_register` from System.map makes
+depmod report both regulator modules, so the symbol check is live.
 
 eMMC `mtk_mmc` pulls in the UFS stack: `rpmb_mtk` links `ufs_mediatek_mod`
 because `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m`. X652 has no UFS host

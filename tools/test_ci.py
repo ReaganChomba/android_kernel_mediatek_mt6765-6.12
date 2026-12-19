@@ -2,11 +2,14 @@
 import importlib.util
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import tempfile
 import unittest
 import struct
+import sys
+import textwrap
 from unittest.mock import patch
 
 from fdt_evidence import parse as parse_fdt, summary as fdt_summary
@@ -388,11 +391,62 @@ class ModuleClosureTest(unittest.TestCase):
             dt = mc.enabled_compatibles(nodes)
             report = mc.closure(root, ["mmc.ko"], dt, board, [], nodes, b"")
             self.assertTrue(any("registers regulator dvfsrc-vcore" in f for f in report["failures"]), report["failures"])
-            _fake_module(root / "reg.ko", ["name=reg", "depends=core", vm, "dvfsrc-vcore"])
-            report = mc.closure(root, ["mmc.ko", "reg.ko"], dt, board, [], nodes, b"")
+            # Another consumer requesting the same supply id does not register it.
+            _fake_module(root / "ufs.ko", ["name=ufs", "depends=", vm, "dvfsrc-vcore", "devm_regulator_get_optional"])
+            report = mc.closure(root, ["mmc.ko", "ufs.ko"], dt, board, [], nodes, b"")
+            self.assertTrue(any("registers regulator dvfsrc-vcore" in f for f in report["failures"]), report["failures"])
+            row = report["supplier_coverage"][0]["suppliers"][0]
+            self.assertEqual((row["registered_by"], row["name_without_registration"]), ([], ["ufs"]))
+            _fake_module(root / "reg.ko", ["name=reg", "depends=core", vm, "dvfsrc-vcore", "devm_regulator_register"])
+            report = mc.closure(root, ["mmc.ko", "ufs.ko", "reg.ko"], dt, board, [], nodes, b"")
             self.assertTrue(report["passed"], report["failures"])
             row = report["supplier_coverage"][0]["suppliers"][0]
             self.assertEqual((row["regulator"], row["registered_by"]), ("dvfsrc-vcore", ["reg"]))
+
+    def test_stage_modules_cross_checks_depmod(self):
+        import module_closure as mc
+        fake = textwrap.dedent('''
+            import os, sys
+            args = sys.argv[1:]
+            rel = os.path.join(args[args.index("-b") + 1], "lib", "modules", args[-1])
+            dep, alias = os.environ["FAKE_DEP"], os.environ["FAKE_ALIAS"]
+            open(os.path.join(rel, "modules.dep"), "w").write(dep.replace("|", "\\n"))
+            open(os.path.join(rel, "modules.alias"), "w").write(alias.replace("|", "\\n"))
+            print(os.environ.get("FAKE_MSG", ""), file=sys.stderr)
+        ''')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            vm = "vermagic=6.12.0 A"
+            _fake_module(root / "a/mmc.ko", ["name=mmc", "depends=core", vm, "alias=of:N*T*Cx,mmcC*"])
+            _fake_module(root / "b/core.ko", ["name=core", "depends=base", vm])
+            _fake_module(root / "c/base.ko", ["name=base", "depends=", vm])
+            board = [{"label": "mmc0", "compatible": "x,mmc", "built": True}]
+            report = mc.closure(root, ["a/mmc.ko"], board=board)
+            self.assertTrue(report["passed"], report["failures"])
+            script = Path(tmp) / "fake_depmod.py"
+            script.write_text(fake)
+            depmod = [sys.executable, str(script)]
+            good_dep = "base.ko:|core.ko: base.ko|mmc.ko: core.ko base.ko|"
+            good_alias = "# Aliases|alias of:N*T*Cx,mmcC* mmc|"
+            env = {"FAKE_DEP": good_dep, "FAKE_ALIAS": good_alias, "FAKE_MSG": ""}
+            with patch.dict(os.environ, env):
+                staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod)
+            self.assertTrue(staged["passed"], staged["failures"])
+            release = Path(tmp) / "out/lib/modules/0.0"
+            self.assertEqual((release / "modules.load").read_bytes(), b"base.ko\ncore.ko\nmmc.ko\n")
+            self.assertEqual(sorted(p.name for p in release.glob("*.ko")), ["base.ko", "core.ko", "mmc.ko"])
+            cases = {
+                "FAKE_DEP": "base.ko:|core.ko: base.ko|mmc.ko: core.ko|",  # misses transitive base
+                "FAKE_ALIAS": "# Aliases|",
+                "FAKE_MSG": "depmod: WARNING: mmc.ko needs unknown symbol mmc_add_host",
+            }
+            for key, value in cases.items():
+                with patch.dict(os.environ, dict(env, **{key: value})):
+                    staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod)
+                self.assertFalse(staged["passed"], key)
+            _fake_module(root / "d/core.ko", ["name=other", "depends=", vm])
+            clash = dict(report, load_order=report["load_order"] + [{"name": "other", "path": "d/core.ko", "depends": []}])
+            self.assertIn("share a file name", mc.stage_modules(root, clash, Path(tmp) / "out", depmod)["failures"][0])
 
     def test_enabled_compatibles_skips_disabled_nodes(self):
         import module_closure as mc
