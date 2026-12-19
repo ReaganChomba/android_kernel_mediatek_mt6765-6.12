@@ -74,6 +74,14 @@
     {
       "id": "ccci-sim-hotplug",
       "summary": "md1_sim1_hot_plug_eint keeps the stock two-cell interrupts value under the root interrupt parent; CCCI reads it directly. Modem closure."
+    },
+    {
+      "id": "android-firmware",
+      "summary": "/firmware/android keeps only the stock android,firmware container that LK fills (loader-dt-contract.json). The X652 4.9 vbmeta (vbmeta,boot,system,vendor,recovery) and fstab (/vendor ext4 ro, wait,avb) children are Android 9 early-mount inputs. Android 16 userspace closure."
+    },
+    {
+      "id": "emi",
+      "summary": "LK writes emi_info,* to /emi (stock emi@10219000, mediatek,emi); the 6.12 base has none, which LK tolerates, and no pinned 6.12 EMI driver reads emi_info. The donor EMI nodes (emicen/emichn/emimpu, mt6779 compatibles, donor MPU policy values) are kept but no X652 module binds them. Review them against X652 4.9 before any EMI driver is loaded; EMI protection must not be weakened. EMI closure."
     }
   ],
   "msdc0_electrical": {

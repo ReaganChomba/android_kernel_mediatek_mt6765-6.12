@@ -128,3 +128,19 @@
 	/delete-node/ ssmr;
 	/delete-node/ memory-ssmr-features;
 };
+
+/*
+ * The stock LK writes androidboot and modem option properties (hardware,
+ * mode, serialno, opt_md1_support, ...) into /firmware/android, and skips the
+ * modem options when the node is missing (board/loader-dt-contract.json).
+ * Android init imports that node only with the android,firmware compatible.
+ * Same node as X652 4.9; its Android 9 vbmeta and fstab children belong to
+ * the Android 16 userspace closure (base.json open item android-firmware).
+ */
+/ {
+	firmware {
+		android {
+			compatible = "android,firmware";
+		};
+	};
+};

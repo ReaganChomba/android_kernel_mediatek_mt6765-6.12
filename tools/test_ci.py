@@ -60,6 +60,31 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"interrupts = <0x[0-9a-f]+ 0x[0-9a-f]+ 0x", text)), 0)
         self.assertIn("interrupts = <0x90 0x04>;", text)
 
+    def test_loader_contract_follows_libfdt_lookup(self):
+        import board_x652
+        u = lambda *v: struct.pack(">%dI" % len(v), *v)
+        nodes = {"/": {}, "/chosen": {}, "/memory": {"device_type": b"memory\0"},
+                 "/reserved-memory": {"#address-cells": u(2), "#size-cells": u(2)},
+                 "/emi@10219000": {"compatible": b"mediatek,emi\0"},
+                 "/scp@10500000": {"compatible": b"mediatek,scp\0"},
+                 "/firmware": {}, "/firmware/android": {"compatible": b"android,firmware\0"}}
+        self.assertEqual(board_x652.fdt_path_lookup(nodes, "/emi"), "/emi@10219000")
+        self.assertIsNone(board_x652.fdt_path_lookup(nodes, "/emi@0"))
+        self.assertIsNone(board_x652.fdt_path_lookup(nodes, "/em"))
+        tree = type("T", (), {"nodes": nodes})()
+        contract = json.loads(board_x652.LOADER_CONTRACT.read_text())
+        contract["path_lookups"] = [i for i in contract["path_lookups"] if "sspm_share" not in i["path"]]
+        report = board_x652.gate_loader_contract(tree, contract)
+        self.assertTrue(report["passed"], report["failures"])
+        self.assertEqual(report["skipped_by_loader"], ["mediatek,md_attr_node: created as /md_attr_node"])
+        nodes["/firmware/android"] = {}
+        nodes["/reserved-memory"]["#size-cells"] = u(1)
+        del nodes["/emi@10219000"], nodes["/memory"]
+        report = board_x652.gate_loader_contract(tree, contract)
+        self.assertEqual(len(report["failures"]), 3, report["failures"])
+        self.assertTrue(any(f.startswith("/memory: fatal") for f in report["failures"]))
+        self.assertTrue(any(s.startswith("/emi: non-fatal") for s in report["skipped_by_loader"]))
+
     def test_dt_reference_comparison_ignores_only_phandle_identity(self):
         a = {"/supply": {"phandle": struct.pack(">I", 1), "regulator-min-microvolt": struct.pack(">I", 1800000)},
              "/consumer": {"vdd-supply": struct.pack(">I", 1)}}

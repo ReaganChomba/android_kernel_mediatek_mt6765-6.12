@@ -1,0 +1,72 @@
+{
+  "scope": "Device-tree nodes the stock X652 LK looks up and edits before starting the kernel. Node paths, compatibles and property names only; no property values, no partition contents.",
+  "evidence": {
+    "method": "Live stock DT (/sys/firmware/fdt) compared with the stock boot.img appended DTB plus dtbo.img entry 0 applied offline with fdtoverlay; lookup keys and failure handling from PC-relative string references in lk.img (Thumb-2, load base 0x48000000, capstone).",
+    "lk_img_sha256": "64feb9e0ffc1c68791019661a8d985da3864e70bf817b78dca1b4d36cbb509e9",
+    "boot_appended_dtb_sha256": "89f81de45c6403fb988f25957fe636325009d20ddf6a81ceb3bb207ab7e496c4",
+    "dtbo_img_sha256": "eea11c2572d58aed7067fcf5ffbd7028a80e6d9bb278c689d3f27e565308372a",
+    "dtbo_entry0_sha256": "c79770cd8d2a9455f0ad2441c51f24f6ce6a3ce72799fb79a29e417ddced907b",
+    "running_dtb_sha256": "546c47d055b0f461c7ac86d01811c3ee455231d3c5975bf860e9082eda8c607a"
+  },
+  "path_lookups": [
+    {
+      "path": "/memory",
+      "required": true,
+      "on_missing": "fatal: 'ERROR: /memory node not exist, while(1)'",
+      "writes": ["reg", "mblock_info", "orig_dram_info", "lca_reserved_mem", "tee_reserved_mem"]
+    },
+    {
+      "path": "/chosen",
+      "required": true,
+      "on_missing": "not determined",
+      "writes": ["bootargs", "linux,initrd-start", "linux,initrd-end", "atag,boot", "atag,boot_voltage", "atag,devinfo", "atag,fg_swocv_i", "atag,fg_swocv_v", "atag,imix_r", "atag,masp", "atag,mdinfo", "atag,mem", "atag,ptp", "atag,shutdown_time", "atag,two_sec_reboot", "atag,videolfb", "ccci,modem_info_v2", "dfd,base_addr", "dfd,base_addr_msb", "non_secure_sram", "plat_dbg_info,base", "plat_dbg_info,key", "plat_dbg_info,max", "plat_dbg_info,size"]
+    },
+    {
+      "path": "/reserved-memory",
+      "required": true,
+      "address_cells": 2,
+      "size_cells": 2,
+      "on_missing": "'couldn't find /reserved-memory'; loader carve-outs are not described to the kernel",
+      "writes_children": "mblock-<index>-<name> (see loader-reservations.json) and zone-movable-cma-memory"
+    },
+    {
+      "path": "/reserved-memory/reserve-memory-sspm_share",
+      "required": true,
+      "on_missing": "not determined",
+      "writes": ["status"]
+    },
+    {
+      "path": "/firmware/android",
+      "required": true,
+      "compatible": "android,firmware",
+      "on_missing": "modem option properties are skipped ('/firmware/android not found'); the later AVB pass adds the node under an existing /firmware only",
+      "writes": ["hardware", "mode", "serialno", "opt_c2k_lte_mode", "opt_c2k_support", "opt_eccci_c2k", "opt_lte_support", "opt_md1_support", "opt_md3_support", "opt_ps1_rat", "opt_using_default"]
+    },
+    {
+      "path": "/emi",
+      "required": false,
+      "on_missing": "non-fatal: the emi_info fixup returns the lookup error and its caller continues to /memory (it prints 'ERROR: EMI info incorrect' only when a debug flag is set)",
+      "writes": ["emi_info,ch_num", "emi_info,dram_type", "emi_info,rank_size", "emi_info,rk_num"],
+      "note": "Stock names the node emi@10219000 (mediatek,emi). No pinned 6.12 EMI driver reads emi_info; see base.json open item emi."
+    }
+  ],
+  "compatible_lookups": [
+    {
+      "compatible": "mediatek,scp",
+      "required": true,
+      "on_missing": "'[SCP] mediatek,scp not found!'; SCP image load and reservation depend on it",
+      "writes": ["status"]
+    },
+    {
+      "compatible": "mediatek,md_attr_node",
+      "required": false,
+      "on_missing": "created as /md_attr_node",
+      "writes": ["compatible", "mediatek,md_drdi_rf_set_idx", "mediatek,md_product_name_model_id"]
+    }
+  ],
+  "root_writes": ["model"],
+  "notes": [
+    "LK writes status as the four bytes 'okay' without a terminating NUL; the following FDT token starts with a zero byte, so Linux still reads 'okay'.",
+    "LK adds 'skip_initramfs ro rootwait init=/init' to the command line; pinned ACK 6.12 has no skip_initramfs handler, so a boot image ramdisk is always unpacked."
+  ]
+}

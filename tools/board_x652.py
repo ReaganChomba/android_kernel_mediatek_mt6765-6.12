@@ -27,6 +27,7 @@ STOCK_OVERLAY = SOURCE / "board/reference/x652-h627-stock-reference.dtso"
 STOCK_BASE = SOURCE / "board/reference/mt6765-stock-reference.dts"
 OVERLAY = BOARD / "x652-h627.dtso"
 LOADER = SOURCE / "board/loader-reservations.json"
+LOADER_CONTRACT = SOURCE / "board/loader-dt-contract.json"
 sys.path.insert(0, str(HERE))
 from fdt_evidence import parse as parse_fdt  # noqa: E402
 
@@ -353,6 +354,50 @@ def gate_reserved(merged, stock):
             "static": [{"node": n, "address": hex(a), "size": hex(s)} for n, a, s in static]}
 
 
+def fdt_path_lookup(nodes, path):
+    """libfdt fdt_path_offset(): a component without '@' also matches 'name@unit'."""
+    current = "/"
+    for comp in [c for c in path.split("/") if c]:
+        prefix = current.rstrip("/") + "/"
+        kids = sorted(p for p in nodes if p.startswith(prefix) and "/" not in p[len(prefix):])
+        exact = [p for p in kids if p[len(prefix):] == comp]
+        loose = [p for p in kids if "@" not in comp and p[len(prefix):].split("@")[0] == comp]
+        match = exact or loose
+        if not match:
+            return None
+        current = match[0]
+    return current
+
+
+def gate_loader_contract(merged, contract=None):
+    """The 6.12 DT must offer every node the stock LK looks up and edits, as stock did."""
+    if contract is None:
+        contract = json.loads(LOADER_CONTRACT.read_text())
+    failures, skipped, resolved = [], [], {}
+    for item in contract["path_lookups"]:
+        path = fdt_path_lookup(merged.nodes, item["path"])
+        resolved[item["path"]] = path
+        if path is None:
+            (failures if item["required"] else skipped).append("%s: %s" % (item["path"], item["on_missing"]))
+            continue
+        node = merged.nodes[path]
+        if "compatible" in item and item["compatible"] not in strings(node.get("compatible", b"")):
+            failures.append("%s lacks compatible %s" % (path, item["compatible"]))
+        for key in ("address_cells", "size_cells"):
+            if key in item:
+                prop = "#" + key.replace("_", "-")
+                if u32s(node.get(prop, b""))[:1] != [item[key]]:
+                    failures.append("%s %s is not %d" % (path, prop, item[key]))
+    for item in contract["compatible_lookups"]:
+        hits = sorted(p for p, v in merged.nodes.items() if item["compatible"] in strings(v.get("compatible", b"")))
+        resolved[item["compatible"]] = hits
+        if not hits:
+            (failures if item["required"] else skipped).append("%s: %s" % (item["compatible"], item["on_missing"]))
+        elif len(hits) > 1:
+            failures.append("%s matches several nodes: %s" % (item["compatible"], hits))
+    return {"passed": not failures, "failures": failures, "skipped_by_loader": skipped, "resolved": resolved}
+
+
 def gate_eint(merged, pins):
     pio_path, pio = merged.label("pio")
     phandle = u32s(pio["phandle"])[0]
@@ -527,6 +572,7 @@ def check(dm, out, cpp):
         "msdc0_electrical": gate_msdc0(merged),
         "otg_vbus": gate_otg_vbus(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
+        "loader_contract": gate_loader_contract(merged),
     }
     report["warnings"] = {name: (out / name).read_text().count("Warning") for name in ("dtc-base.log", "dtc-overlay.log")}
     report["artifacts"] = {p.name: sha_file(p) for p in sorted(out.glob("*.dtb*"))}

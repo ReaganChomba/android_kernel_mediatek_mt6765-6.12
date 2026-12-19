@@ -33,6 +33,27 @@ Outputs and `x652-board-dt.json` are uploaded under `ci/board-x652/`.
   - Every pinmux and bias argument is valid for 6.12.
   - The committed overlay is byte-identical to a fresh translation.
 
+  - Every node the stock LK looks up and edits is present (`loader_contract`).
+
+`board/loader-dt-contract.json` records which DT nodes the stock LK looks up
+and edits. It comes from two sources:
+- the live stock DT compared with the stock `boot.img` appended DTB plus
+  `dtbo.img` entry 0, applied offline;
+- the string references and failure branches in `lk.img`.
+
+It holds names only, with hashes of the inputs. LK finds most nodes by path,
+and libfdt lets `/emi` match `emi@10219000`:
+- `/memory` is fatal if missing (`while(1)`).
+- `/chosen`, `/reserved-memory` (2/2 cells), `reserve-memory-sspm_share` and
+  `/firmware/android` (`android,firmware`) are required.
+- `mediatek,scp` is required; `mediatek,md_attr_node` is created if missing.
+- A missing `/emi` only skips `emi_info,*`, which no pinned 6.12 EMI driver reads.
+
+The 6.12 base had no `/firmware`, so LK would have skipped the modem option
+properties, and Android init would not import them. The SoC layer now adds the
+stock `/firmware/android` container. Its Android 9 `vbmeta`/`fstab` children
+and the donor EMI nodes are open items (`android-firmware`, `emi`).
+
 Local run (WSL, no kernel build):
 `python3 tools/board_x652.py check --dm <kernel_device_modules-6.12> --out <dir> --cpp cpp`
 
