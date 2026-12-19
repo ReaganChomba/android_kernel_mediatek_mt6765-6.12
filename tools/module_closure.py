@@ -3,8 +3,12 @@
 Reads .modinfo from the built .ko files (no device, nothing is packaged):
 - every `depends` of the 17 platform providers resolves to a built module,
   transitively, with one vermagic across the closure;
-- each board DT provider compatible is matched by a module alias in the
-  closure, or is recorded as registered without an OF alias;
+- each built board DT provider compatible is matched by a module OF alias in
+  the closure, or embedded in a closure module (of_device_id table or MFD cell)
+  without MODULE_DEVICE_TABLE, which packaging must then load explicitly;
+- modules pulled in only as dependencies that alias-match an enabled node of
+  the merged X652 DT absent from board/x652/providers.json are reported
+  (report-only until reviewed);
 - a dependency-first load order is derived for the later packaging stage.
 """
 import argparse
@@ -89,7 +93,19 @@ def alias_matches(aliases, compatible):
     return [a for a in aliases if a.startswith("of:") and (a.endswith(needle) or (needle + "C") in a)]
 
 
-def closure(root, provider_paths):
+def enabled_compatibles(nodes):
+    """{compatible: [node paths]} for every enabled node of a parsed FDT."""
+    found = {}
+    for path, props in nodes.items():
+        status = props.get("status", b"okay\0").rstrip(b"\0").decode(errors="replace")
+        if status not in ("okay", "ok") or "compatible" not in props:
+            continue
+        for c in props["compatible"].rstrip(b"\0").split(b"\0"):
+            found.setdefault(c.decode(errors="replace"), []).append(path)
+    return found
+
+
+def closure(root, provider_paths, dt_compatibles=None, board=None):
     modules = index_modules(root)
     preferred = set(provider_paths)
     by_path = {rel: name for name, items in modules.items() for rel, _ in items}
@@ -144,12 +160,32 @@ def closure(root, provider_paths):
     for name in sorted(chosen):
         visit(name, [])
 
+    images = {name: (root / m["path"]).read_bytes() for name, m in chosen.items()}
+    if board is None:
+        board = [i for i in json.loads((BOARD / "providers.json").read_text())["providers"] if i["built"]]
     coverage = []
-    for item in json.loads((BOARD / "providers.json").read_text())["providers"]:
-        hits = {name: alias_matches(chosen[name]["aliases"], item["compatible"]) for name in chosen}
-        hits = {k: v for k, v in hits.items() if v}
-        coverage.append({"label": item["label"], "compatible": item["compatible"],
-                         "modules": sorted(hits), "of_alias": bool(hits)})
+    for item in board:
+        hits = sorted(n for n in chosen if alias_matches(chosen[n]["aliases"], item["compatible"]))
+        # of_device_id.compatible and MFD cell of_compatible strings are NUL-delimited in the image.
+        embedded = sorted(n for n in chosen if b"\0" + item["compatible"].encode() + b"\0" in images[n])
+        coverage.append({"label": item["label"], "compatible": item["compatible"], "modules": hits,
+                         "of_alias": bool(hits), "embedded_in": embedded})
+        if not hits and not embedded:
+            failures.append("no closure module matches board node %s (%s)" % (item["label"], item["compatible"]))
+
+    # Modules pulled in only as dependencies may bind board hardware that nobody reviewed.
+    reviewed = {i["compatible"] for i in board}
+    dependency_bindings = {}
+    for name, m in sorted(chosen.items()):
+        if m["provider"]:
+            continue
+        bound = sorted({c for c in dt_compatibles or {} if alias_matches(m["aliases"], c)})
+        if bound:
+            dependency_bindings[name] = {c: dt_compatibles[c] for c in bound}
+    # Report-only until the real list has been reviewed against the board.
+    unreviewed = sorted("%s: %s (%s)" % (name, ", ".join(nodes), c)
+                        for name, binds in dependency_bindings.items() for c, nodes in binds.items()
+                        if c not in reviewed)
     return {
         "passed": not failures,
         "failures": failures,
@@ -161,6 +197,12 @@ def closure(root, provider_paths):
                         "provider": chosen[n]["provider"]} for n in order],
         "compatible_coverage": coverage,
         "without_of_alias": [c["label"] for c in coverage if not c["of_alias"]],
+        # Matched only by an embedded table without MODULE_DEVICE_TABLE: never autoloaded,
+        # so packaging must load these modules explicitly.
+        "explicit_load_required": sorted({n for c in coverage if not c["of_alias"] for n in c["embedded_in"]}),
+        "dependency_bindings": dependency_bindings,
+        "unreviewed_dependency_bindings": unreviewed,
+        "dt_checked": dt_compatibles is not None,
         "deployable": False,
         "hardware_validated": False,
     }
@@ -174,11 +216,16 @@ def ci_validate(ci):
     out = (ci.WS / "bazel-bin").resolve().parent.parent
     root = Path(os.path.commonpath([str(out)] + [str(a) for a in absolute]))
     paths = [a.relative_to(root).as_posix() for a in absolute]
-    report = closure(root, paths)
+    sys.path.insert(0, str(HERE))
+    from fdt_evidence import parse as parse_fdt
+    dtb = ci.CI / "board-x652/x652-merged.check.dtb"
+    report = closure(root, paths, enabled_compatibles(parse_fdt(dtb.read_bytes())))
     report["root"] = str(root.relative_to(ci.WS.resolve())) if root.is_relative_to(ci.WS.resolve()) else str(root)
     ci.write_json(ci.META / "x652-module-closure.json", report)
     print(json.dumps({k: report.get(k) for k in ("passed", "failures", "root", "vermagic", "closure_size",
-                                                 "extra_modules", "without_of_alias", "load_order")}, indent=1))
+                                                 "extra_modules", "explicit_load_required",
+                                                 "dependency_bindings", "unreviewed_dependency_bindings",
+                                                 "load_order")}, indent=1))
     if not report["passed"]:
         raise RuntimeError("X652 module closure failed: " + "; ".join(report["failures"]))
     return report
@@ -189,17 +236,23 @@ def main():
     parser.add_argument("--root", required=True, help="directory holding the built .ko tree")
     parser.add_argument("--products", required=True, help="platform-products.json")
     parser.add_argument("--strip", default="", help="prefix to strip from built_path to make it root-relative")
+    parser.add_argument("--dtb", help="merged X652 DTB for the dependency binding check")
     parser.add_argument("--out")
     args = parser.parse_args()
     products = json.loads(Path(args.products).read_text())
     paths = [p["built_path"][len(args.strip):] if p["built_path"].startswith(args.strip) else p["built_path"]
              for p in products["providers"]]
-    report = closure(Path(args.root), paths)
+    dt = None
+    if args.dtb:
+        sys.path.insert(0, str(HERE))
+        from fdt_evidence import parse as parse_fdt
+        dt = enabled_compatibles(parse_fdt(Path(args.dtb).read_bytes()))
+    report = closure(Path(args.root), paths, dt)
     text = json.dumps(report, indent=2) + "\n"
     if args.out:
         Path(args.out).write_text(text)
     summary = {k: report[k] for k in ("passed", "failures", "vermagic", "providers", "closure_size",
-                                      "extra_modules", "without_of_alias")}
+                                      "extra_modules", "explicit_load_required", "dependency_bindings")}
     print(json.dumps(summary, indent=1))
     return 0 if report["passed"] else 1
 

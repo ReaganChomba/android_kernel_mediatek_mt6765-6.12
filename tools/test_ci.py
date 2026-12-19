@@ -284,7 +284,8 @@ class ModuleClosureTest(unittest.TestCase):
             _fake_module(root / "b/mmc_core_x.ko", ["name=mmc_core_x", "depends=", vm])
             _fake_module(root / "c/pinctrl-base.ko", ["name=pinctrl_base", "depends=mmc_core_x", vm])
             self.assertEqual(mc.modinfo(root / "a/mtk-mmc.ko")["depends"], ["mmc_core_x,pinctrl-base"])
-            report = mc.closure(root, ["a/mtk-mmc.ko"])
+            board = [{"label": "mmc0", "compatible": "mediatek,mt6765-mmc", "built": True}]
+            report = mc.closure(root, ["a/mtk-mmc.ko"], board=board)
             self.assertTrue(report["passed"], report["failures"])
             self.assertEqual([m["name"] for m in report["load_order"]], ["mmc_core_x", "pinctrl_base", "mtk_mmc"])
             mmc = [c for c in report["compatible_coverage"] if c["label"] == "mmc0"][0]
@@ -296,10 +297,41 @@ class ModuleClosureTest(unittest.TestCase):
             root = Path(tmp)
             _fake_module(root / "x.ko", ["name=x", "depends=y,absent", "vermagic=6.12.0 A"])
             _fake_module(root / "y.ko", ["name=y", "depends=", "vermagic=6.12.0 B"])
-            report = mc.closure(root, ["x.ko"])
+            report = mc.closure(root, ["x.ko"], board=[])
             self.assertFalse(report["passed"])
             self.assertTrue(any("absent" in f for f in report["failures"]))
             self.assertTrue(any("vermagic" in f for f in report["failures"]))
+
+    def test_closure_board_coverage_and_dependency_bindings(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vm = "vermagic=6.12.0 A"
+            # Provider without MODULE_DEVICE_TABLE: compatible only embedded in its image.
+            _fake_module(root / "p.ko", ["name=pinctrl_mt6765", "depends=dep", vm,
+                                         "\0" * 32 + "mediatek,mt6765-pinctrl"])
+            _fake_module(root / "dep.ko", ["name=dep", "depends=", vm, "alias=of:N*T*Cvendor,stray-ipC*"])
+            board = [{"label": "pio", "compatible": "mediatek,mt6765-pinctrl", "built": True},
+                     {"label": "absent", "compatible": "mediatek,not-built-anywhere", "built": True}]
+            dt = {"vendor,stray-ip": ["/soc/stray@0"], "mediatek,mt6765-pinctrl": ["/pinctrl"]}
+            report = mc.closure(root, ["p.ko"], dt, board)
+            pio = [c for c in report["compatible_coverage"] if c["label"] == "pio"][0]
+            self.assertEqual((pio["of_alias"], pio["embedded_in"]), (False, ["pinctrl_mt6765"]))
+            self.assertEqual(report["explicit_load_required"], ["pinctrl_mt6765"])
+            self.assertTrue(any("board node absent" in f for f in report["failures"]))
+            self.assertEqual(report["unreviewed_dependency_bindings"], ["dep: /soc/stray@0 (vendor,stray-ip)"])
+            board.pop()
+            board.append({"label": "stray", "compatible": "vendor,stray-ip", "built": True})
+            report = mc.closure(root, ["p.ko"], dt, board)
+            self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual(report["dependency_bindings"], {"dep": {"vendor,stray-ip": ["/soc/stray@0"]}})
+            self.assertEqual(report["unreviewed_dependency_bindings"], [])
+
+    def test_enabled_compatibles_skips_disabled_nodes(self):
+        import module_closure as mc
+        nodes = {"/a": {"compatible": b"x,one\0x,two\0"}, "/b": {"compatible": b"x,one\0", "status": b"disabled\0"},
+                 "/c": {"status": b"okay\0"}}
+        self.assertEqual(mc.enabled_compatibles(nodes), {"x,one": ["/a"], "x,two": ["/a"]})
 
 
 if __name__ == "__main__":

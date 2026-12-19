@@ -59,6 +59,26 @@ vermagic. It also records which board compatibles are matched by a module OF
 alias and writes a dependency-first load order to
 `metadata/x652-module-closure.json` for the later packaging stage.
 
+First real closure (run 50186351103): 17 providers, 36 modules, one vermagic.
+Eight board nodes (pio, scpsys, scpsys_clk, topckgen, apmixed, infracfg_ao,
+mt6357regulator, otg_iddig) have no OF alias because their drivers have an
+`of_device_id` table without `MODULE_DEVICE_TABLE` (the regulator binds through
+the mt6397 MFD cell by platform name). They are never autoloaded, so the closure
+now requires each built board compatible to be either aliased or embedded in a
+closure module image, and lists `explicit_load_required` for packaging.
+Modules pulled in only as dependencies that alias-match an enabled X652 node
+outside `providers.json` are reported in `unreviewed_dependency_bindings`
+(report-only until reviewed).
+
+eMMC `mtk_mmc` pulls in the UFS stack: `rpmb_mtk` links `ufs_mediatek_mod`
+because `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m`. X652 has no UFS host
+(4.9 `x652_h627_defconfig`: `SCSI_UFSHCD` not set), the merged X652 DT has no
+UFS node, and `ufs_mediatek_mod` matches only `mediatek,mt8183-ufshci*`, so
+these modules load inert. Disabling the option is not a config-only change:
+`rpmb-mtk.c` takes `BOOTDEV_UFS` and `struct tag_bootmode` from `ufs-mediatek.h`,
+which it includes only under that option, and uses them unconditionally in
+`dt_get_boot_type()`.
+
 GPIO44 keeps its DSI_TE function because no X652-loaded module requests the
 `dsi_te` EINT. The 6.12 display driver (`mediatek_v2`, not in the provider set)
 does request it from its ESD path and then restores the pad through the display
