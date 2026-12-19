@@ -369,7 +369,30 @@ class ModuleClosureTest(unittest.TestCase):
                  "/dev": {"compatible": b"x,dev\0", "clocks": u(1, 7, 1, 8), "power-domains": u(2),
                           "vmmc-supply": u(3), "pinctrl-0": u(4), "pinctrl-names": b"default\0"}}
         self.assertEqual(mc.resource_suppliers(nodes, "/dev"),
-                         [("clocks", "/ck"), ("pinctrl-0", "/pio"), ("power-domains", "/pd"), ("vmmc-supply", "/pmic")])
+                         [("clocks", "/ck", "/ck"), ("pinctrl-0", "/pio", "/pio/grp"), ("power-domains", "/pd", "/pd"),
+                          ("vmmc-supply", "/pmic", "/pmic/ldo")])
+
+    def test_supply_regulator_must_be_registered_by_name(self):
+        import module_closure as mc
+        u = lambda *v: struct.pack(">%dI" % len(v), *v)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vm = "vermagic=6.12.0 A"
+            # Consumer holds the supply id string; the parent core driver lacks the regulator name.
+            _fake_module(root / "mmc.ko", ["name=mmc", "depends=core", vm, "alias=of:N*T*Cx,mmcC*", "dvfsrc-vcore"])
+            _fake_module(root / "core.ko", ["name=core", "depends=", vm, "\0" * 8 + "x,dvfsrc"])
+            nodes = {"/": {}, "/__symbols__": {"mmc0": b"/mmc\0"},
+                     "/mmc": {"compatible": b"x,mmc\0", "dvfsrc-vcore-supply": u(5)},
+                     "/dvfsrc": {"compatible": b"x,dvfsrc\0"}, "/dvfsrc/dvfsrc-vcore": {"phandle": u(5)}}
+            board = [{"label": "mmc0", "compatible": "x,mmc", "built": True}]
+            dt = mc.enabled_compatibles(nodes)
+            report = mc.closure(root, ["mmc.ko"], dt, board, [], nodes, b"")
+            self.assertTrue(any("registers regulator dvfsrc-vcore" in f for f in report["failures"]), report["failures"])
+            _fake_module(root / "reg.ko", ["name=reg", "depends=core", vm, "dvfsrc-vcore"])
+            report = mc.closure(root, ["mmc.ko", "reg.ko"], dt, board, [], nodes, b"")
+            self.assertTrue(report["passed"], report["failures"])
+            row = report["supplier_coverage"][0]["suppliers"][0]
+            self.assertEqual((row["regulator"], row["registered_by"]), ("dvfsrc-vcore", ["reg"]))
 
     def test_enabled_compatibles_skips_disabled_nodes(self):
         import module_closure as mc

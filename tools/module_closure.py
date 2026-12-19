@@ -1,7 +1,7 @@
 """Stage B3: static module closure for the X652 platform providers.
 
 Reads .modinfo from the built .ko files (no device, nothing is packaged):
-- every `depends` of the 17 platform providers resolves to a built module,
+- every `depends` of the platform providers resolves to a built module,
   transitively, with one vermagic across the closure;
 - each built board DT provider compatible is matched by a module OF alias in
   the closure, or embedded in a closure module (of_device_id table or MFD cell)
@@ -123,13 +123,13 @@ def _owner(nodes, path):
 
 
 def resource_suppliers(nodes, path):
-    """[(property, supplier device path)] referenced by one node's resource phandles."""
+    """[(property, supplier device path, referenced node path)] for one node's resource phandles."""
     by_phandle = {_u32s(p["phandle"])[0]: n for n, p in nodes.items() if "phandle" in p}
     props, found = nodes[path], []
 
     def add(prop, ph):
         target = by_phandle.get(ph)
-        found.append((prop, _owner(nodes, target) if target else "unresolved phandle %#x" % ph))
+        found.append((prop, _owner(nodes, target) if target else "unresolved phandle %#x" % ph, target))
 
     for prop, cells_prop in RESOURCE_CELLS.items():
         cells, i = _u32s(props.get(prop, b"")), 0
@@ -144,7 +144,7 @@ def resource_suppliers(nodes, path):
         if prop.endswith("-supply") or (prop.startswith("pinctrl-") and prop[8:].isdigit()):
             for ph in _u32s(value):
                 add(prop, ph)
-    return sorted(set(found))
+    return sorted(set(found), key=lambda f: (f[0], f[1] or "", f[2] or ""))
 
 
 def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bindings=None, dt_nodes=None,
@@ -260,15 +260,30 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
             if path not in dt_nodes:
                 continue
             rows = []
-            for prop, supplier in resource_suppliers(dt_nodes, path):
+            consumer = covering(path) if "compatible" in dt_nodes[path] else []
+            for prop, supplier, target in resource_suppliers(dt_nodes, path):
                 supplier = supplier or "no owning device node"
                 node = dt_nodes.get(supplier, {})
                 status = node.get("status", b"okay\0").rstrip(b"\0").decode(errors="replace")
                 ok = "compatible" in node and status in ("okay", "ok")
                 mods = covering(supplier) if ok else []
                 kernel = builtin(supplier) if ok and not mods else []
-                rows.append({"property": prop, "supplier": supplier, "status": status if node else None,
-                             "modules": mods, "builtin": kernel})
+                row = {"property": prop, "supplier": supplier, "status": status if node else None,
+                       "modules": mods, "builtin": kernel}
+                if prop.endswith("-supply") and target and target != supplier:
+                    # A regulator child node is registered by name (regulator_desc.of_match),
+                    # possibly by a module other than the one bound to its parent device.
+                    # The consumer's own driver holds the supply id string, so it does not count.
+                    name = target.rsplit("/", 1)[1].split("@")[0]
+                    needle = b"\0" + name.encode() + b"\0"
+                    row["regulator"] = name
+                    row["registered_by"] = sorted(n for n in chosen if n not in consumer and needle in images[n])
+                    if builtin_image is not None and needle in builtin_image:
+                        row["registered_by"].append("vmlinux")
+                    if (mods or kernel) and not row["registered_by"]:
+                        failures.append("%s %s: no closure module or built-in registers regulator %s under %s"
+                                        % (item["label"], prop, name, supplier))
+                rows.append(row)
                 if not mods and not kernel:
                     uncovered.add(supplier)
                     if builtin_image is not None or not ok:

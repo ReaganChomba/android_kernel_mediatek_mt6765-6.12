@@ -78,8 +78,24 @@ that stops occurring also fails, so the list cannot go stale.
 Each supplier must be enabled and matched by a closure module or by a built-in
 driver, meaning its compatible is embedded in the built `vmlinux` (for example
 `fixed-clock`). Otherwise the consumer can never finish probing, and the closure
-fails. Example: mmc0 `dvfsrc-vcore-supply` needs a dvfsrc driver. The `scpsys`
-clocks from camsys, imgsys and mmsys_config are matched by `clk-mt6765.c`.
+fails. The `scpsys` clocks from camsys, imgsys and mmsys_config are matched by
+`clk-mt6765.c`.
+
+A `*-supply` that points at a regulator child node also needs a module (or the
+built-in image) that registers a regulator by that node name. Regulator
+drivers match `regulator_desc.of_match` against child node names. The
+consumer's own driver is excluded, because it holds the supply id string.
+This caught mmc0 `dvfsrc-vcore-supply`:
+- The X652 DT gives mmc0 `req-vcore = <800000>`, and `mtk-mmc.c` requests
+  that vcore through the regulator on runtime resume.
+- `mtk-dvfsrc.c` (in the closure) only creates the `mtk-dvfsrc-regulator`
+  platform device. The `dvfsrc-vcore` regulator is registered by
+  `mtk-dvfsrc-regulator.ko`.
+- `mtk-mmc.c` treats any regulator error as "absent", so without that module
+  eMMC still probes but silently skips the vcore request.
+- `mtk-dvfsrc-regulator.ko` is now a platform provider. Its match table has
+  `mediatek,mt6765-dvfsrc` with MT6765 vcore/vscp tables, and MTK maps it to
+  the mt6761 family in `mgk_64.bzl`.
 
 eMMC `mtk_mmc` pulls in the UFS stack: `rpmb_mtk` links `ufs_mediatek_mod`
 because `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m`. X652 has no UFS host
