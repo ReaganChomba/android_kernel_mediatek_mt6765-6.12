@@ -48,6 +48,13 @@
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"
+    },
+    "pstore-reserved-memory@47c90000": {
+      "compatible": "ramoops added before the stock mediatek,pstore so the ACK ramoops driver binds the 4.9 region",
+      "record-size": "4.9 default record_size 4096",
+      "console-size": "4.9 CONFIG_PSTORE_CONSOLE_SIZE 0x40000",
+      "pmsg-size": "4.9 CONFIG_PSTORE_PMSG_SIZE 0x10000",
+      "ftrace-size": "4.9 default ftrace_size 4096; places the 6.12 console on the 4.9 bconsole area"
     }
   },
   "deferred_overlay_targets": {
@@ -212,5 +219,19 @@
       ]
     },
     "source": "manifests/platform.json source_repairs for drivers/misc/mediatek/usb/usb20/usb20_host.c"
+  },
+  "pstore": {
+    "node": "pstore-reserved-memory@47c90000",
+    "read_back_as": "bconsole",
+    "stock": {
+      "address": 1204355072,
+      "size": 917504,
+      "record_size": 4096,
+      "console_size": 262144,
+      "ftrace_size": 4096,
+      "pmsg_size": 65536,
+      "ecc": 0,
+      "evidence": "running-stock.config CONFIG_PSTORE_MEM_ADDR=0x47C90000, CONFIG_PSTORE_MEM_SIZE=0xe0000, CONFIG_PSTORE_CONSOLE_SIZE=0x40000, CONFIG_PSTORE_PMSG_SIZE=0x10000; X652 4.9 fs/pstore/ram.c module defaults record_size=ftrace_size=4096, ecc=0, layout dmesg/console/bconsole/ftrace/pmsg, bconsole read back as console id 2"
+    }
   }
 }

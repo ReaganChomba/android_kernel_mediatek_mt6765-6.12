@@ -85,6 +85,25 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(any(f.startswith("/memory: fatal") for f in report["failures"]))
         self.assertTrue(any(s.startswith("/emi: non-fatal") for s in report["skipped_by_loader"]))
 
+    def test_pstore_console_lands_on_a_stock_console_area(self):
+        import board_x652
+        u = lambda *v: struct.pack(">%dI" % len(v), *v)
+        stock = board_x652.ramoops_layout("4.9", 0x47c90000, 0xe0000, 0x1000, 0x40000, 0x1000, 0x10000)
+        self.assertEqual(stock["console"], (0x47cdf000, 0x47d1f000))
+        self.assertEqual(stock["end"][0], 0x47d70000)  # the 4.9 areas fill the region exactly
+        # 6.12 rounds sizes down to powers of two before laying out.
+        self.assertEqual(board_x652.ramoops_layout("6.12", 0, 0x10000, 0x1800, 0x3000, 0, 0)["console"], (0xe000, 0x10000))
+        node = {"compatible": b"ramoops\0mediatek,pstore\0", "reg": u(0, 0x47c90000, 0, 0xe0000),
+                "record-size": u(0x1000), "console-size": u(0x40000), "pmsg-size": u(0x10000), "ftrace-size": u(0x1000)}
+        tree = type("T", (), {"nodes": {"/reserved-memory/pstore-reserved-memory@47c90000": node}})()
+        report = board_x652.gate_pstore_layout(tree)
+        self.assertTrue(report["passed"], report["failures"])
+        node["ftrace-size"] = u(0)  # console would move to 0x47d20000
+        self.assertFalse(board_x652.gate_pstore_layout(tree)["passed"])
+        node["ftrace-size"] = u(0x1000)
+        node["compatible"] = b"mediatek,pstore\0"
+        self.assertFalse(board_x652.gate_pstore_layout(tree)["passed"])
+
     def test_dt_reference_comparison_ignores_only_phandle_identity(self):
         a = {"/supply": {"phandle": struct.pack(">I", 1), "regulator-min-microvolt": struct.pack(">I", 1800000)},
              "/consumer": {"vdd-supply": struct.pack(">I", 1)}}

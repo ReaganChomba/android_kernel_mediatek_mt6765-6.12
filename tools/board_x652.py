@@ -398,6 +398,69 @@ def gate_loader_contract(merged, contract=None):
     return {"passed": not failures, "failures": failures, "skipped_by_loader": skipped, "resolved": resolved}
 
 
+def _pow2_down(n):
+    return 1 << (n.bit_length() - 1) if n else 0
+
+
+def ramoops_layout(kernel, address, size, record, console, ftrace, pmsg):
+    """Area -> (start, end) as each kernel's fs/pstore/ram.c lays out its region.
+
+    4.9 (X652, MediaTek): dmesg records, console, bconsole, ftrace, pmsg; the
+    record area holds whole records. ACK 6.12: sizes rounded down to powers of
+    two, then dmesg, console, pmsg, ftrace (one zone)."""
+    areas, at = {}, address
+    if kernel == "6.12":
+        record, console, ftrace, pmsg = map(_pow2_down, (record, console, ftrace, pmsg))
+        dump = size - console - ftrace - pmsg
+        count = dump // record if record else 0
+        zone = (dump // count) & ~1 if count else 0
+        order = [("dmesg", count * zone), ("console", console), ("pmsg", pmsg), ("ftrace", ftrace)]
+    else:
+        dump = size - 2 * console - ftrace - pmsg
+        order = [("dmesg", dump // record * record), ("console", console), ("bconsole", console),
+                 ("ftrace", ftrace), ("pmsg", pmsg)]
+    for name, length in order:
+        areas[name] = (at, at + length)
+        at += length
+    areas["end"] = (at, at)
+    return areas
+
+
+def gate_pstore_layout(merged):
+    """The 6.12 pstore console must be a console area that stock 4.9 reads back.
+
+    After a 6.12 boot attempt, a warm reboot into the stock kernel then shows the
+    6.12 console log under /sys/fs/pstore without any serial console."""
+    spec = load("base.json")["pstore"]
+    stock = spec["stock"]
+    failures = []
+    path = "/reserved-memory/" + spec["node"]
+    node = merged.nodes.get(path)
+    if node is None:
+        return {"passed": False, "failures": ["missing " + path]}
+    reg = u32s(node.get("reg", b""))
+    address, size = (reg[0] << 32) | reg[1], (reg[2] << 32) | reg[3]
+    if (address, size) != (stock["address"], stock["size"]):
+        failures.append("%s reg %#x+%#x differs from stock %#x+%#x" % (path, address, size, stock["address"], stock["size"]))
+    if "ramoops" not in strings(node.get("compatible", b"")):
+        failures.append(path + " is not bound by ramoops")
+    if u32s(node.get("ecc-size", b"\0\0\0\0"))[0] != stock["ecc"]:
+        failures.append("ecc-size differs from stock")
+    if "no-map" in node:
+        failures.append(path + " is no-map; ramoops maps it as RAM like 4.9")
+    size_of = {k: u32s(node.get(k + "-size", b"\0\0\0\0"))[0] for k in ("record", "console", "ftrace", "pmsg")}
+    new = ramoops_layout("6.12", address, size, size_of["record"], size_of["console"], size_of["ftrace"], size_of["pmsg"])
+    old = ramoops_layout("4.9", address, size, stock["record_size"], stock["console_size"], stock["ftrace_size"],
+                         stock["pmsg_size"])
+    if new["end"][0] > address + size:
+        failures.append("6.12 ramoops areas end past the region")
+    if new["console"] != old[spec["read_back_as"]] or new["console"][0] == new["console"][1]:
+        failures.append("6.12 console %s is not stock %s %s" % ([hex(v) for v in new["console"]], spec["read_back_as"],
+                                                                [hex(v) for v in old[spec["read_back_as"]]]))
+    show = lambda layout: {k: [hex(a), hex(b)] for k, (a, b) in layout.items()}
+    return {"passed": not failures, "failures": failures, "layout_6_12": show(new), "layout_stock": show(old)}
+
+
 def gate_eint(merged, pins):
     pio_path, pio = merged.label("pio")
     phandle = u32s(pio["phandle"])[0]
@@ -573,6 +636,7 @@ def check(dm, out, cpp):
         "otg_vbus": gate_otg_vbus(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
+        "pstore_layout": gate_pstore_layout(merged),
     }
     report["warnings"] = {name: (out / name).read_text().count("Warning") for name in ("dtc-base.log", "dtc-overlay.log")}
     report["artifacts"] = {p.name: sha_file(p) for p in sorted(out.glob("*.dtb*"))}

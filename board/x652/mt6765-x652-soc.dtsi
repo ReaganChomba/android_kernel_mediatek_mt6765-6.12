@@ -90,9 +90,20 @@
 		reg = <0 0x47c80000 0 0x10000>;
 	};
 
+	/*
+	 * Same region as X652 4.9 (CONFIG_PSTORE_MEM_ADDR/SIZE), now bound by
+	 * the ACK ramoops driver. With these sizes the 6.12 console lands exactly
+	 * on the 4.9 second console area (0x47d1f000, 0x40000), which the stock
+	 * kernel reads back as console-ramoops-2 after a warm reboot
+	 * (pstore_layout gate).
+	 */
 	pstore-reserved-memory@47c90000 {
-		compatible = "mediatek,pstore";
+		compatible = "ramoops", "mediatek,pstore";
 		reg = <0 0x47c90000 0 0xe0000>;
+		record-size = <0x1000>;
+		console-size = <0x40000>;
+		pmsg-size = <0x10000>;
+		ftrace-size = <0x1000>;
 	};
 
 	minirdump-reserved-memory@47d70000 {

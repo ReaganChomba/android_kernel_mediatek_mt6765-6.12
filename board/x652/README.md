@@ -54,6 +54,21 @@ properties, and Android init would not import them. The SoC layer now adds the
 stock `/firmware/android` container. Its Android 9 `vbmeta`/`fstab` children
 and the donor EMI nodes are open items (`android-firmware`, `emi`).
 
+pstore gives a log path without a serial console. X652 4.9 hard-wires ramoops
+at 0x47c90000+0xe0000 (`CONFIG_PSTORE_MEM_ADDR`) with a MediaTek layout:
+records, console, bconsole, ftrace, pmsg. Stock reads bconsole back as
+`console-ramoops-2`. The 6.12 node stays the same region, but `ramoops` is now
+listed before `mediatek,pstore`, which no 6.12 driver binds. The record (0x1000),
+console (0x40000), pmsg (0x10000) and ftrace (0x1000) sizes put the 6.12
+console at 0x47d1f000..0x47d5f000. That is exactly the 4.9 bconsole area, so a
+warm reboot from a 6.12 attempt into stock should show the 6.12 console log.
+
+The `pstore_layout` gate recomputes both layouts from each kernel's
+`fs/pstore/ram.c` rules. 6.12 rounds sizes to powers of two and places pmsg
+before ftrace. The gate requires that match, with ECC off as on 4.9.
+Not yet verified: whether the preloader or LK keeps this DRAM across a warm
+reset when the previous kernel was not stock.
+
 Local run (WSL, no kernel build):
 `python3 tools/board_x652.py check --dm <kernel_device_modules-6.12> --out <dir> --cpp cpp`
 
