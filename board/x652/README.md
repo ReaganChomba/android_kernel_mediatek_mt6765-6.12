@@ -66,9 +66,18 @@ mt6357regulator, otg_iddig) have no OF alias because their drivers have an
 the mt6397 MFD cell by platform name). They are never autoloaded, so the closure
 now requires each built board compatible to be either aliased or embedded in a
 closure module image, and lists `explicit_load_required` for packaging.
-Modules pulled in only as dependencies that alias-match an enabled X652 node
-outside `providers.json` are reported in `unreviewed_dependency_bindings`
-(report-only until reviewed).
+A module pulled in only as a dependency must not alias-match an enabled X652
+node unless the node is a board provider or the binding is listed with evidence
+in `providers.json` `dependency_bindings_reviewed`. Run 50452077485 found exactly
+one: `mtk_uart_apdma` binds `/dma-controller@11000580`, which uart0 uses for
+tx/rx DMA in both the 4.9 stock DT and the merged 6.12 DT. A reviewed entry
+that stops occurring also fails, so the list cannot go stale.
+
+`supplier_coverage` follows each board provider's `clocks`, `power-domains`,
+`phys`, `dmas`, `*-supply` and `pinctrl-N` phandles to the supplying device and
+lists the closure modules that match it. Suppliers with no closure module are
+reported in `suppliers_without_closure_module`. This is report-only because GKI
+built-in drivers (for example `fixed-clock`) are not visible in module data.
 
 eMMC `mtk_mmc` pulls in the UFS stack: `rpmb_mtk` links `ufs_mediatek_mod`
 because `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m`. X652 has no UFS host

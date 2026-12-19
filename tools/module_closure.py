@@ -6,9 +6,9 @@ Reads .modinfo from the built .ko files (no device, nothing is packaged):
 - each built board DT provider compatible is matched by a module OF alias in
   the closure, or embedded in a closure module (of_device_id table or MFD cell)
   without MODULE_DEVICE_TABLE, which packaging must then load explicitly;
-- modules pulled in only as dependencies that alias-match an enabled node of
-  the merged X652 DT absent from board/x652/providers.json are reported
-  (report-only until reviewed);
+- a module pulled in only as a dependency does not alias-match an enabled
+  node of the merged X652 DT unless that binding is a board provider or is
+  listed, with evidence, in providers.json dependency_bindings_reviewed;
 - a dependency-first load order is derived for the later packaging stage.
 """
 import argparse
@@ -105,7 +105,49 @@ def enabled_compatibles(nodes):
     return found
 
 
-def closure(root, provider_paths, dt_compatibles=None, board=None):
+RESOURCE_CELLS = {"clocks": "#clock-cells", "power-domains": "#power-domain-cells",
+                  "phys": "#phy-cells", "dmas": "#dma-cells"}
+
+
+def _u32s(value):
+    return list(struct.unpack(">%dI" % (len(value) // 4), value))
+
+
+def _owner(nodes, path):
+    """Nearest node at or above path that carries a compatible (the bound device)."""
+    while path != "/":
+        if "compatible" in nodes.get(path, {}):
+            return path
+        path = path.rsplit("/", 1)[0] or "/"
+    return None
+
+
+def resource_suppliers(nodes, path):
+    """[(property, supplier device path)] referenced by one node's resource phandles."""
+    by_phandle = {_u32s(p["phandle"])[0]: n for n, p in nodes.items() if "phandle" in p}
+    props, found = nodes[path], []
+
+    def add(prop, ph):
+        target = by_phandle.get(ph)
+        found.append((prop, _owner(nodes, target) if target else "unresolved phandle %#x" % ph))
+
+    for prop, cells_prop in RESOURCE_CELLS.items():
+        cells, i = _u32s(props.get(prop, b"")), 0
+        while i < len(cells):
+            if cells[i] == 0:  # empty entry placeholder
+                i += 1
+                continue
+            target = by_phandle.get(cells[i])
+            add(prop, cells[i])
+            i += 1 + (_u32s(nodes[target].get(cells_prop, b"\0\0\0\0"))[0] if target else 0)
+    for prop, value in props.items():
+        if prop.endswith("-supply") or (prop.startswith("pinctrl-") and prop[8:].isdigit()):
+            for ph in _u32s(value):
+                add(prop, ph)
+    return sorted(set(found))
+
+
+def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bindings=None, dt_nodes=None):
     modules = index_modules(root)
     preferred = set(provider_paths)
     by_path = {rel: name for name, items in modules.items() for rel, _ in items}
@@ -161,8 +203,11 @@ def closure(root, provider_paths, dt_compatibles=None, board=None):
         visit(name, [])
 
     images = {name: (root / m["path"]).read_bytes() for name, m in chosen.items()}
+    spec = json.loads((BOARD / "providers.json").read_text())
     if board is None:
-        board = [i for i in json.loads((BOARD / "providers.json").read_text())["providers"] if i["built"]]
+        board = [i for i in spec["providers"] if i["built"]]
+    if reviewed_bindings is None:
+        reviewed_bindings = spec.get("dependency_bindings_reviewed", [])
     coverage = []
     for item in board:
         hits = sorted(n for n in chosen if alias_matches(chosen[n]["aliases"], item["compatible"]))
@@ -182,11 +227,40 @@ def closure(root, provider_paths, dt_compatibles=None, board=None):
         bound = sorted({c for c in dt_compatibles or {} if alias_matches(m["aliases"], c)})
         if bound:
             dependency_bindings[name] = {c: dt_compatibles[c] for c in bound}
-    # Report-only until the real list has been reviewed against the board.
+    allowed = {(r["module"], r["compatible"]): sorted(r["nodes"]) for r in reviewed_bindings}
     unreviewed = sorted("%s: %s (%s)" % (name, ", ".join(nodes), c)
                         for name, binds in dependency_bindings.items() for c, nodes in binds.items()
-                        if c not in reviewed)
+                        if c not in reviewed and allowed.get((name, c)) != sorted(nodes))
+    failures.extend("dependency module binds unreviewed board hardware: " + u for u in unreviewed)
+    if dt_compatibles is not None:
+        stale = sorted("%s (%s)" % k for k in allowed if dependency_bindings.get(k[0], {}).get(k[1]) is None)
+        failures.extend("reviewed dependency binding no longer occurs: " + s for s in stale)
+    # Resource suppliers of each board provider node (report-only: GKI built-in
+    # drivers are invisible here, so an uncovered supplier is a lead, not a verdict).
+    supplier_coverage, uncovered = [], set()
+    if dt_nodes is not None:
+        symbols = {k: v.rstrip(b"\0").decode() for k, v in dt_nodes.get("/__symbols__", {}).items()}
+
+        def covering(path):
+            comps = dt_nodes[path]["compatible"].rstrip(b"\0").decode(errors="replace").split("\0")
+            return sorted({n for n in chosen for c in comps
+                           if alias_matches(chosen[n]["aliases"], c) or b"\0" + c.encode() + b"\0" in images[n]})
+
+        for item in board:
+            path = symbols.get(item["label"])
+            if path not in dt_nodes:
+                continue
+            rows = []
+            for prop, supplier in resource_suppliers(dt_nodes, path):
+                ok = supplier in dt_nodes and "compatible" in dt_nodes[supplier]
+                mods = covering(supplier) if ok else []
+                rows.append({"property": prop, "supplier": supplier, "modules": mods})
+                if not mods:
+                    uncovered.add(supplier)
+            supplier_coverage.append({"label": item["label"], "suppliers": rows})
     return {
+        "supplier_coverage": supplier_coverage,
+        "suppliers_without_closure_module": sorted(uncovered),
         "passed": not failures,
         "failures": failures,
         "vermagic": vermagic,
@@ -218,14 +292,14 @@ def ci_validate(ci):
     paths = [a.relative_to(root).as_posix() for a in absolute]
     sys.path.insert(0, str(HERE))
     from fdt_evidence import parse as parse_fdt
-    dtb = ci.CI / "board-x652/x652-merged.check.dtb"
-    report = closure(root, paths, enabled_compatibles(parse_fdt(dtb.read_bytes())))
+    dt = parse_fdt((ci.CI / "board-x652/x652-merged.check.dtb").read_bytes())
+    report = closure(root, paths, enabled_compatibles(dt), dt_nodes=dt)
     report["root"] = str(root.relative_to(ci.WS.resolve())) if root.is_relative_to(ci.WS.resolve()) else str(root)
     ci.write_json(ci.META / "x652-module-closure.json", report)
     print(json.dumps({k: report.get(k) for k in ("passed", "failures", "root", "vermagic", "closure_size",
                                                  "extra_modules", "explicit_load_required",
                                                  "dependency_bindings", "unreviewed_dependency_bindings",
-                                                 "load_order")}, indent=1))
+                                                 "suppliers_without_closure_module", "load_order")}, indent=1))
     if not report["passed"]:
         raise RuntimeError("X652 module closure failed: " + "; ".join(report["failures"]))
     return report
@@ -246,8 +320,9 @@ def main():
     if args.dtb:
         sys.path.insert(0, str(HERE))
         from fdt_evidence import parse as parse_fdt
-        dt = enabled_compatibles(parse_fdt(Path(args.dtb).read_bytes()))
-    report = closure(Path(args.root), paths, dt)
+        nodes = parse_fdt(Path(args.dtb).read_bytes())
+        dt = enabled_compatibles(nodes)
+    report = closure(Path(args.root), paths, dt, dt_nodes=nodes if args.dtb else None)
     text = json.dumps(report, indent=2) + "\n"
     if args.out:
         Path(args.out).write_text(text)

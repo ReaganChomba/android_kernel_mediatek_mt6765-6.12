@@ -314,18 +314,54 @@ class ModuleClosureTest(unittest.TestCase):
             board = [{"label": "pio", "compatible": "mediatek,mt6765-pinctrl", "built": True},
                      {"label": "absent", "compatible": "mediatek,not-built-anywhere", "built": True}]
             dt = {"vendor,stray-ip": ["/soc/stray@0"], "mediatek,mt6765-pinctrl": ["/pinctrl"]}
-            report = mc.closure(root, ["p.ko"], dt, board)
+            report = mc.closure(root, ["p.ko"], dt, board, [])
             pio = [c for c in report["compatible_coverage"] if c["label"] == "pio"][0]
             self.assertEqual((pio["of_alias"], pio["embedded_in"]), (False, ["pinctrl_mt6765"]))
             self.assertEqual(report["explicit_load_required"], ["pinctrl_mt6765"])
             self.assertTrue(any("board node absent" in f for f in report["failures"]))
             self.assertEqual(report["unreviewed_dependency_bindings"], ["dep: /soc/stray@0 (vendor,stray-ip)"])
+            self.assertTrue(any("unreviewed board hardware: dep" in f for f in report["failures"]))
+            reviewed = [{"module": "dep", "compatible": "vendor,stray-ip", "nodes": ["/soc/stray@0"]}]
+            board.pop()
+            report = mc.closure(root, ["p.ko"], dt, board, reviewed)
+            self.assertTrue(report["passed"], report["failures"])
+            moved = [{"module": "dep", "compatible": "vendor,stray-ip", "nodes": ["/soc/other@1"]}]
+            report = mc.closure(root, ["p.ko"], dt, board, moved)
+            self.assertFalse(report["passed"])
+            stale = [{"module": "dep", "compatible": "vendor,gone", "nodes": ["/x"]}] + reviewed
+            report = mc.closure(root, ["p.ko"], dt, board, stale)
+            self.assertTrue(any("no longer occurs: dep (vendor,gone)" in f for f in report["failures"]))
+            board.append({"label": "absent", "compatible": "mediatek,not-built-anywhere", "built": True})
             board.pop()
             board.append({"label": "stray", "compatible": "vendor,stray-ip", "built": True})
-            report = mc.closure(root, ["p.ko"], dt, board)
+            report = mc.closure(root, ["p.ko"], dt, board, [])
             self.assertTrue(report["passed"], report["failures"])
             self.assertEqual(report["dependency_bindings"], {"dep": {"vendor,stray-ip": ["/soc/stray@0"]}})
             self.assertEqual(report["unreviewed_dependency_bindings"], [])
+            u = lambda *v: struct.pack(">%dI" % len(v), *v)
+            nodes = {"/": {}, "/__symbols__": {"pio": b"/pinctrl\0"},
+                     "/pinctrl": {"compatible": b"mediatek,mt6765-pinctrl\0", "clocks": u(0, 9)},
+                     "/ck": {"compatible": b"fixed-clock\0", "#clock-cells": u(0), "phandle": u(9)}}
+            report = mc.closure(root, ["p.ko"], dt, board, [], nodes)
+            self.assertEqual(report["supplier_coverage"][0]["suppliers"],
+                             [{"property": "clocks", "supplier": "/ck", "modules": []}])
+            self.assertEqual(report["suppliers_without_closure_module"], ["/ck"])
+            self.assertTrue(report["passed"], report["failures"])
+
+    def test_resource_suppliers_follow_cells_and_owners(self):
+        import module_closure as mc
+        u = lambda *v: struct.pack(">%dI" % len(v), *v)
+        nodes = {"/": {"compatible": b"soc\0"},
+                 "/ck": {"compatible": b"x,ck\0", "#clock-cells": u(1), "phandle": u(1)},
+                 "/pd": {"compatible": b"x,pd\0", "#power-domain-cells": u(0), "phandle": u(2)},
+                 "/pmic": {"compatible": b"x,pmic\0"},
+                 "/pmic/ldo": {"phandle": u(3)},
+                 "/pio": {"compatible": b"x,pio\0"},
+                 "/pio/grp": {"phandle": u(4)},
+                 "/dev": {"compatible": b"x,dev\0", "clocks": u(1, 7, 1, 8), "power-domains": u(2),
+                          "vmmc-supply": u(3), "pinctrl-0": u(4), "pinctrl-names": b"default\0"}}
+        self.assertEqual(mc.resource_suppliers(nodes, "/dev"),
+                         [("clocks", "/ck"), ("pinctrl-0", "/pio"), ("power-domains", "/pd"), ("vmmc-supply", "/pmic")])
 
     def test_enabled_compatibles_skips_disabled_nodes(self):
         import module_closure as mc
