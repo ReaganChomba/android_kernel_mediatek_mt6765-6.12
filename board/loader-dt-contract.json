@@ -68,5 +68,52 @@
   "notes": [
     "LK writes status as the four bytes 'okay' without a terminating NUL; the following FDT token starts with a zero byte, so Linux still reads 'okay'.",
     "LK adds 'skip_initramfs ro rootwait init=/init' to the command line; pinned ACK 6.12 has no skip_initramfs handler, so a boot image ramdisk is always unpacked."
-  ]
+  ],
+  "boot_image": {
+    "evidence": "lk.img app/mt_boot: mblock reservations at the header addresses with an ASSERT unless each lands exactly there (kernel 0x7800000 from kernel_addr, DTB 0x80000 at tags_addr, ramdisk 0x4000000 at ramdisk_addr); tags_addr 0x47880000 and ramdisk_addr 0x51b00000 compared with memory_layout constants; kernel address low 19 bits must be zero ('64 bit kernel can't boot at', then a busy loop); gunzip limit 0x7800000; merged DTB limit 0x80000; recovery_dtbo applied only when the partition name is 'recovery', otherwise the dtbo partition, and a failed ufdt_apply_overlay asserts. Other fields from the stock boot.img header (packaging_metadata.json). Stock reservation table from the live /memory mblock_info.",
+    "kernel_addr": 1073741824,
+    "kernel_addr_reason": "6.12 Image text_offset 0 needs a 2 MiB aligned start; the 0x7800000 LK kernel reservation must end at or below tags_addr; 0x40000000..0x40080000 is free in the stock LK reservation table",
+    "kernel_addr_align_lk": 524288,
+    "kernel_reserve_size": 125829120,
+    "decompress_max": 125829120,
+    "tags_addr": 1200095232,
+    "dtb_max": 524288,
+    "ramdisk_addr": 1370488832,
+    "ramdisk_max": 67108864,
+    "second_addr": 1089470464,
+    "page_size": 2048,
+    "os_version": 301990231,
+    "name": "CY-X652-H627-A",
+    "cmdline": "bootopt=64S3,32N2,64N2 buildvariant=user",
+    "partition_bytes": 33554432,
+    "image_max_bytes": 25886720,
+    "image_max_reason": "stock recovery AVB footer original_image_size; staying within it keeps every byte LK may read from the hashed range",
+    "dtbo_page_size": 2048,
+    "dtbo_version": 0,
+    "lk_reservations": [
+      {"name": "kernel_addr_mb", "start": "0x40080000", "end": "0x47880000"},
+      {"name": "dtb_kernel_addr_mb", "start": "0x47880000", "end": "0x47900000"},
+      {"name": "atf-reserved", "start": "0x47d80000", "end": "0x47dd0000"},
+      {"name": "pl-bootarg", "start": "0x47dd0000", "end": "0x47fd0000"},
+      {"name": "lk_addr_mb", "start": "0x48000000", "end": "0x48400000"},
+      {"name": "scratch_addr_mb", "start": "0x48b00000", "end": "0x50b00000"},
+      {"name": "ramdisk_addr_mb", "start": "0x51b00000", "end": "0x55b00000"},
+      {"name": "teei-reserved", "start": "0x70000000", "end": "0x71a40000"},
+      {"name": "SPM-reserved", "start": "0x77ff0000", "end": "0x78000000"},
+      {"name": "ccci", "start": "0x78000000", "end": "0x78170000"},
+      {"name": "ccci", "start": "0x7c000000", "end": "0x7d600000"},
+      {"name": "logo_db_addr_pa", "start": "0x7df40000", "end": "0x7ef40000"},
+      {"name": "framebuffer", "start": "0x7ef40000", "end": "0x7fef0000"},
+      {"name": "tkv", "start": "0x7fef8000", "end": "0x7ff00000"},
+      {"name": "SSPM-reserved", "start": "0x7ff00000", "end": "0x7ffc0000"},
+      {"name": "log_store", "start": "0x7ffc0000", "end": "0x80000000"},
+      {"name": "SCP-reserved", "start": "0x9f900000", "end": "0x9ff00000"},
+      {"name": "ccci", "start": "0xae000000", "end": "0xbe000000"},
+      {"name": "atf-ramdump-memory", "start": "0xbff70000", "end": "0xbfff0000"},
+      {"name": "dramc-rk0", "start": "0xbffff000", "end": "0xc0000000"},
+      {"name": "ram_console-reserved-memory", "start": "0x47c80000", "end": "0x47c90000"},
+      {"name": "pstore-reserved-memory", "start": "0x47c90000", "end": "0x47d70000"},
+      {"name": "minirdump-reserved-memory", "start": "0x47d70000", "end": "0x47d80000"}
+    ]
+  }
 }

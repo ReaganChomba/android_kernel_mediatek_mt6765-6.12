@@ -114,6 +114,10 @@ jobs:
       if: always() && inputs.build_mode == 'platform'
       continue-on-error: true
       run: python3 "$INTEGRATION/tools/ci.py" x652_module_closure
+    - name: Package the X652 6.12 recovery-format smoke-test image (artifact only, never flashed)
+      if: always() && inputs.build_mode == 'platform'
+      continue-on-error: true
+      run: python3 "$INTEGRATION/tools/ci.py" x652_package
     - name: Require both platform and reference-DT results
       if: always() && inputs.build_mode == 'platform'
       run: python3 "$INTEGRATION/tools/ci.py" platform_acceptance

@@ -177,3 +177,52 @@ muxes GPIO44 to function 1 (DSI_TE).
 This is not a deployable or hardware-accepted image. Open items (OTG_CTL and
 low-battery gating, USB device role, display TE mux, secure memory, CCCI) are
 listed in `base.json` and repeated in the report.
+
+## Smoke-test packaging (Stage B4a, artifact only)
+
+`tools/package_x652.py` (CI stage `x652_package`) builds
+`products/x652-boot/x652-612-smoke-recovery.img`, `x652-612-dtbo.img` and the
+ramdisk. The report is `metadata/x652-package.json`, always with
+`deployable: false`. Nothing in CI writes to a device.
+
+Why the recovery format: the stock LK applies the boot image's
+`recovery_dtbo` only when it boots the partition named `recovery`. For
+`boot` and for `fastboot boot` it applies the `dtbo` partition, which holds
+the stock 4.9 overlay. That overlay does not apply to the 6.12 base DTB
+(`fdtoverlay`: `FDT_ERR_NOTFOUND`), and LK asserts when `ufdt_apply_overlay`
+fails. The recovery image therefore carries the 6.12 overlay as its own DT
+table.
+
+What the gates recompute from the built bytes, against `boot_image` in
+`board/loader-dt-contract.json`:
+
+- **Kernel placement:** `kernel_addr` 0x40000000. The 6.12 Image has
+  `text_offset` 0, so it must start 2 MiB aligned. LK also requires 0x80000
+  alignment.
+- **LK windows:** LK's kernel reservation (0x7800000) ends at or below
+  `tags_addr`. The loaded Image fits inside that reservation.
+- **Fixed addresses and limits:** `tags_addr` and `ramdisk_addr` equal the LK
+  constants. The ramdisk is at most 64 MiB and the DTB at most 512 KiB.
+- **Reservations:** none of the three windows overlaps another stock LK
+  reservation (ATF, pl-bootarg, LK, scratch, pstore and the rest).
+- **Image size:** the image stays within the stock recovery AVB footer's
+  `original_image_size`, so the stock vbmeta blob past it is not overwritten.
+- **Ramdisk contents:** the ramdisk holds `/init` and exactly the staged
+  `modules.load` set.
+- **Module strip:** modules are stripped with the pinned
+  `llvm-objcopy --strip-debug`. Only `.debug_*` and `.rela.debug_*` sections
+  may disappear; per-module hashes before and after are recorded.
+
+The ramdisk `/init` is `platform/smoke/init.c`, built static with the pinned
+NDK r27c. It loads the modules in order, logs each result, deferred probes,
+`/proc/partitions` and `/proc/modules` to the kernel log, waits 20 s and
+restarts. It never writes to a block device. The kernel log lands in the
+pstore console region, which stock 4.9 reads back as `console-ramoops-2`.
+
+Not verified:
+
+- that DRAM keeps the region across this restart;
+- that the restart returns to the boot partition.
+
+Each device action needs its own authorization: backing up recovery,
+writing it, booting it and restoring it.

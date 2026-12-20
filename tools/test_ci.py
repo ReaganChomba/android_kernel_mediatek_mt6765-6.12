@@ -36,6 +36,9 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ci.platform_acceptance()
             ci.write_json(ci.META / "stage-x652_module_closure.json", {"exit_code": 0})
+            with self.assertRaises(RuntimeError):
+                ci.platform_acceptance()
+            ci.write_json(ci.META / "stage-x652_package.json", {"exit_code": 0})
             ci.platform_acceptance()
             self.assertTrue(json.loads((ci.META / "platform-gates.json").read_text())["passed"])
 
@@ -497,6 +500,113 @@ class ModuleClosureTest(unittest.TestCase):
         nodes = {"/a": {"compatible": b"x,one\0x,two\0"}, "/b": {"compatible": b"x,one\0", "status": b"disabled\0"},
                  "/c": {"status": b"okay\0"}}
         self.assertEqual(mc.enabled_compatibles(nodes), {"x,one": ["/a"], "x,two": ["/a"]})
+
+
+def _elf(sections):
+    """ELF64 LE object with the given (name, bytes) sections."""
+    shstr = b"\0" + b"".join(n.encode() + b"\0" for n, _ in sections) + b".shstrtab\0"
+    body, offsets = b"", []
+    for _, data in sections:
+        offsets.append(64 + len(body))
+        body += data
+    shstr_off = 64 + len(body)
+    shoff = shstr_off + len(shstr)
+    header = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+    header += struct.pack("<HHIQQQIHHHHHH", 1, 183, 1, 0, 0, shoff, 0, 64, 0, 0, 64, len(sections) + 2,
+                          len(sections) + 1)
+    table, name_at = bytes(64), 1
+    for (name, data), off in zip(sections, offsets):
+        table += struct.pack("<IIQQQQIIQQ", name_at, 1, 0, 0, off, len(data), 0, 0, 1, 0)
+        name_at += len(name) + 1
+    table += struct.pack("<IIQQQQIIQQ", name_at, 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0)
+    return header + body + shstr + table
+
+
+def _arm64_image_gz(text_offset=0, image_size=0x200000):
+    import gzip
+    head = struct.pack("<IIQQQQQQII", 0, 0, text_offset, image_size, 0b1010, 0, 0, 0, 0x644D5241, 0)
+    return gzip.compress(head + bytes(4096), mtime=0)
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self):
+        import package_x652
+        self.pk = package_x652
+
+    def test_boot_v1_layout_and_id_follow_mkbootimg(self):
+        pk = self.pk
+        image = pk.build_boot_v1(b"K" * 3000, b"R" * 5000, b"", b"D" * 100, kernel_addr=0x40000000,
+                                 ramdisk_addr=0x51b00000, second_addr=0x40f00000, tags_addr=0x47880000,
+                                 page_size=2048, os_version=301990231, name=b"CY-X652-H627-A", cmdline=b"x=1")
+        hdr, parts = pk.parse_boot_v1(image)
+        self.assertEqual(hdr["header_size"], 1648)
+        self.assertEqual(hdr["recovery_dtbo_offset"], 2048 * (1 + 2 + 3))
+        self.assertEqual(len(image), 2048 * 7)
+        self.assertEqual((parts["kernel"], parts["ramdisk"], parts["recovery_dtbo"]),
+                         (b"K" * 3000, b"R" * 5000, b"D" * 100))
+        sha = hashlib.sha1()
+        for blob in (b"K" * 3000, b"R" * 5000, b"", b"D" * 100):
+            sha.update(blob + struct.pack("<I", len(blob)))
+        self.assertEqual(hdr["id"][:20], sha.digest())
+
+    def test_dt_table_matches_stock_layout(self):
+        pk = self.pk
+        table = pk.build_dt_table([b"A" * 10, b"B" * 7])
+        self.assertEqual(struct.unpack_from(">8I", table), (0xD7B7AB1E, 32 + 64 + 17, 32, 32, 2, 32, 2048, 0))
+        meta, blobs = pk.parse_dt_table(table + b"trailing signature block")
+        self.assertEqual(blobs, [b"A" * 10, b"B" * 7])
+
+    def _package(self, temp, strip=None, kernel_addr=None):
+        import gzip
+        pk = self.pk
+        mods = Path(temp) / "mods"
+        mods.mkdir()
+        for name in ("a.ko", "b.ko"):
+            (mods / name).write_bytes(_elf([(".modinfo", b"name=x\0"), (".debug_info", b"\1" * 64),
+                                            (".rela.debug_info", b"\2" * 24), (".symtab", bytes(24))]))
+        (mods / "modules.load").write_text("a.ko\nb.ko\n")
+        contract = json.loads(pk.CONTRACT.read_text())
+        if kernel_addr is not None:
+            contract["boot_image"]["kernel_addr"] = kernel_addr
+        path = Path(temp) / "contract.json"
+        path.write_text(json.dumps(contract))
+        with patch.object(pk, "CONTRACT", path):
+            return pk.package(_arm64_image_gz(), b"\xd0\x0d\xfe\xed" + bytes(60), b"overlay", mods, b"\x7fELFinit",
+                              Path(temp) / "out", strip, lambda data: gzip.compress(data, mtime=0))
+
+    def test_package_passes_and_records_lk_placement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            report = self._package(temp)
+            self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual(report["kernel_load"], ["0x40000000", "0x40200000"])
+            self.assertEqual(report["lk_kernel_reservation"], ["0x40000000", "0x47800000"])
+            self.assertFalse(report["deployable"])
+            self.assertEqual(report["target_partition"], "recovery")
+            self.assertEqual(report["ramdisk_files"], 5 + 1 + 1 + 2)
+
+    def test_package_rejects_kernel_addr_not_2mib_aligned(self):
+        with tempfile.TemporaryDirectory() as temp:
+            report = self._package(temp, kernel_addr=0x40080000)
+            self.assertFalse(report["passed"])
+            self.assertTrue(any("2 MiB" in f for f in report["failures"]))
+
+    def test_strip_may_drop_only_debug_sections(self):
+        pk = self.pk
+
+        def strip_debug(name, data):
+            return _elf([(".modinfo", b"name=x\0"), (".symtab", bytes(24))])
+
+        def strip_too_much(name, data):
+            return _elf([(".symtab", bytes(24))])
+        with tempfile.TemporaryDirectory() as temp:
+            report = self._package(temp, strip_debug)
+            self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual(report["modules"]["per_module"]["a.ko"]["removed_sections"],
+                             [".debug_info", ".rela.debug_info"])
+        with tempfile.TemporaryDirectory() as temp:
+            report = self._package(temp, strip_too_much)
+            self.assertFalse(report["passed"])
+            self.assertTrue(any(".modinfo" in f for f in report["failures"]))
 
 
 if __name__ == "__main__":

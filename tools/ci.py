@@ -528,9 +528,14 @@ def x652_module_closure():
     module_closure.ci_validate(sys.modules[__name__])
 
 
+def x652_package():
+    import package_x652
+    package_x652.ci_validate(sys.modules[__name__])
+
+
 def platform_acceptance():
     checks = {}
-    for stage in ["stock_dt_preservation", "x652_board_dt", "compile_kernel", "x652_module_closure"]:
+    for stage in ["stock_dt_preservation", "x652_board_dt", "compile_kernel", "x652_module_closure", "x652_package"]:
         path = META / ("stage-" + stage + ".json")
         checks[stage] = path.is_file() and json.loads(path.read_text()).get("exit_code") == 0
     products = META / "platform-products.json"
@@ -538,6 +543,7 @@ def platform_acceptance():
     write_json(META / "platform-gates.json", {"passed": all(checks.values()), "checks": checks,
                "x652_board_dt_static_gates": checks["x652_board_dt"],
                "x652_module_closure": checks["x652_module_closure"],
+               "x652_package": checks["x652_package"],
                "deployable": False, "hardware_validated": False})
     if not all(checks.values()):
         raise RuntimeError("Platform phase requires every source/build gate: " + str(checks))
@@ -547,7 +553,7 @@ def collect():
     for name, step in json.loads(os.environ.get("STEP_OUTCOMES", "{}")).items():
         write_json(META / ("workflow-" + name + ".json"), {
             "outcome": step.get("outcome"), "conclusion": step.get("conclusion")})
-    for name in ["provision", "source_patch", "preflight", "stock_dt_preservation", "x652_board_dt", "analyze", "configuration", "compile_kernel", "x652_module_closure", "platform_acceptance"]:
+    for name in ["provision", "source_patch", "preflight", "stock_dt_preservation", "x652_board_dt", "analyze", "configuration", "compile_kernel", "x652_module_closure", "x652_package", "platform_acceptance"]:
         path = META / ("stage-" + name + ".json")
         if not path.exists():
             write_json(path, {"stage": name, "status": "not_reached", "exit_code": None})
@@ -581,7 +587,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("stage", choices=["provision", "source_patch", "preflight", "stock_dt_preservation",
                                          "x652_board_dt", "analyze",
-                                         "configuration", "compile_kernel", "x652_module_closure",
+                                         "configuration", "compile_kernel", "x652_module_closure", "x652_package",
                                          "platform_acceptance", "collect"])
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
