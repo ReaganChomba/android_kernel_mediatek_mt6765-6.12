@@ -2,10 +2,14 @@
 /*
  * X652 6.12 smoke-test /init. Not Android init and not deployable on its own.
  *
- * Loads the staged module closure in modules.load order, waits for deferred
- * probes, logs every result and the block devices to the kernel log, and then
- * restarts. The 6.12 kernel log is in the pstore console (0x47d1f000), which
- * the stock 4.9 kernel reads back as /sys/fs/pstore/console-ramoops-2.
+ * Loads the staged module closure in modules.load order, the watchdog
+ * driver first: LK leaves the RGU watchdog running (~32 s) and only mtk_wdt
+ * keeps it fed. Logs every result, deferred probes and the block devices to
+ * the kernel log (pstore console 0x47d1f000, read back by stock 4.9 as
+ * console-ramoops-2).
+ *
+ * If /init.chain exists (a recovery init added to a local test ramdisk), it is
+ * moved to /init and executed as PID 1. Otherwise the smoke init restarts.
  * It never writes to a block device.
  */
 #include <errno.h>
@@ -20,7 +24,11 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
-#define SETTLE_SECONDS 20
+#define SETTLE_SECONDS 8
+#define CHAIN_INIT "/init.chain"
+
+/* Loaded before everything else in modules.load. */
+static const char *const first[] = { "mtk_wdt.ko" };
 
 static int kmsg = -1;
 
@@ -69,14 +77,53 @@ static void dump(const char *path)
 	}
 }
 
+static int load_one(const char *name)
+{
+	char path[256];
+	int mod;
+	long ret;
+
+	snprintf(path, sizeof(path), "/lib/modules/%s", name);
+	mod = open(path, O_RDONLY | O_CLOEXEC);
+	if (mod < 0) {
+		say("open %s: %s\n", name, strerror(errno));
+		return -1;
+	}
+	ret = syscall(SYS_finit_module, mod, "", 0);
+	close(mod);
+	if (ret && errno != EEXIST) {
+		say("load %s: %s\n", name, strerror(errno));
+		return -1;
+	}
+	say("load %s: ok\n", name);
+	return 0;
+}
+
+static int is_first(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(first) / sizeof(first[0]); i++)
+		if (!strcmp(name, first[i]))
+			return 1;
+	return 0;
+}
+
 static void load_modules(void)
 {
-	char list[8192], path[256];
+	char list[8192];
 	int fd = open("/lib/modules/modules.load", O_RDONLY | O_CLOEXEC);
 	ssize_t len;
 	char *name, *save = NULL;
 	int loaded = 0, failed = 0;
+	size_t i;
 
+	for (i = 0; i < sizeof(first) / sizeof(first[0]); i++) {
+		if (load_one(first[i]))
+			failed++;
+		else
+			loaded++;
+	}
 	if (fd < 0) {
 		say("modules.load: %s\n", strerror(errno));
 		return;
@@ -87,27 +134,36 @@ static void load_modules(void)
 		return;
 	list[len] = '\0';
 	for (name = strtok_r(list, "\n", &save); name; name = strtok_r(NULL, "\n", &save)) {
-		int mod;
-		long ret;
-
-		snprintf(path, sizeof(path), "/lib/modules/%s", name);
-		mod = open(path, O_RDONLY | O_CLOEXEC);
-		if (mod < 0) {
-			say("open %s: %s\n", name, strerror(errno));
-			failed++;
+		if (is_first(name))
 			continue;
-		}
-		ret = syscall(SYS_finit_module, mod, "", 0);
-		close(mod);
-		if (ret && errno != EEXIST) {
-			say("load %s: %s\n", name, strerror(errno));
+		if (load_one(name))
 			failed++;
-		} else {
-			say("load %s: ok\n", name);
+		else
 			loaded++;
-		}
 	}
 	say("modules loaded %d, failed %d\n", loaded, failed);
+}
+
+static void chain(void)
+{
+	char *const argv[] = { "/init", NULL };
+	struct stat st;
+
+	if (stat(CHAIN_INIT, &st) || !S_ISREG(st.st_mode))
+		return;
+	say("handing over to %s as /init\n", CHAIN_INIT);
+	umount2("/sys/kernel/debug", MNT_DETACH);
+	umount2("/sys", MNT_DETACH);
+	umount2("/proc", MNT_DETACH);
+	if (rename("/init", "/init.smoke") || rename(CHAIN_INIT, "/init")) {
+		say("rename for chain failed: %s\n", strerror(errno));
+		return;
+	}
+	close(kmsg);
+	kmsg = -1;
+	umount2("/dev", MNT_DETACH);
+	execv("/init", argv);
+	/* exec failed: /dev is gone, so this cannot be logged; fall back to restart. */
 }
 
 int main(void)
@@ -130,7 +186,8 @@ int main(void)
 	dump("/sys/kernel/debug/devices_deferred");
 	dump("/proc/partitions");
 	dump("/proc/modules");
-	say("restarting into the stock boot partition\n");
+	chain();
+	say("restarting\n");
 	sync();
 	reboot(RB_AUTOBOOT);
 	for (;;)

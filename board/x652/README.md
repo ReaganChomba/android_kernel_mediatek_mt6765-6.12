@@ -214,9 +214,17 @@ What the gates recompute from the built bytes, against `boot_image` in
   may disappear; per-module hashes before and after are recorded.
 
 The ramdisk `/init` is `platform/smoke/init.c`, built static with the pinned
-NDK r27c. It loads the modules in order, logs each result, deferred probes,
-`/proc/partitions` and `/proc/modules` to the kernel log, waits 20 s and
-restarts. It never writes to a block device. The kernel log lands in the
+NDK r27c. It loads `mtk_wdt.ko` first, then the rest in order, logs each
+result, deferred probes, `/proc/partitions` and `/proc/modules` to the kernel
+log, waits 8 s and restarts. With `/init.chain` present (a recovery init in a
+local test ramdisk; never in this repository) it hands over to it instead.
+
+Watchdog: LK leaves the RGU watchdog running with interval 0xFFF (about 32 s).
+The first device test (2026-12-20) ended in a hardware watchdog reset about
+30 s after boot, so `mtk_wdt` (`toprgu@10007000`, `mediatek,mt6589-wdt`; the
+RGU MODE/LENGTH/RESTART/SWRST registers and keys equal the stock 4.9
+`mtk_wdt.h`) is now a provider. The node has no interrupts, so there is no
+pretimeout: hardware length 31 s, pinged by the watchdog core every 15.5 s. It never writes to a block device. The kernel log lands in the
 pstore console region, which stock 4.9 reads back as `console-ramoops-2`.
 
 Not verified:
