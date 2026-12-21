@@ -1,0 +1,10 @@
+/*
+ * X652 basic charging (platform/drivers/charger). The driver holds its own limits; the
+ * 4.9 values in this node (ichg, cv) are higher and not used yet.
+ */
+#include <dt-bindings/iio/mt635x-auxadc.h>
+
+&mt6357_charger {
+	io-channels = <&pmic_auxadc AUXADC_BATADC>;
+	io-channel-names = "vbat";
+};

@@ -224,7 +224,7 @@ def generate_base(dm):
         raise RuntimeError("Donor product tail changed; re-review dropped items")
     includes = "".join('#include "%s"\n' % name for name in spec["keep_includes"])
     layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
-                                                                "panel_layer", "keys_layer"))
+                                                                "panel_layer", "keys_layer", "charger_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -750,6 +750,24 @@ def gate_keys(merged):
             "keypad": {i: v for i, v in enumerate(u32s(kp.get("mediatek,hw-init-map", b""))) if v}}
 
 
+def gate_charger(merged):
+    """Charging needs a battery voltage and a temperature; a hot battery must switch the phone off."""
+    failures = []
+    _, node = merged.label("mt6357_charger")
+    _, adc = merged.label("pmic_auxadc")
+    if u32s(node.get("io-channels", b"")) != u32s(adc["phandle"]) + [0] or strings(node.get("io-channel-names", b"")) != ["vbat"]:
+        failures.append("charger does not read AUXADC_BATADC")
+    source = (SOURCE / "platform/drivers/charger/mt6357-charger-x652.c").read_text()
+    zone = re.search(r'thermal_zone_get_zone_by_name\("([^"]+)"\)', source).group(1)
+    policy = (SOURCE / "platform/drivers/charger/mt6357-charger-policy.h").read_text()
+    limit = int(re.search(r"#define CHG_MAX_MCELSIUS\s+(\d+)", policy).group(1))
+    trips = [(strings(t["type"])[0], u32s(t["temperature"])[0])
+             for t in merged.children("/thermal-zones/%s/trips" % zone).values()]
+    if not any(kind == "critical" and limit < value <= 60000 for kind, value in trips):
+        failures.append("%s has no shutdown above the charging limit: %s" % (zone, trips))
+    return {"passed": not failures, "failures": failures, "zone": zone, "trips": trips}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -858,6 +876,7 @@ def check(dm, out, cpp):
         "thermal": gate_thermal(merged),
         "panel": gate_panel(merged),
         "keys": gate_keys(merged),
+        "charger": gate_charger(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

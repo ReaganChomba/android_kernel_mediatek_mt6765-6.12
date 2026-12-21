@@ -820,5 +820,16 @@ class KeyTests(unittest.TestCase):
             self.assertFalse(gate(**change)["passed"], change)
 
 
+class ChargerTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("gcc"), "needs gcc")
+    def test_charging_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "policy"
+            subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-o", exe,
+                            Path(__file__).with_name("charger_policy_test.c")], check=True)
+            out = subprocess.run([exe], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

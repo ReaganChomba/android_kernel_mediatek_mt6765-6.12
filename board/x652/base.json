@@ -49,6 +49,7 @@
   "thermal_layer": "mt6765-x652-thermal.dtsi",
   "panel_layer": "mt6765-x652-panel.dtsi",
   "keys_layer": "mt6765-x652-keys.dtsi",
+  "charger_layer": "mt6765-x652-charger.dtsi",
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"

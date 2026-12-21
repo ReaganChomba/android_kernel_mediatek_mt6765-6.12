@@ -57,6 +57,16 @@
       "reason": "Own package, so that the donor keyboard package stays as it is."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/power/supply/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_charger.BUILD",
+      "copy_port": [
+        "platform/drivers/charger/mt6357-charger-x652.c",
+        "platform/drivers/charger/mt6357-charger-policy.h"
+      ],
+      "reason": "Own package, so that the donor power supply package stays as it is."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -263,6 +273,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/keyboard/mt6357-pwrkey-x652.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/power/supply/x652:mt6357-charger-x652.mgk_64_k612.6.12.user",
+      "out": "mt6357-charger-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/charger/mt6357-charger-x652.c"
       ]
     },
     {

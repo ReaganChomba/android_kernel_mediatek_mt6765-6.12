@@ -663,7 +663,7 @@ static void report_power(void)
 		while (iio && (f = readdir(iio)) && used < sizeof(line)) {
 			/* in_voltage<n>_<NAME>_input */
 			if (!strstr(f->d_name, "_BATADC_input") && !strstr(f->d_name, "_VCDT_input") &&
-			    !strstr(f->d_name, "_BAT_TEMP_input"))
+			    !strstr(f->d_name, "_BAT_TEMP_input") && !strstr(f->d_name, "_ISENSE_input"))
 				continue;
 			snprintf(path, sizeof(path), "/sys/bus/iio/devices/%.200s/%.200s", e->d_name, f->d_name);
 			used += snprintf(line + used, sizeof(line) - used, " %.40s=%s", f->d_name,
@@ -675,6 +675,9 @@ static void report_power(void)
 	if (dir)
 		closedir(dir);
 	say("  battery mV:%s\n", *line ? line : " no PMIC ADC");
+	say("  charging: %s, health %s\n",
+	    get("/sys/class/power_supply/battery/status", type, sizeof(type)),
+	    get("/sys/class/power_supply/battery/health", value, sizeof(value)));
 }
 
 /* Character device node for a sysfs "dev" file; -1 if the device is absent. */

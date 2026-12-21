@@ -316,6 +316,32 @@ Two kernel warnings on every boot are gone: the USB controller driver turned off
 a supply it had never turned on (a dummy regulator on X652), and created
 `/proc/mtk_usb` a second time.
 
+## Stage B10: basic charging
+
+`platform/drivers/charger/` (new) drives the MT6357's own linear charger. X652
+has no separate charger chip, and the donor only has the algorithm above it.
+
+What LK leaves behind (device run 11): charger switched on at the 200 mA
+setting, charging watchdog off, battery cut-off at 4.5 V. 4.9 uses 4.45 V and
+the watchdog.
+
+| | 4.9, USB port | This driver |
+|---|---|---|
+| Current setting | 450 mA | 450 mA, for every charger |
+| Charge voltage | 4.40 V | 4.20 V |
+| Battery temperature | 1 to 55 degrees C | 5 to 45 degrees C |
+| Battery / input cut-off | 4.45 V / 7 V | the same |
+| Charging watchdog | on | on, fed only after a complete check |
+| Total time | 12 hours | 12 hours, and 2 hours near the charge voltage |
+
+The lower voltage is deliberate: without a charge current reading nothing tells
+a full battery from a filling one. So the battery stops at roughly 80 percent,
+and one that 4.9 filled above 4.23 V shows "Full" and is not charged. The rules
+are in `mt6357-charger-policy.h`; `tools/charger_policy_test.c` runs them on a PC.
+
+Not included: charger type detection, fast and dual charging, fuel gauge and
+battery percentage. The battery zone now switches the phone off at 60 degrees C.
+
 ## The boot loader's watchdog
 
 LK leaves the hardware watchdog running with about 5 seconds left when the
