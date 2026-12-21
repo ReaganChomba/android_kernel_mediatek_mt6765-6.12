@@ -12,6 +12,8 @@
  * The kernel log is offered on a USB serial port. CPUs left offline by maxcpus=
  * are started once the clock driver is loaded: MT6765 needs its PLL and SCP
  * clock setup first, and on GKI that is a module.
+ * This needs kvm-arm.mode=none: pKVM refuses CPUs that were not online when it
+ * started (PSCI CPU_ON returns -2, device run 7).
  *
  * A local test ramdisk can add two things. With SHELL there is a root shell on
  * a second USB serial port, and the report runs up to SHELL_SECONDS (touch
@@ -662,6 +664,12 @@ int main(void)
 	mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11));
+	/* bionic programs abort without urandom until the kernel's generator is seeded */
+	mknod("/dev/null", S_IFCHR | 0666, makedev(1, 3));
+	mknod("/dev/zero", S_IFCHR | 0666, makedev(1, 5));
+	mknod("/dev/random", S_IFCHR | 0666, makedev(1, 8));
+	mknod("/dev/urandom", S_IFCHR | 0666, makedev(1, 9));
+	mknod("/dev/tty", S_IFCHR | 0666, makedev(5, 0));
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	/* By default the kernel drops most /dev/kmsg lines from userspace (10 per 5 s). */
 	if (put("/proc/sys/kernel/printk_devkmsg", "on\n"))	/* the newline is required */
