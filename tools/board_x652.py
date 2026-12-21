@@ -514,7 +514,13 @@ def gate_msdc0(merged):
     _, mmc0 = merged.label("mmc0")
     if u32s(mmc0.get("hs400-ds-delay", b"")) != [spec["hs400-ds-delay"]]:
         failures.append("mmc0 hs400-ds-delay is not %#x" % spec["hs400-ds-delay"])
+    failures += ["mmc0 has %s, which X652 4.9 does not use" % k for k in spec["forbidden_properties"] if k in mmc0]
+    for label in load("base.json")["disabled_nodes_like_stock"]:
+        if merged.label(label)[1].get("status", b"").rstrip(b"\0") != b"disabled":
+            failures.append("%s is not disabled as in X652 4.9" % label)
     group_of = {pin: name for name, pins in spec["groups"].items() for pin in pins}
+    if sorted(spec["signals"].values()) != sorted(group_of):
+        failures.append("msdc0 signal map and pad groups name different pins")
     for label, expected in spec["states"].items():
         path, _ = merged.label(label)
         seen = {}
@@ -524,6 +530,9 @@ def gate_msdc0(merged):
             bias = [(k, u32s(props[k])[0] if props[k] else 1) for k in ("bias-pull-up", "bias-pull-down") if k in props]
             drive = u32s(props["drive-strength"])[0] if "drive-strength" in props else None
             for value in u32s(props["pinmux"]):
+                if value & 0xFF != spec["pin_function"]:
+                    failures.append("%s GPIO%d uses function %d, X652 eMMC is routed on function %d"
+                                    % (label, value >> 8, value & 0xFF, spec["pin_function"]))
                 seen[value >> 8] = [bias[0][0], bias[0][1], drive] if len(bias) == 1 else ["?", bias, drive]
         for pin, group in group_of.items():
             if seen.get(pin) != expected[group]:

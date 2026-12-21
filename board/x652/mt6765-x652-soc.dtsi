@@ -21,28 +21,52 @@
  * DLY3=20. The 6.12 MT6765 host has no HS400 tuning and writes this fixed
  * value to EMMC50_PAD_DS_TUNE (same field layout as 4.9 TOP_EMMC50_PAD_DS_TUNE):
  * DLY_SEL(16)=1 | DLY1(14:10)=12 | DLY2(9:5)=0 | DLY3(4:0)=20.
+ * The X652 has no cap-mmc-hw-reset in 4.9; without it the 6.12 host also never
+ * programs the persistent EXT_CSD RST_n_FUNCTION byte.
  */
 &mmc0 {
 	hs400-ds-delay = <0x13014>;
+	/delete-property/ cap-mmc-hw-reset;
 };
 
 /*
- * msdc0 pad drive and pulls from X652 4.9: msdc0@default/@hs200/@hs400
- * drive-strength and msdc_pin_config_by_id(). The 4.9 MSDC0_GPIO_DRV,
- * PUPD, R0 and R1 fields are the same IOCFG_LT bits that the 6.12 pin table
- * uses for GPIO122..133, and 6.12 MT6765 writes drive-strength raw.
+ * msdc0 pads. Signal routing: 4.9 msdc_set_pin_mode() selects function 2 when
+ * the GPIO trap (0x100056f0 bits 14:13) is zero and function 1 otherwise. A
+ * live X652 reads back function 2 on GPIO122..133. CMD and CLK use the same
+ * pads in both routes but DAT0 moves from GPIO123 to GPIO129, so function 1
+ * answers commands and loses all data. The 6.12 driver only picks function 2
+ * from "msdc_gpio=2" in bootargs, which the X652 LK never passes, so the
+ * default states are routed here.
+ *
+ * Drive and pulls from X652 4.9: msdc0@default/@hs200/@hs400 drive-strength
+ * and msdc_pin_config_by_id(). The 4.9 MSDC0_GPIO_DRV, PUPD, R0 and R1 fields
+ * are the same IOCFG_LT bits that the 6.12 pin table uses for GPIO122..133,
+ * and 6.12 MT6765 writes drive-strength raw. They belong to the pad, not to
+ * the selected function.
  */
 &mmc0_pins_default {
 	pins_cmd_dat {
+		pinmux = <PINMUX_GPIO129__FUNC_MSDC0_DAT0>,
+			 <PINMUX_GPIO127__FUNC_MSDC0_DAT1>,
+			 <PINMUX_GPIO126__FUNC_MSDC0_DAT2>,
+			 <PINMUX_GPIO132__FUNC_AUX2_MSDC0_DAT3>,
+			 <PINMUX_GPIO123__FUNC_MSDC0_DAT4>,
+			 <PINMUX_GPIO125__FUNC_MSDC0_DAT5>,
+			 <PINMUX_GPIO128__FUNC_MSDC0_DAT6>,
+			 <PINMUX_GPIO130__FUNC_AUX2_MSDC0_DAT7>,
+			 <PINMUX_GPIO122__FUNC_AUX2_MSDC0_CMD>;
 		drive-strength = <3>;
 	};
 	pins_clk {
+		pinmux = <PINMUX_GPIO124__FUNC_AUX2_MSDC0_CLK>;
 		drive-strength = <3>;
 	};
 	pins_ds {
+		pinmux = <PINMUX_GPIO131__FUNC_AUX2_MSDC0_DSL>;
 		drive-strength = <3>;
 	};
 	pins_rst {
+		pinmux = <PINMUX_GPIO133__FUNC_AUX2_MSDC0_RSTB>;
 		drive-strength = <3>;
 	};
 };
@@ -51,25 +75,32 @@
 	/* 4.9 HS200/HS400 drive: CMD 3, DAT 4, so CMD and DAT are split. */
 	/delete-node/ pins_cmd_dat;
 	pins_cmd {
-		pinmux = <PINMUX_GPIO122__FUNC_AUX1_MSDC0_CMD>;
+		pinmux = <PINMUX_GPIO122__FUNC_AUX2_MSDC0_CMD>;
 		input-enable;
 		drive-strength = <3>;
 		bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 	};
 	pins_dat {
-		pinmux = <PINMUX_GPIO123__FUNC_MSDC0_DAT0>,
-			 <PINMUX_GPIO128__FUNC_MSDC0_DAT1>,
-			 <PINMUX_GPIO125__FUNC_MSDC0_DAT2>,
-			 <PINMUX_GPIO132__FUNC_AUX1_MSDC0_DAT3>,
-			 <PINMUX_GPIO126__FUNC_MSDC0_DAT4>,
-			 <PINMUX_GPIO129__FUNC_MSDC0_DAT5>,
-			 <PINMUX_GPIO127__FUNC_MSDC0_DAT6>,
-			 <PINMUX_GPIO130__FUNC_AUX1_MSDC0_DAT7>;
+		pinmux = <PINMUX_GPIO129__FUNC_MSDC0_DAT0>,
+			 <PINMUX_GPIO127__FUNC_MSDC0_DAT1>,
+			 <PINMUX_GPIO126__FUNC_MSDC0_DAT2>,
+			 <PINMUX_GPIO132__FUNC_AUX2_MSDC0_DAT3>,
+			 <PINMUX_GPIO123__FUNC_MSDC0_DAT4>,
+			 <PINMUX_GPIO125__FUNC_MSDC0_DAT5>,
+			 <PINMUX_GPIO128__FUNC_MSDC0_DAT6>,
+			 <PINMUX_GPIO130__FUNC_AUX2_MSDC0_DAT7>;
 		input-enable;
 		drive-strength = <4>;
 		bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 	};
+	pins_clk {
+		pinmux = <PINMUX_GPIO124__FUNC_AUX2_MSDC0_CLK>;
+	};
+	pins_ds {
+		pinmux = <PINMUX_GPIO131__FUNC_AUX2_MSDC0_DSL>;
+	};
 	pins_rst {
+		pinmux = <PINMUX_GPIO133__FUNC_AUX2_MSDC0_RSTB>;
 		drive-strength = <3>;
 		/* 4.9 keeps the RSTB pull-up during operation (donor: none). */
 		bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
@@ -77,10 +108,40 @@
 };
 
 &mmc0_pins_pull_down {
+	pins_cmd_dat {
+		pinmux = <PINMUX_GPIO129__FUNC_MSDC0_DAT0>,
+			 <PINMUX_GPIO127__FUNC_MSDC0_DAT1>,
+			 <PINMUX_GPIO126__FUNC_MSDC0_DAT2>,
+			 <PINMUX_GPIO132__FUNC_AUX2_MSDC0_DAT3>,
+			 <PINMUX_GPIO123__FUNC_MSDC0_DAT4>,
+			 <PINMUX_GPIO125__FUNC_MSDC0_DAT5>,
+			 <PINMUX_GPIO128__FUNC_MSDC0_DAT6>,
+			 <PINMUX_GPIO130__FUNC_AUX2_MSDC0_DAT7>,
+			 <PINMUX_GPIO122__FUNC_AUX2_MSDC0_CMD>;
+	};
+	pins_clk {
+		pinmux = <PINMUX_GPIO124__FUNC_AUX2_MSDC0_CLK>;
+	};
+	pins_ds {
+		pinmux = <PINMUX_GPIO131__FUNC_AUX2_MSDC0_DSL>;
+	};
 	pins_rst {
+		pinmux = <PINMUX_GPIO133__FUNC_AUX2_MSDC0_RSTB>;
 		/* 4.9 MSDC_PIN_PULL_DOWN: RSTB pull-up with R1R0 = 10. */
 		bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
 	};
+};
+
+/*
+ * Unused MSDC2/3 are disabled in X652 4.9. The donor leaves them enabled and
+ * gives both the address 0x11250000 (duplicate platform device name).
+ */
+&msdc2 {
+	status = "disabled";
+};
+
+&msdc3 {
+	status = "disabled";
 };
 
 &reserved_memory {

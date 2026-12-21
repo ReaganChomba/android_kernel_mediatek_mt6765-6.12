@@ -5,76 +5,130 @@
  * Loads the staged module closure in modules.load order, the watchdog
  * driver first: LK leaves the RGU watchdog running (~32 s) and only mtk_wdt
  * keeps it fed. Logs every result, deferred probes and the block devices to
- * the kernel log (pstore console 0x47d1f000, read back by stock 4.9 as
- * console-ramoops-2).
+ * the kernel log. Bulk data goes in at debug level, so a console shows only
+ * the first errors and a short repeating report: online CPUs, the busiest
+ * interrupts, and an eMMC read check.
  *
  * If /init.chain exists (a recovery init added to a local test ramdisk), it is
- * moved to /init and executed as PID 1. Otherwise the smoke init restarts.
- * It never writes to a block device.
+ * moved to /init and executed as PID 1. Otherwise the smoke init reports for
+ * REPORT_SECONDS, offers the kernel log on a USB serial gadget, and restarts.
+ * It opens block devices read-only, mounts none and never writes to one.
  */
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SETTLE_SECONDS 8
 #define CHAIN_INIT "/init.chain"
+#define REPORT_SECONDS 300
+#define REPORT_PERIOD 15
+#define USB_AT_SECONDS 45
+#define MAX_IRQS 512
+#define MAX_CPUS 8
+#define GADGET "/sys/kernel/config/usb_gadget/x652"
 
 /* Loaded before everything else in modules.load. */
 static const char *const first[] = { "mtk_wdt.ko" };
 
 static int kmsg = -1;
 
-__attribute__((format(printf, 1, 2)))
-static void say(const char *fmt, ...)
+static void vlog(int level, const char *fmt, va_list ap)
 {
 	char line[512];
-	int n = snprintf(line, sizeof(line), "<3>x652-smoke: ");
-	va_list ap;
+	int n = snprintf(line, sizeof(line), "<%d>x652-smoke: ", level);
 
-	va_start(ap, fmt);
 	n += vsnprintf(line + n, sizeof(line) - n, fmt, ap);
-	va_end(ap);
 	if (n >= (int)sizeof(line))
 		n = sizeof(line) - 1;
 	if (kmsg >= 0)
 		(void)!write(kmsg, line, n);
 }
 
-static void dump(const char *path)
+/* Shown on a console. */
+__attribute__((format(printf, 1, 2)))
+static void say(const char *fmt, ...)
 {
-	char buf[4096];
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	ssize_t len;
-	char *start, *end;
+	va_list ap;
 
-	if (fd < 0) {
+	va_start(ap, fmt);
+	vlog(3, fmt, ap);
+	va_end(ap);
+}
+
+/* Kept in the kernel log only. */
+__attribute__((format(printf, 1, 2)))
+static void note(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vlog(7, fmt, ap);
+	va_end(ap);
+}
+
+static int put(const char *path, const char *value)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	ssize_t len = strlen(value), done;
+
+	if (fd < 0)
+		return -errno;
+	done = write(fd, value, len);
+	done = done == len ? 0 : done < 0 ? -errno : -EIO;
+	close(fd);
+	return done;
+}
+
+/* First line of a small file, without the newline; "" if unreadable. */
+static const char *get(const char *path, char *buf, size_t size)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t len = fd < 0 ? -1 : read(fd, buf, size - 1);
+
+	if (fd >= 0)
+		close(fd);
+	buf[len > 0 ? len : 0] = '\0';
+	buf[strcspn(buf, "\n")] = '\0';
+	return buf;
+}
+
+/* Whole file, to EOF, into the kernel log. filter: only lines containing it. */
+static void dump(const char *path, const char *filter)
+{
+	FILE *f = fopen(path, "re");
+	char *line = NULL;
+	size_t size = 0;
+	int lines = 0;
+
+	if (!f) {
 		say("%s: %s\n", path, strerror(errno));
 		return;
 	}
-	len = read(fd, buf, sizeof(buf) - 1);
-	close(fd);
-	if (len <= 0) {
-		say("%s: empty\n", path);
-		return;
-	}
-	buf[len] = '\0';
-	for (start = buf; *start; start = end + 1) {
-		end = strchr(start, '\n');
-		if (!end) {
-			say("%s: %s\n", path, start);
-			break;
+	while (getline(&line, &size, f) > 0) {
+		line[strcspn(line, "\n")] = '\0';
+		if (!filter || strstr(line, filter)) {
+			note("%s: %s\n", path, line);
+			lines++;
 		}
-		*end = '\0';
-		say("%s: %s\n", path, start);
 	}
+	if (!lines)
+		note("%s: empty\n", path);
+	free(line);
+	fclose(f);
 }
 
 static int load_one(const char *name)
@@ -95,7 +149,7 @@ static int load_one(const char *name)
 		say("load %s: %s\n", name, strerror(errno));
 		return -1;
 	}
-	say("load %s: ok\n", name);
+	note("load %s: ok\n", name);
 	return 0;
 }
 
@@ -166,6 +220,284 @@ static void chain(void)
 	/* exec failed: /dev is gone, so this cannot be logged; fall back to restart. */
 }
 
+struct irqs {
+	int n;
+	struct {
+		char name[72];
+		unsigned long cpu0, total;
+	} line[MAX_IRQS];
+};
+
+static void read_irqs(struct irqs *s)
+{
+	FILE *f = fopen("/proc/interrupts", "re");
+	char *line = NULL;
+	size_t size = 0;
+	int cpus = 0;
+
+	s->n = 0;
+	if (!f)
+		return;
+	if (getline(&line, &size, f) > 0) {
+		char *p = line;
+
+		while ((p = strstr(p, "CPU"))) {
+			cpus++;
+			p += 3;
+		}
+	}
+	while (s->n < MAX_IRQS && getline(&line, &size, f) > 0) {
+		char *p = strchr(line, ':'), *id = line, *end;
+		size_t used;
+		int i;
+
+		if (!p)
+			continue;
+		*p++ = '\0';
+		while (*id == ' ')
+			id++;
+		s->line[s->n].cpu0 = s->line[s->n].total = 0;
+		for (i = 0; i < cpus; i++) {
+			unsigned long v = strtoul(p, &end, 10);
+
+			if (end == p)
+				break;
+			if (!i)
+				s->line[s->n].cpu0 = v;
+			s->line[s->n].total += v;
+			p = end;
+		}
+		used = snprintf(s->line[s->n].name, sizeof(s->line[0].name), "%s", id);
+		for (; *p && *p != '\n' && used < sizeof(s->line[0].name) - 1; p++) {
+			if (isspace((unsigned char)*p) && (isspace((unsigned char)p[1]) || !p[1] || p[1] == '\n'))
+				continue;
+			s->line[s->n].name[used++] = isspace((unsigned char)*p) ? ' ' : *p;
+		}
+		s->line[s->n].name[used < sizeof(s->line[0].name) ? used : sizeof(s->line[0].name) - 1] = '\0';
+		s->n++;
+	}
+	free(line);
+	fclose(f);
+}
+
+/* The busiest interrupts over one second. A storm shows here by name. */
+static void report_irqs(int top)
+{
+	static struct irqs a, b;
+	unsigned long d0[MAX_IRQS], d[MAX_IRQS];
+	int i, j, k;
+
+	read_irqs(&a);
+	sleep(1);
+	read_irqs(&b);
+	for (i = 0; i < b.n; i++) {
+		d0[i] = b.line[i].cpu0;
+		d[i] = b.line[i].total;
+		for (j = 0; j < a.n; j++)
+			if (!strcmp(a.line[j].name, b.line[i].name)) {
+				d0[i] -= a.line[j].cpu0;
+				d[i] -= a.line[j].total;
+				break;
+			}
+	}
+	for (k = 0; k < top; k++) {
+		int best = -1;
+
+		for (i = 0; i < b.n; i++)
+			if (d[i] && (best < 0 || d[i] > d[best]))
+				best = i;
+		if (best < 0)
+			break;
+		say("  irq/s %7lu cpu0 %7lu  %s\n", d[best], d0[best], b.line[best].name);
+		d[best] = 0;
+	}
+}
+
+static int block_node(const char *name, char *path, size_t size)
+{
+	char sys[128], dev[32];
+	unsigned int major, minor;
+
+	snprintf(sys, sizeof(sys), "/sys/class/block/%s/dev", name);
+	if (sscanf(get(sys, dev, sizeof(dev)), "%u:%u", &major, &minor) != 2)
+		return -1;
+	snprintf(path, size, "/dev/%s", name);
+	if (mknod(path, S_IFBLK | 0400, makedev(major, minor)) && errno != EEXIST)
+		return -1;
+	return 0;
+}
+
+/* Read the start of "boot": a correct magic proves real data, not only commands. */
+static void check_emmc(void)
+{
+	static char buf[1 << 20];
+	struct timespec t0, t1;
+	char sys[300], value[64], path[64], part[32] = "";
+	struct dirent *e;
+	DIR *dir = opendir("/sys/class/block");
+	int parts = 0, fd, i;
+	long ms;
+
+	while (dir && (e = readdir(dir))) {
+		FILE *f;
+
+		if (strncmp(e->d_name, "mmcblk0p", 8))
+			continue;
+		parts++;
+		snprintf(sys, sizeof(sys), "/sys/class/block/%s/uevent", e->d_name);
+		f = fopen(sys, "re");
+		while (f && fgets(value, sizeof(value), f))
+			if (!strcmp(value, "PARTNAME=boot\n"))
+				snprintf(part, sizeof(part), "%.31s", e->d_name);
+		if (f)
+			fclose(f);
+	}
+	if (dir)
+		closedir(dir);
+	say("  eMMC: %s sectors, %d partitions, boot=%s\n",
+	    get("/sys/class/block/mmcblk0/size", value, sizeof(value)), parts, part);
+	if (!part[0] || block_node(part, path, sizeof(path)))
+		return;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		say("  eMMC: open boot: %s\n", strerror(errno));
+		return;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (i = 0; i < 16; i++) {
+		ssize_t len = read(fd, buf, sizeof(buf));
+
+		if (len != (ssize_t)sizeof(buf)) {
+			say("  eMMC: read failed at %d MiB: %s\n", i, len < 0 ? strerror(errno) : "short");
+			close(fd);
+			return;
+		}
+		if (!i)
+			say("  eMMC: boot magic %s\n", memcmp(buf, "ANDROID!", 8) ? "WRONG" : "ok");
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	close(fd);
+	ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+	say("  eMMC: read 16 MiB ok in %ld ms\n", ms);
+}
+
+/* Run fn in a child, so that a blocked device cannot stop the report. */
+static pid_t start(void (*fn)(void))
+{
+	pid_t pid = fork();
+
+	if (!pid) {
+		fn();
+		_exit(0);
+	}
+	return pid;
+}
+
+/* Copy the kernel log, from its start, to the USB serial port. */
+static void usb_log(void)
+{
+	char value[64], udc[64] = "", path[256], rec[8192];
+	unsigned int major, minor;
+	struct termios tio;
+	struct dirent *e;
+	DIR *dir;
+	int err = 0, tty, log;
+
+	mount("configfs", "/sys/kernel/config", "configfs", 0, NULL);
+	mkdir("/sys/kernel/config/usb_gadget", 0755);
+	if (mkdir(GADGET, 0755) && errno != EEXIST) {
+		say("  usb: gadget: %s\n", strerror(errno));
+		return;
+	}
+	err |= put(GADGET "/idVendor", "0x1d6b");
+	err |= put(GADGET "/idProduct", "0x0104");
+	err |= put(GADGET "/bDeviceClass", "0xef");
+	err |= put(GADGET "/bDeviceSubClass", "0x02");
+	err |= put(GADGET "/bDeviceProtocol", "0x01");
+	mkdir(GADGET "/strings/0x409", 0755);
+	err |= put(GADGET "/strings/0x409/product", "X652 6.12 smoke log");
+	err |= put(GADGET "/strings/0x409/manufacturer", "x652");
+	mkdir(GADGET "/configs/c.1", 0755);
+	mkdir(GADGET "/functions/acm.usb0", 0755);
+	if (symlink(GADGET "/functions/acm.usb0", GADGET "/configs/c.1/acm.usb0") && errno != EEXIST)
+		err = -errno;
+	dir = opendir("/sys/class/udc");
+	while (dir && (e = readdir(dir)))
+		if (e->d_name[0] != '.')
+			snprintf(udc, sizeof(udc), "%.63s", e->d_name);
+	if (dir)
+		closedir(dir);
+	if (err || !udc[0]) {
+		say("  usb: setup error %d, udc \"%s\"\n", err, udc);
+		return;
+	}
+	err = put(GADGET "/UDC", udc);
+	/* Device role: the 6.12 musb starts with no role. 3 = device, never host. */
+	snprintf(path, sizeof(path), "/sys/class/udc/%s/device/cmode", udc);
+	say("  usb: bind %s %d, device role %d\n", udc, err, put(path, "3"));
+	if (sscanf(get("/sys/class/tty/ttyGS0/dev", value, sizeof(value)), "%u:%u", &major, &minor) != 2)
+		return;
+	mknod("/dev/ttyGS0", S_IFCHR | 0600, makedev(major, minor));
+	mknod("/dev/kmsg.r", S_IFCHR | 0400, makedev(1, 11));
+	tty = open("/dev/ttyGS0", O_RDWR | O_NOCTTY | O_CLOEXEC);
+	log = open("/dev/kmsg.r", O_RDONLY | O_CLOEXEC);
+	if (tty < 0 || log < 0 || tcgetattr(tty, &tio)) {
+		say("  usb: serial: %s\n", strerror(errno));
+		return;
+	}
+	cfmakeraw(&tio);
+	tcsetattr(tty, TCSANOW, &tio);
+	/* The host sends one byte when it is ready, so that nothing is lost. */
+	while (read(tty, value, 1) != 1)
+		sleep(1);
+	for (;;) {
+		ssize_t len = read(log, rec, sizeof(rec)), at = 0;
+
+		if (len < 0 && (errno == EPIPE || errno == EINTR))
+			continue;	/* overwritten records: go on with the next one */
+		if (len <= 0)
+			return;
+		while (at < len) {
+			ssize_t done = write(tty, rec + at, len - at);
+
+			if (done <= 0)
+				sleep(1);
+			else
+				at += done;
+		}
+	}
+}
+
+static void report(void)
+{
+	char online[32], udc[32] = "", path[96];
+	struct timespec t0, now;
+	pid_t emmc = -1, usb = -1;
+	int n = 0;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	do {
+		say("=== report %d: cpus online %s ===\n", ++n,
+		    get("/sys/devices/system/cpu/online", online, sizeof(online)));
+		report_irqs(6);
+		if (emmc > 0 && !waitpid(emmc, NULL, WNOHANG))
+			say("  eMMC: check still blocked\n");
+		else
+			emmc = start(check_emmc);
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (usb < 0 && now.tv_sec - t0.tv_sec >= USB_AT_SECONDS)
+			usb = start(usb_log);
+		if (usb > 0) {
+			snprintf(path, sizeof(path), "/sys/class/udc/musb-hdrc/state");
+			say("  usb: state %s\n", get(path, udc, sizeof(udc)));
+		}
+		sleep(REPORT_PERIOD - 1);
+		if (n == 1)
+			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
+		clock_gettime(CLOCK_MONOTONIC, &now);
+	} while (now.tv_sec - t0.tv_sec < REPORT_SECONDS);
+}
+
 int main(void)
 {
 	mkdir("/dev", 0755);
@@ -176,19 +508,22 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11));
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	/* By default the kernel drops most /dev/kmsg lines from userspace (10 per 5 s). */
+	put("/proc/sys/kernel/printk_devkmsg", "on");
 
 	say("start\n");
-	dump("/proc/cmdline");
 	load_modules();
 	say("waiting %d s for deferred probes\n", SETTLE_SECONDS);
 	sleep(SETTLE_SECONDS);
 	mount("debugfs", "/sys/kernel/debug", "debugfs", 0, NULL);
-	dump("/sys/kernel/debug/devices_deferred");
-	dump("/proc/partitions");
-	dump("/proc/modules");
+	dump("/sys/kernel/debug/devices_deferred", NULL);
+	dump("/proc/partitions", NULL);
+	dump("/proc/modules", NULL);
+	dump("/sys/kernel/debug/pinctrl/1000b000.pinctrl/pinmux-pins", "mmc");
+	dump("/sys/kernel/debug/mmc0/ios", NULL);
 	chain();
+	report();
 	say("restarting\n");
-	sync();
 	reboot(RB_AUTOBOOT);
 	for (;;)
 		pause();

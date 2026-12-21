@@ -609,5 +609,42 @@ class PackageTest(unittest.TestCase):
             self.assertTrue(any(".modinfo" in f for f in report["failures"]))
 
 
+class Msdc0RouteTests(unittest.TestCase):
+    """X652 eMMC is on pin function 2; function 1 answers commands but loses data (device run 5)."""
+
+    class Merged:
+        def __init__(self, function, extra=None):
+            import board_x652
+            be = lambda *v: b"".join(x.to_bytes(4, "big") for x in v)
+            spec = board_x652.load("base.json")["msdc0_electrical"]
+            self.nodes = {"mmc0": {"hs400-ds-delay": be(spec["hs400-ds-delay"]), **(extra or {})},
+                          "msdc2": {"status": b"disabled\0"}, "msdc3": {"status": b"disabled\0"}}
+            self.states = {}
+            for state, groups in spec["states"].items():
+                self.nodes[state] = {}
+                self.states[state] = {}
+                for name, (bias, value, drive) in groups.items():
+                    props = {"pinmux": be(*(pin << 8 | function for pin in spec["groups"][name])), bias: be(value)}
+                    if drive is not None:
+                        props["drive-strength"] = be(drive)
+                    self.states[state][name] = props
+
+        def label(self, name):
+            return name, self.nodes[name]
+
+        def children(self, path):
+            return self.states[path]
+
+    def test_stock_route_passes(self):
+        import board_x652
+        self.assertEqual(board_x652.gate_msdc0(self.Merged(2))["failures"], [])
+
+    def test_donor_route_and_hw_reset_fail(self):
+        import board_x652
+        failures = board_x652.gate_msdc0(self.Merged(1, {"cap-mmc-hw-reset": b""}))["failures"]
+        self.assertTrue(any("GPIO129 uses function 1" in f for f in failures))
+        self.assertTrue(any("cap-mmc-hw-reset" in f for f in failures))
+
+
 if __name__ == "__main__":
     unittest.main()

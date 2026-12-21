@@ -201,7 +201,26 @@
         ]
       }
     },
-    "note": "6.12 selects state_uhs on the 1.8 V signal switch (HS200/HS400); 4.9 used identical HS200 and HS400 drive. The AUX2 *_mux states are only used with msdc_gpio=2 and are left as donor."
+    "note": "6.12 selects state_uhs on the 1.8 V signal switch (HS200/HS400); 4.9 used identical HS200 and HS400 drive. The driver's own function-2 path needs msdc_gpio=2 in bootargs and *_v2 state names, neither of which exists here, so the default states carry function 2.",
+    "pin_function": 2,
+    "signals": {
+      "MSDC0_DAT0": 129,
+      "MSDC0_DAT1": 127,
+      "MSDC0_DAT2": 126,
+      "MSDC0_DAT3": 132,
+      "MSDC0_DAT4": 123,
+      "MSDC0_DAT5": 125,
+      "MSDC0_DAT6": 128,
+      "MSDC0_DAT7": 130,
+      "MSDC0_CMD": 122,
+      "MSDC0_CLK": 124,
+      "MSDC0_DSL": 131,
+      "MSDC0_RSTB": 133
+    },
+    "forbidden_properties": [
+      "cap-mmc-hw-reset"
+    ],
+    "pin_function_evidence": "4.9 ComboA msdc_set_pin_mode(): function 2 when GPIO trap 0x100056f0 bits 14:13 are 0. Live X652 on 4.9 (2026-12-21, mt_gpio) reads mode 2 on GPIO122..133. 6.12 run 5 logged 'msdc_gpio 1' and lost CMD8 data."
   },
   "otg_vbus": {
     "evidence": "4.9 x652/otg-usb-host-20261217 49ca6ce50 (stock mt_ext_otg_init_drvvbus/usb20_extern_otg_ctl); stock overlay otg_iddig drvvbus states.",
@@ -233,5 +252,9 @@
       "ecc": 0,
       "evidence": "running-stock.config CONFIG_PSTORE_MEM_ADDR=0x47C90000, CONFIG_PSTORE_MEM_SIZE=0xe0000, CONFIG_PSTORE_CONSOLE_SIZE=0x40000, CONFIG_PSTORE_PMSG_SIZE=0x10000; X652 4.9 fs/pstore/ram.c module defaults record_size=ftrace_size=4096, ecc=0, layout dmesg/console/bconsole/ftrace/pmsg, bconsole read back as console id 2"
     }
-  }
+  },
+  "disabled_nodes_like_stock": [
+    "msdc2",
+    "msdc3"
+  ]
 }
