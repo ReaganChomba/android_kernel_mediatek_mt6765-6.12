@@ -3,12 +3,12 @@
  * X652 6.12 smoke-test /init. Not Android init and not deployable on its own.
  *
  * Loads the staged module closure in modules.load order, the watchdog
- * driver first: LK leaves the RGU watchdog running (~32 s) and only mtk_wdt
- * keeps it fed. Logs every result, deferred probes and the block devices to
- * the kernel log. Bulk data goes in at debug level, so a console shows only
+ * driver first: LK leaves the RGU watchdog running, with about 5 s left when the
+ * kernel starts (device run 9), and only mtk_wdt keeps it fed. Logs every
+ * result, deferred probes and the block devices to the kernel log. Bulk data goes in at debug level, so a console shows only
  * the first errors and a short repeating report: online CPUs, the busiest
  * interrupts, temperatures, battery voltage and an eMMC read check. The screen
- * shows colour bars, and a finger draws on the area below them.
+ * shows colour bars, and a finger draws on the area below them. Key presses are logged.
  *
  * The kernel log is offered on a USB serial port. CPUs left offline by maxcpus=
  * are started once the clock driver is loaded: MT6765 needs its PLL and SCP
@@ -28,6 +28,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <signal.h>
@@ -216,7 +217,7 @@ static void load_modules(void)
 	say("modules loaded %d, failed %d\n", loaded, failed);
 }
 
-static pid_t children[5];
+static pid_t children[6];
 
 /* End the helpers and free the USB controller for the next init. */
 static void release(void)
@@ -770,7 +771,7 @@ static const char *open_screen(struct screen *s)
 	return NULL;
 }
 
-static int open_touch(void)
+static int open_input(const char *name, const char *node, int flags)
 {
 	char path[300], value[32];
 	struct dirent *e;
@@ -781,10 +782,10 @@ static int open_touch(void)
 		if (strncmp(e->d_name, "event", 5))
 			continue;
 		snprintf(path, sizeof(path), "/sys/class/input/%.200s/device/name", e->d_name);
-		if (strcmp(get(path, value, sizeof(value)), "mtk-tpd"))
+		if (strcmp(get(path, value, sizeof(value)), name))
 			continue;
 		snprintf(path, sizeof(path), "/sys/class/input/%.200s/dev", e->d_name);
-		fd = open_class(path, "/dev/smoke-touch", O_RDONLY);
+		fd = open_class(path, node, flags);
 	}
 	if (dir)
 		closedir(dir);
@@ -817,7 +818,7 @@ static void panel(void)
 			fill(&s, 4 + (w - 8) * i / 16, h / 5, 4 + (w - 8) * (i + 1) / 16, h / 5 + 80, i * 0x111111);
 		say("  screen: %dx%d drawn\n", w, h);
 	}
-	for (i = 0; (fd = open_touch()) < 0 && i < 30; i++)
+	for (i = 0; (fd = open_input("mtk-tpd", "/dev/smoke-touch", O_RDONLY)) < 0 && i < 30; i++)
 		sleep(1);
 	if (fd < 0)
 		say("  touch: no device\n");
@@ -850,6 +851,39 @@ static void panel(void)
 		pause();	/* closing the DRM device would blank the screen */
 }
 
+/* The volume keys are on the SoC keypad, the power key on the PMIC. */
+static void keys(void)
+{
+	static const char *const names[] = { "mtk-kpd", "mtk-pmic-keys" };
+	static const char *const nodes[] = { "/dev/smoke-kpd", "/dev/smoke-pwr" };
+	struct pollfd fds[2] = { { .fd = -1, .events = POLLIN }, { .fd = -1, .events = POLLIN } };
+	struct input_event ev;
+	int i, wait, seen = 0;
+
+	for (wait = 0; wait < 30 && (fds[0].fd < 0 || fds[1].fd < 0); wait++) {
+		for (i = 0; i < 2; i++)
+			if (fds[i].fd < 0)
+				fds[i].fd = open_input(names[i], nodes[i], O_RDONLY | O_NONBLOCK);
+		if (fds[0].fd < 0 || fds[1].fd < 0)
+			sleep(1);
+	}
+	for (i = 0; i < 2; i++)
+		say("  keys: %s %s\n", names[i], fds[i].fd < 0 ? "missing" : "ready");
+	while (seen < 200 && poll(fds, 2, -1) > 0)
+		for (i = 0; i < 2; i++) {
+			if (fds[i].revents & ~POLLIN)
+				return;
+			while (fds[i].revents && read(fds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+				if (ev.type != EV_KEY)
+					continue;
+				seen++;
+				say("  key: %s %s\n", ev.code == KEY_VOLUMEUP ? "volume up" :
+				    ev.code == KEY_VOLUMEDOWN ? "volume down" :
+				    ev.code == KEY_POWER ? "power" : "unknown", ev.value ? "pressed" : "released");
+			}
+		}
+}
+
 static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
@@ -860,6 +894,7 @@ static void report(void)
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	*usb = start(usb_log);
 	children[4] = start(panel);
+	children[5] = start(keys);
 	if (shell)
 		*sh = start(usb_shell);
 	do {

@@ -1,0 +1,15 @@
+/*
+ * X652 keys. Both volume keys are on the SoC keypad, as in the 4.9 board overlay
+ * (mediatek,kpd-hw-init-map): position 0 is volume up, position 1 volume down. The donor
+ * has volume down at position 0 and volume up on the PMIC home key, which X652 lacks.
+ */
+&keypad {
+	mediatek,hw-init-map = <115 114 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+				0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+				0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+				0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0>;
+};
+
+&mt6357keys {
+	/delete-node/ home;
+};

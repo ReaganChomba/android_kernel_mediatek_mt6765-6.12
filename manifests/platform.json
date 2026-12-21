@@ -48,6 +48,15 @@
       "reason": "Own package, so that no existing package or Kconfig glob changes. The donor has no FT8006P driver."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/input/keyboard/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_keyboard.BUILD",
+      "copy_port": [
+        "platform/drivers/keyboard/mt6357-pwrkey-x652.c"
+      ],
+      "reason": "Own package, so that the donor keyboard package stays as it is."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -244,6 +253,19 @@
       ]
     },
     {
+      "label": "//kernel_device_modules-6.12/drivers/input/keyboard:mtk-kpd.mgk_64_k612.6.12.user",
+      "out": "mtk-kpd.ko",
+      "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/input/keyboard/x652:mt6357-pwrkey-x652.mgk_64_k612.6.12.user",
+      "out": "mt6357-pwrkey-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/keyboard/mt6357-pwrkey-x652.c"
+      ]
+    },
+    {
       "label": "//kernel_device_modules-6.12:mgk_64_k612.user",
       "out": "thermal-generic-adc.ko",
       "registration": "ack_kernel_build_module",
@@ -272,7 +294,8 @@
     "CONFIG_MEDIATEK_MT635X_AUXADC": "m",
     "CONFIG_GENERIC_ADC_THERMAL": "m",
     "CONFIG_DEVICE_MODULES_SPI_MT65XX": "m",
-    "CONFIG_DRM_SIMPLEDRM": "y"
+    "CONFIG_DRM_SIMPLEDRM": "y",
+    "CONFIG_KEYBOARD_MTK_KPD": "m"
   },
   "source_repairs": [
     {
@@ -671,6 +694,22 @@
       "after": "MODULE_DESCRIPTION(\"MediaTek interrupt polarity controller\");\nMODULE_LICENSE(\"GPL v2\");\n",
       "reason": "The donor adds a second module_init next to the one in IRQCHIP_PLATFORM_DRIVER_END, so it cannot build as a module, and it would create the domain without a bound device, which fw_devlink consumers wait for. Keep the platform driver only.",
       "evidence": "Pinned ACK include/linux/irqchip.h (IRQCHIP_PLATFORM_DRIVER_END ends in builtin_platform_driver, which is module_init in a module) and drivers/irqchip/irqchip.c platform_irqchip_probe."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/musb_dr.c",
+      "source_text_sha256_lf": "f5ca7cccb8716ed327442ff2affa74eb781379d90129e838c3dc852a3af9435e",
+      "before": "\tint ret;\n\n\t/* vbus is optional */\n\tif (!vbus)\n\t\treturn 0;\n",
+      "after": "\tstatic bool vbus_on;\t/* one controller */\n\tint ret;\n\n\t/* vbus is optional */\n\tif (!vbus)\n\t\treturn 0;\n\tif (vbus_on == !!is_on)\n\t\treturn 0;\n\tvbus_on = is_on;\n",
+      "reason": "The driver starts by turning VBUS off without having turned it on, which is an unbalanced regulator_disable() and a kernel warning on every boot. Skip calls that change nothing. On X652 this is a dummy regulator: the 5 V boost is switched by usb20_host.c.",
+      "evidence": "Device runs 7 to 9: WARNING at drivers/regulator/core.c:3027 from mt_usb_role_sx_set; 'supply vbus not found, using dummy regulator'."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/musb_debugfs.c",
+      "source_text_sha256_lf": "ef21ffa66ef0ea6e75605a5a24ba35e127680439431033e8f43cfdf7475a03a5",
+      "before": "\tint ret, idx = 0;\n\n\tproc_mkdir(PROC_DIR_MTK_USB, NULL);\n\n",
+      "after": "\tint ret, idx = 0;\n\n",
+      "reason": "The USB PHY driver (phy-mtk-tphy.c) already creates /proc/mtk_usb, and the controller cannot probe before its PHY; the second proc_mkdir() is a kernel warning on every boot.",
+      "evidence": "Device runs 7 to 9: WARNING at fs/proc/generic.c:400 from musb_init_debugfs."
     }
   ]
 }

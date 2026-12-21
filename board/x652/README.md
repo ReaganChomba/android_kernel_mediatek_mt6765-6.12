@@ -295,3 +295,31 @@ cycle that the chip can ask for (logged only).
 
 The smoke init shows colour bars and a grey ramp, and draws where a finger
 touches.
+
+## Stage B9: keys, and two USB warnings
+
+| Part | 6.12 driver | Notes |
+|---|---|---|
+| Volume keys | donor `mtk-kpd` | On the SoC keypad: position 0 is volume up, 1 is volume down |
+| Power key | `platform/drivers/keyboard/mt6357-pwrkey-x652.c` (new) | MT6357 PMIC, press and release interrupts |
+
+The donor device tree has volume down at keypad position 0 and volume up on the
+PMIC home key. On X652 that would report volume up as volume down. The keys gate
+in `board_x652.py` compares the map with the 4.9 one.
+
+The power key driver also sets up holding the key to restart a hung phone, with
+the 4.9 values. The ACK `mtk-pmic-keys` driver writes that setting to the bits of
+older PMICs and would turn it off on MT6357. The donor driver needs an Oplus
+module.
+
+Two kernel warnings on every boot are gone: the USB controller driver turned off
+a supply it had never turned on (a dummy regulator on X652), and created
+`/proc/mtk_usb` a second time.
+
+## The boot loader's watchdog
+
+LK leaves the hardware watchdog running with about 5 seconds left when the
+kernel starts (device run 9: two resets at 5.18 s of kernel time). `mtk_wdt` has
+to load before that. Every init for this phone must load it among the first
+modules, and a slow console can use up the time: the first run 9 image had a full
+screen console that took 25 to 50 ms per line.

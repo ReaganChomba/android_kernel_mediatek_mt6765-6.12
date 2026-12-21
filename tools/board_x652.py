@@ -224,7 +224,7 @@ def generate_base(dm):
         raise RuntimeError("Donor product tail changed; re-review dropped items")
     includes = "".join('#include "%s"\n' % name for name in spec["keep_includes"])
     layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
-                                                                "panel_layer"))
+                                                                "panel_layer", "keys_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -732,6 +732,24 @@ def gate_panel(merged, contract=None):
             "touch": {"interrupt": irq, "reset": reset[1:]}}
 
 
+def gate_keys(merged):
+    """Same keys as 4.9: its map and power key code are still in the board overlay, under their old names."""
+    failures = []
+    _, kp = merged.label("keypad")
+    for new, old in (("mediatek,hw-init-map", "mediatek,kpd-hw-init-map"), ("mediatek,hw-map-num", "mediatek,kpd-hw-map-num"),
+                     ("mediatek,key-debounce-ms", "mediatek,kpd-key-debounce")):
+        if not kp.get(new) or kp[new] != kp.get(old):
+            failures.append("%s differs from the 4.9 %s" % (new, old))
+    path, keys = merged.label("mt6357keys")
+    codes = {name: u32s(child["linux,keycodes"]) for name, child in merged.children(path).items()}
+    if codes != {"power": u32s(kp["mediatek,kpd-sw-pwrkey"])}:
+        failures.append("PMIC keys %s are not just the 4.9 power key" % codes)
+    if u32s(keys.get("mediatek,long-press-mode", b"")) != [1]:
+        failures.append("holding the power key would not restart a hung phone")
+    return {"passed": not failures, "failures": failures, "pmic_keys": codes,
+            "keypad": {i: v for i, v in enumerate(u32s(kp.get("mediatek,hw-init-map", b""))) if v}}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -839,6 +857,7 @@ def check(dm, out, cpp):
         "otg_vbus": gate_otg_vbus(merged),
         "thermal": gate_thermal(merged),
         "panel": gate_panel(merged),
+        "keys": gate_keys(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

@@ -796,5 +796,29 @@ class PanelTests(unittest.TestCase):
             self.assertFalse(board_x652.gate_panel(self._tree(**change))["passed"], change)
 
 
+class KeyTests(unittest.TestCase):
+    def test_keys_gate(self):
+        import board_x652
+        import struct
+        import types
+        u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
+
+        def gate(volume=(115, 114), pmic=("power",), hold=1):
+            kp = {"mediatek,hw-init-map": u32(*volume), "mediatek,kpd-hw-init-map": u32(115, 114),
+                  "mediatek,hw-map-num": u32(2), "mediatek,kpd-hw-map-num": u32(2),
+                  "mediatek,key-debounce-ms": u32(1024), "mediatek,kpd-key-debounce": u32(1024),
+                  "mediatek,kpd-sw-pwrkey": u32(116)}
+            keys = {"mediatek,long-press-mode": u32(hold)}
+            return board_x652.gate_keys(types.SimpleNamespace(
+                label=lambda name: {"keypad": ("/kp", kp), "mt6357keys": ("/pmic/keys", keys)}[name],
+                children=lambda path: {name: {"linux,keycodes": u32(116 if name == "power" else 115)} for name in pmic}))
+
+        good = gate()
+        self.assertTrue(good["passed"], good["failures"])
+        self.assertEqual(good["keypad"], {0: 115, 1: 114})
+        for change in ({"volume": (114, 0)}, {"pmic": ("power", "home")}, {"pmic": ()}, {"hold": 0}):
+            self.assertFalse(gate(**change)["passed"], change)
+
+
 if __name__ == "__main__":
     unittest.main()
