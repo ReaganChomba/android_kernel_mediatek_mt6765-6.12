@@ -223,7 +223,8 @@ def generate_base(dm):
     if sha(marker + tail) != spec["donor"]["tail_sha256_lf"]:
         raise RuntimeError("Donor product tail changed; re-review dropped items")
     includes = "".join('#include "%s"\n' % name for name in spec["keep_includes"])
-    layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer"))
+    layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
+                                                                "panel_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -692,6 +693,45 @@ def gate_thermal(merged):
     return {"passed": not failures, "failures": failures, "hardware_reset": reset, "zones": zones}
 
 
+def gate_panel(merged, contract=None):
+    """The screen buffer must lie in what LK reserves for it; the touch pins must be the 4.9 ones."""
+    failures = []
+    contract = contract or json.loads(LOADER_CONTRACT.read_text())
+    path, fb = merged.label("lk_framebuffer")
+    chosen = merged.nodes["/chosen"]
+    if path.rsplit("/", 1)[0] != "/chosen" or strings(fb["compatible"]) != ["simple-framebuffer"]:
+        failures.append("%s is not a simple-framebuffer under /chosen" % path)
+    if u32s(chosen.get("#address-cells", b"")) != [2] or u32s(chosen.get("#size-cells", b"")) != [2] or \
+            chosen.get("ranges") != b"":
+        failures.append("/chosen does not translate child addresses 1:1")
+    reg = u32s(fb["reg"])
+    start, size = reg[0] << 32 | reg[1], reg[2] << 32 | reg[3]
+    width, height, stride = (u32s(fb[k])[0] for k in ("width", "height", "stride"))
+    region = next(r for r in contract["boot_image"]["lk_reservations"] if r["name"] == "framebuffer")
+    if not int(region["start"], 16) <= start < start + size <= int(region["end"], 16):
+        failures.append("framebuffer %#x+%#x outside the LK region %s" % (start, size, region))
+    if stride < width * 4 or stride * height > size:
+        failures.append("framebuffer size %#x too small for %dx%d stride %d" % (size, width, height, stride))
+    _, ts = merged.label("touchscreen")
+    _, stock = merged.label("touch")  # the 4.9 node, still in the board overlay
+    pio = merged.nodes[merged.symbols["pio"]]
+    pio_phandle = u32s(pio["phandle"])[0]
+    names = strings(stock["pinctrl-names"])
+
+    def pin(state):
+        group = merged.by_phandle[u32s(stock["pinctrl-%d" % names.index(state)])[0]]
+        return [v >> 8 for child in merged.children(group).values() for v in u32s(child["pinmux"])]
+
+    irq, reset = u32s(ts["interrupts"]), u32s(ts["reset-gpios"])
+    if irq != u32s(stock["interrupts"]) or irq[:1] != pin("state_eint_as_int") or irq[1:] != [2] or \
+            u32s(ts["interrupt-parent"]) != [pio_phandle]:
+        failures.append("touch interrupt %s differs from 4.9" % irq)
+    if reset != [pio_phandle] + pin("state_rst_output0") + [1]:
+        failures.append("touch reset %s differs from 4.9" % reset)
+    return {"passed": not failures, "failures": failures, "framebuffer": {"start": hex(start), "size": hex(size)},
+            "touch": {"interrupt": irq, "reset": reset[1:]}}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -798,6 +838,7 @@ def check(dm, out, cpp):
         "irq_polarity": gate_irq_polarity(merged, stock),
         "otg_vbus": gate_otg_vbus(merged),
         "thermal": gate_thermal(merged),
+        "panel": gate_panel(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

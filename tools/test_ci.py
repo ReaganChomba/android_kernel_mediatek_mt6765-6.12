@@ -755,5 +755,46 @@ mt6765_mcelsius_to_raw(&c, s, 117000)); } return 0; }
             self.assertNotIn("mgk.user", seen["q"])
 
 
+class PanelTests(unittest.TestCase):
+    def test_builtin_driver_must_be_in_the_kernel_image(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _fake_module(root / "x.ko", ["name=x", "depends=", "vermagic=6.12.0 A"])
+            board = [{"label": "fb", "compatible": "simple-framebuffer", "built": True, "builtin": True}]
+            good = mc.closure(root, ["x.ko"], board=board, builtin_image=b"..\0simple-framebuffer\0..")
+            self.assertTrue(good["passed"], good["failures"])
+            bad = mc.closure(root, ["x.ko"], board=board, builtin_image=b"no such driver")
+            self.assertTrue(any("board node fb" in f for f in bad["failures"]))
+
+    def _tree(self, **changes):
+        import struct
+        import types
+        u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
+        fb = {"compatible": b"simple-framebuffer\0", "reg": u32(0, 0x7f3be000, 0, 0x465000), "width": u32(720),
+              "height": u32(1600), "stride": u32(2880)}
+        touch = {"interrupts": u32(4, 2), "interrupt-parent": u32(9), "reset-gpios": u32(9, 174, 1)}
+        fb.update({k: u32(*v) for k, v in changes.items() if k in fb})
+        touch.update({k.replace("_", "-"): u32(*v) for k, v in changes.items() if k.replace("_", "-") in touch})
+        nodes = {"/chosen": {"#address-cells": u32(2), "#size-cells": u32(2), "ranges": b""}, "/chosen/fb": fb,
+                 "/spi/touch@0": touch, "/pio": {"phandle": u32(9)}, "/pio/i": {"phandle": u32(1)},
+                 "/pio/i/p": {"pinmux": u32(0x400)}, "/pio/r": {"phandle": u32(2)}, "/pio/r/p": {"pinmux": u32(0xae00)},
+                 "/touch": {"interrupts": u32(4, 2), "pinctrl-names": b"state_eint_as_int\0state_rst_output0\0",
+                            "pinctrl-0": u32(1), "pinctrl-1": u32(2)}}
+        symbols = {"lk_framebuffer": "/chosen/fb", "touchscreen": "/spi/touch@0", "touch": "/touch", "pio": "/pio"}
+        return types.SimpleNamespace(
+            nodes=nodes, symbols=symbols, by_phandle={1: "/pio/i", 2: "/pio/r", 9: "/pio"},
+            label=lambda name: (symbols[name], nodes[symbols[name]]),
+            children=lambda path: {k.rsplit("/", 1)[1]: v for k, v in nodes.items() if k.rsplit("/", 1)[0] == path})
+
+    def test_panel_gate(self):
+        import board_x652
+        good = board_x652.gate_panel(self._tree())
+        self.assertTrue(good["passed"], good["failures"])
+        for change in ({"reg": (0, 0x7ff00000, 0, 0x465000)}, {"height": (1700,)}, {"interrupts": (5, 2)},
+                       {"reset_gpios": (9, 173, 1)}):
+            self.assertFalse(board_x652.gate_panel(self._tree(**change))["passed"], change)
+
+
 if __name__ == "__main__":
     unittest.main()

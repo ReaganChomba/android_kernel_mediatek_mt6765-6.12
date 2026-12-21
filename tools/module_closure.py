@@ -227,6 +227,11 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
         embedded = sorted(n for n in chosen if b"\0" + item["compatible"].encode() + b"\0" in images[n])
         coverage.append({"label": item["label"], "compatible": item["compatible"], "modules": hits,
                          "of_alias": bool(hits), "embedded_in": embedded})
+        if item.get("builtin"):  # driver built into the kernel image, not a module
+            coverage[-1]["kernel"] = builtin_image is not None and b"\0" + item["compatible"].encode() + b"\0" in builtin_image
+            if builtin_image is not None and not coverage[-1]["kernel"]:
+                failures.append("no built-in driver matches board node %s (%s)" % (item["label"], item["compatible"]))
+            continue
         if not hits and not embedded:
             failures.append("no closure module matches board node %s (%s)" % (item["label"], item["compatible"]))
 

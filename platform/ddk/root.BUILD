@@ -28,5 +28,7 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/iio/adc:mt6577_auxadc.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/iio/adc:mt635x-auxadc.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/thermal/x652:mt6765-soc-temp.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/spi:spi-mt65xx.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/input/touchscreen/x652:ft8006p-x652.mgk_64_k612.6.12.user',
     ],
 )

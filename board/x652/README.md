@@ -265,3 +265,33 @@ Over-temperature handling:
 Thermistor tables are resistances from 4.9 in `thermistors.json`;
 `board_x652.py` turns them into millivolts. Not included: battery level and
 current (gauge), charging control, PMIC temperatures, CPU slowing.
+
+## Stage B8: first screen and touch
+
+| Part | 6.12 driver | Notes |
+|---|---|---|
+| Screen | ACK `simpledrm` (built in) | Draws into the buffer LK leaves on the panel |
+| Touch | `platform/drivers/touchscreen/ft8006p-x652.c` (new) | FT8006P on SPI2, `spi-mt65xx` |
+
+The screen is a first step, not the display driver. LK keeps the panel, the
+backlight and the display hardware running, and the kernel only writes pixels:
+no vsync, no sleep, no brightness. The buffer address, size and format come
+from LK's own log in recovery mode. A normal boot still has to be checked.
+The panel gate in `board_x652.py` keeps the buffer inside the memory LK
+reserves for it.
+
+The touch driver follows the working 4.9 driver. Both were run on a PC against
+the same simulated chip: the SPI traffic for finding the chip, loading the
+firmware, checking it and reading touches was byte-identical, and 200,000
+random touch frames gave the same events. The test chip is only as good as
+what the 4.9 driver tells about it, so the phone has the last word.
+
+The chip has no flash and needs
+`focaltech_ts_fw_ft8006p_hdp_dsi_vdo_tm_tm_x652.bin` in a firmware directory at
+every start. The file is proprietary and not in this repository; without it the
+driver finds the chip, reports the missing file and asks again every 8 seconds.
+Not included yet: sleeping with the panel, wake gestures, and the LCD bias power
+cycle that the chip can ask for (logged only).
+
+The smoke init shows colour bars and a grey ramp, and draws where a finger
+touches.

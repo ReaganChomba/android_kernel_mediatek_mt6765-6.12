@@ -1,0 +1,74 @@
+/*
+ * X652 screen and touch panel.
+ *
+ * Screen: LK leaves the panel on and scanning its own buffers (LK log, OVL layer 3,
+ * 720x1600, pitch 2880, eBGRA8888, address 0x7f3be000, on top with per-pixel alpha).
+ * The kernel's simpledrm driver draws into that buffer. This is a first screen, not the
+ * display driver: no vsync, no sleep, no brightness control. The clocks are the ones
+ * the 4.9 display driver holds for this path, so that nothing turns them off.
+ */
+#include <dt-bindings/clock/mt6765-clk.h>
+
+&chosen {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	ranges;
+
+	lk_framebuffer: framebuffer@7f3be000 {
+		compatible = "simple-framebuffer";
+		reg = <0 0x7f3be000 0 0x465000>;
+		width = <720>;
+		height = <1600>;
+		stride = <2880>;
+		format = "a8r8g8b8";
+		clocks = <&mmsys_config CLK_MM_SMI_COMMON>,
+			 <&mmsys_config CLK_MM_SMI_LARB0>,
+			 <&mmsys_config CLK_MM_SMI_COMM0>,
+			 <&mmsys_config CLK_MM_SMI_COMM1>,
+			 <&mmsys_config CLK_MM_DISP_OVL0>,
+			 <&mmsys_config CLK_MM_DISP_OVL0_2L>,
+			 <&mmsys_config CLK_MM_DISP_RDMA0>,
+			 <&mmsys_config CLK_MM_DISP_COLOR0>,
+			 <&mmsys_config CLK_MM_DISP_CCORR0>,
+			 <&mmsys_config CLK_MM_DISP_AAL0>,
+			 <&mmsys_config CLK_MM_DISP_GAMMA0>,
+			 <&mmsys_config CLK_MM_DISP_DITHER0>,
+			 <&mmsys_config CLK_MM_DSI0>,
+			 <&mmsys_config CLK_MM_DIG_DSI>,
+			 <&mmsys_config CLK_MM_F26M_HRTWT>,
+			 <&apmixed CLK_APMIXED_MIPID0_26M>,
+			 <&infracfg_ao CLK_IFR_DISP_PWM>;
+	};
+};
+
+/*
+ * Touch: the board overlay adds touch@0 with its compatible, and keeps the pins and the
+ * interrupt in the 4.9 /touch node. The driver here is a plain SPI driver, so it gets
+ * the same interrupt (GPIO 4, falling) and reset (GPIO 174, active low) in its own node.
+ */
+&pio {
+	touch_int_pins: x652-touch-int {
+		pins_cmd_dat {
+			pinmux = <0x400>;	/* GPIO 4, function 0 */
+			input-enable;
+			bias-disable;
+		};
+	};
+};
+
+&spi2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	touchscreen: touch@0 {
+		compatible = "focaltech,fts";
+		reg = <0>;
+		spi-max-frequency = <6000000>;
+		interrupt-parent = <&pio>;
+		interrupts = <4 2>;
+		reset-gpios = <&pio 174 1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_int_pins>;
+		firmware-name = "focaltech_ts_fw_ft8006p_hdp_dsi_vdo_tm_tm_x652.bin";
+	};
+};

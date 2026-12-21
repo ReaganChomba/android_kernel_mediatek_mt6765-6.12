@@ -39,6 +39,15 @@
       "reason": "Own package: a BUILD file in drivers/thermal would hide its Kconfig from the root mgk_configs glob. The donor has no MT6765 driver outside its legacy thermal bundle."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/input/touchscreen/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_touchscreen.BUILD",
+      "copy_port": [
+        "platform/drivers/touchscreen/ft8006p-x652.c"
+      ],
+      "reason": "Own package, so that no existing package or Kconfig glob changes. The donor has no FT8006P driver."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -222,6 +231,19 @@
       ]
     },
     {
+      "label": "//kernel_device_modules-6.12/drivers/spi:spi-mt65xx.mgk_64_k612.6.12.user",
+      "out": "spi-mt65xx.ko",
+      "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/input/touchscreen/x652:ft8006p-x652.mgk_64_k612.6.12.user",
+      "out": "ft8006p-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/touchscreen/ft8006p-x652.c"
+      ]
+    },
+    {
       "label": "//kernel_device_modules-6.12:mgk_64_k612.user",
       "out": "thermal-generic-adc.ko",
       "registration": "ack_kernel_build_module",
@@ -248,7 +270,9 @@
     "CONFIG_MTK_DEVINFO": "m",
     "CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC": "m",
     "CONFIG_MEDIATEK_MT635X_AUXADC": "m",
-    "CONFIG_GENERIC_ADC_THERMAL": "m"
+    "CONFIG_GENERIC_ADC_THERMAL": "m",
+    "CONFIG_DEVICE_MODULES_SPI_MT65XX": "m",
+    "CONFIG_DRM_SIMPLEDRM": "y"
   },
   "source_repairs": [
     {

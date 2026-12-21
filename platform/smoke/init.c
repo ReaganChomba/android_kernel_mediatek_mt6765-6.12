@@ -7,7 +7,8 @@
  * keeps it fed. Logs every result, deferred probes and the block devices to
  * the kernel log. Bulk data goes in at debug level, so a console shows only
  * the first errors and a short repeating report: online CPUs, the busiest
- * interrupts, temperatures, battery voltage and an eMMC read check.
+ * interrupts, temperatures, battery voltage and an eMMC read check. The screen
+ * shows colour bars, and a finger draws on the area below them.
  *
  * The kernel log is offered on a USB serial port. CPUs left offline by maxcpus=
  * are started once the clock driver is loaded: MT6765 needs its PLL and SCP
@@ -42,6 +43,10 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+#include <linux/input.h>
+#include <sys/mman.h>
 
 #define SETTLE_SECONDS 8
 #define CHAIN_INIT "/init.chain"
@@ -211,7 +216,7 @@ static void load_modules(void)
 	say("modules loaded %d, failed %d\n", loaded, failed);
 }
 
-static pid_t children[4];
+static pid_t children[5];
 
 /* End the helpers and free the USB controller for the next init. */
 static void release(void)
@@ -670,6 +675,181 @@ static void report_power(void)
 	say("  battery mV:%s\n", *line ? line : " no PMIC ADC");
 }
 
+/* Character device node for a sysfs "dev" file; -1 if the device is absent. */
+static int open_class(const char *sys, const char *path, int flags)
+{
+	unsigned int major, minor;
+	char value[32];
+
+	if (sscanf(get(sys, value, sizeof(value)), "%u:%u", &major, &minor) != 2)
+		return -1;
+	if (mknod(path, S_IFCHR | 0600, makedev(major, minor)) && errno != EEXIST)
+		return -1;
+	return open(path, flags | O_CLOEXEC);
+}
+
+struct screen {
+	int fd;
+	unsigned int width, height, pitch, fb;
+	unsigned char *map;
+};
+
+static void fill(struct screen *s, int x0, int y0, int x1, int y1, unsigned int colour)
+{
+	struct drm_clip_rect clip;
+	struct drm_mode_fb_dirty_cmd dirty = { .fb_id = s->fb, .num_clips = 1 };
+	int x, y;
+
+	x0 = x0 < 0 ? 0 : x0;
+	y0 = y0 < 0 ? 0 : y0;
+	x1 = x1 > (int)s->width ? (int)s->width : x1;
+	y1 = y1 > (int)s->height ? (int)s->height : y1;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	for (y = y0; y < y1; y++)
+		for (x = x0; x < x1; x++)
+			((unsigned int *)(void *)(s->map + (size_t)y * s->pitch))[x] = colour;
+	clip.x1 = x0;
+	clip.y1 = y0;
+	clip.x2 = x1;
+	clip.y2 = y1;
+	dirty.clips_ptr = (unsigned long)&clip;
+	ioctl(s->fd, DRM_IOCTL_MODE_DIRTYFB, &dirty);
+}
+
+/* First connected output, its first mode, one buffer. */
+static const char *open_screen(struct screen *s)
+{
+	unsigned int crtcs[4], connectors[4];
+	struct drm_mode_modeinfo modes[4];
+	struct drm_mode_card_res res = { };
+	struct drm_mode_get_connector conn = { };
+	struct drm_mode_create_dumb dumb = { };
+	struct drm_mode_fb_cmd2 fb = { };
+	struct drm_mode_map_dumb map = { };
+	struct drm_mode_crtc crtc = { };
+
+	s->fd = open_class("/sys/class/drm/card0/dev", "/dev/smoke-card0", O_RDWR);
+	if (s->fd < 0)
+		return "no DRM device";
+	res.crtc_id_ptr = (unsigned long)crtcs;
+	res.connector_id_ptr = (unsigned long)connectors;
+	res.count_crtcs = res.count_connectors = 4;
+	if (ioctl(s->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) || !res.count_crtcs || !res.count_connectors)
+		return "resources";
+	conn.connector_id = connectors[0];
+	conn.modes_ptr = (unsigned long)modes;
+	conn.count_modes = 4;
+	if (ioctl(s->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) || !conn.count_modes || conn.count_modes > 4)
+		return "connector";
+	dumb.width = s->width = modes[0].hdisplay;
+	dumb.height = s->height = modes[0].vdisplay;
+	dumb.bpp = 32;
+	if (ioctl(s->fd, DRM_IOCTL_MODE_CREATE_DUMB, &dumb))
+		return "buffer";
+	s->pitch = dumb.pitch;
+	fb.width = s->width;
+	fb.height = s->height;
+	fb.pixel_format = 'X' | 'R' << 8 | '2' << 16 | '4' << 24;	/* XRGB8888 */
+	fb.handles[0] = map.handle = dumb.handle;
+	fb.pitches[0] = dumb.pitch;
+	if (ioctl(s->fd, DRM_IOCTL_MODE_ADDFB2, &fb) || ioctl(s->fd, DRM_IOCTL_MODE_MAP_DUMB, &map))
+		return "framebuffer";
+	s->fb = fb.fb_id;
+	s->map = mmap(NULL, dumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, map.offset);
+	if (s->map == MAP_FAILED)
+		return "map";
+	crtc.crtc_id = crtcs[0];
+	crtc.fb_id = s->fb;
+	crtc.set_connectors_ptr = (unsigned long)connectors;
+	crtc.count_connectors = 1;
+	crtc.mode_valid = 1;
+	crtc.mode = modes[0];
+	if (ioctl(s->fd, DRM_IOCTL_MODE_SETCRTC, &crtc))
+		return "mode";
+	return NULL;
+}
+
+static int open_touch(void)
+{
+	char path[300], value[32];
+	struct dirent *e;
+	DIR *dir = opendir("/sys/class/input");
+	int fd = -1;
+
+	while (dir && fd < 0 && (e = readdir(dir))) {
+		if (strncmp(e->d_name, "event", 5))
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/input/%.200s/device/name", e->d_name);
+		if (strcmp(get(path, value, sizeof(value)), "mtk-tpd"))
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/input/%.200s/dev", e->d_name);
+		fd = open_class(path, "/dev/smoke-touch", O_RDONLY);
+	}
+	if (dir)
+		closedir(dir);
+	return fd;
+}
+
+/* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */
+static void panel(void)
+{
+	static const unsigned int bars[] = {
+		0xffffff, 0xffff00, 0x00ffff, 0x00ff00, 0xff00ff, 0xff0000, 0x0000ff, 0x000000,
+	};
+	static const unsigned int colours[] = { 0x00ff00, 0xff4040, 0x40a0ff, 0xffff00, 0xff40ff };
+	struct { int x, y, down; } slot[5] = { };
+	struct screen s = { .fd = -1 };
+	const char *error = open_screen(&s);
+	int fd, i, now = 0, touches = 0;
+	struct input_event ev;
+
+	if (error) {
+		say("  screen: %s: %s\n", error, strerror(errno));
+	} else {
+		int w = s.width, h = s.height;
+
+		fill(&s, 0, 0, w, h, 0xffffff);
+		fill(&s, 4, 4, w - 4, h - 4, 0x202020);
+		for (i = 0; i < 8; i++)
+			fill(&s, 4 + (w - 8) * i / 8, 4, 4 + (w - 8) * (i + 1) / 8, h / 5, bars[i]);
+		for (i = 0; i < 16; i++)
+			fill(&s, 4 + (w - 8) * i / 16, h / 5, 4 + (w - 8) * (i + 1) / 16, h / 5 + 80, i * 0x111111);
+		say("  screen: %dx%d drawn\n", w, h);
+	}
+	for (i = 0; (fd = open_touch()) < 0 && i < 30; i++)
+		sleep(1);
+	if (fd < 0)
+		say("  touch: no device\n");
+	else
+		say("  touch: ready\n");
+	while (fd >= 0 && read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+		if (ev.type == EV_ABS && ev.code == ABS_MT_SLOT) {
+			now = ev.value;
+		} else if (now < 0 || now >= 5) {
+			continue;
+		} else if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_X) {
+			slot[now].x = ev.value;
+		} else if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y) {
+			slot[now].y = ev.value;
+		} else if (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID) {
+			slot[now].down = ev.value < 0 ? 0 : 1;	/* 1: new, not logged yet */
+		} else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+			for (i = 0; i < 5; i++) {
+				if (!slot[i].down)
+					continue;
+				if (slot[i].down == 1 && ++touches <= 100)
+					say("  touch %d: finger %d at %d,%d\n", touches, i, slot[i].x, slot[i].y);
+				slot[i].down = 2;
+				if (!error)
+					fill(&s, slot[i].x - 12, slot[i].y - 12, slot[i].x + 12, slot[i].y + 12, colours[i]);
+			}
+		}
+	}
+	for (;;)
+		pause();	/* closing the DRM device would blank the screen */
+}
+
 static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
@@ -679,6 +859,7 @@ static void report(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	*usb = start(usb_log);
+	children[4] = start(panel);
 	if (shell)
 		*sh = start(usb_shell);
 	do {
