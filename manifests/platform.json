@@ -20,6 +20,15 @@
       "append_file": "platform/ddk/drivers_mmc_host.BUILD"
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/irqchip/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_irqchip.BUILD",
+      "copy": [
+        "kernel_device_modules-6.12/drivers/irqchip/irq-mtk-sysirq.c"
+      ],
+      "reason": "Own package: a BUILD file in drivers/irqchip would hide its Kconfig from the root mgk_configs glob."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -170,6 +179,14 @@
       "label": "//kernel_device_modules-6.12/drivers/watchdog:mtk_wdt.mgk_64_k612.6.12.user",
       "out": "mtk_wdt.ko",
       "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/irqchip/x652:irq-mtk-sysirq.mgk_64_k612.6.12.user",
+      "out": "irq-mtk-sysirq.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "drivers/irqchip/irq-mtk-sysirq.c"
+      ]
     }
   ],
   "required_config": {
@@ -571,6 +588,22 @@
       "after": "\t/*\n\t * X652 is micro-USB with the ID pin on EINT 41 and no Type-C port\n\t * controller. 4.9 X652 (CONFIG_MTK_USB_TYPEC unset) used IDDIG\n\t * control with typec_control = 0, which do_host_work needs to re-arm\n\t * the one-shot ID EINT with the opposite polarity.\n\t */\n\tDBG(0, \"host controlled by IDDIG\\n\");\n\tiddig_int_init();\n\tvbus_control = 1;\n",
       "reason": "With the pinned configs (MTK_USB_TYPEC=m, TCPC_CLASS=m) typec_control became 1, so do_host_work skipped switch_int_to_device/host and the ID EINT, disabled in its handler, was never re-armed. Select the 4.9 X652 IDDIG control.",
       "evidence": "X652 4.9 root of truth: android_kernel_mediatek_mt6761-62-4.9 x652/otg-usb-host-20261217 49ca6ce50 drivers/misc/mediatek/usb20/mt6765/usb20_host.c (stock mt_ext_otg_init_drvvbus, usb20_extern_otg_ctl, _set_vbus; do_host_work VBUS order)."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/irqchip/irq-mtk-sysirq.c",
+      "source_text_sha256_lf": "96de10cec628d011d9cda8f23fdbc6f2f29c80060069ce0968e25b6da947e1e9",
+      "before": "static int __init mtk_sysirq_of_init(struct device_node *node,\n\t\t\t\t     struct device_node *parent)",
+      "after": "static int mtk_sysirq_of_init(struct device_node *node,\n\t\t\t      struct device_node *parent)",
+      "reason": "The platform driver can probe after module init memory is freed.",
+      "evidence": "Pinned ACK include/linux/irqchip.h (IRQCHIP_PLATFORM_DRIVER_END ends in builtin_platform_driver, which is module_init in a module) and drivers/irqchip/irqchip.c platform_irqchip_probe."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/irqchip/irq-mtk-sysirq.c",
+      "source_text_sha256_lf": "d0a7ad2592f56066f79e6964f78968b02e5d2f1fb92b793fa3f5409c409043fc",
+      "before": "#if !defined(MODULE)\nIRQCHIP_DECLARE(mtk_sysirq, \"mediatek,mt6577-sysirq\", mtk_sysirq_of_init);\n#else\nstatic int __init mtk_sysirq_module_init(void)\n{\n\tstruct device_node *node, *gic_node;\n\n\tpr_info(\"sysirq was loaded\\n\");\n\n\tnode = of_find_compatible_node(NULL, NULL, \"mediatek,mt6577-sysirq\");\n\tif (!node) {\n\t\tpr_err(\"sysirq could not find the device node\\n\");\n\t\treturn -ENODEV;\n\t}\n\n\tgic_node = of_irq_find_parent(node);\n\tif (!gic_node) {\n\t\tpr_err(\"sysirq failed to find the GIC node\\n\");\n\t\treturn -ENODEV;\n\t}\n\n\treturn mtk_sysirq_of_init(node, gic_node);\n}\n\nmodule_init(mtk_sysirq_module_init);\n\nMODULE_LICENSE(\"GPL v2\");\n#endif\n",
+      "after": "MODULE_DESCRIPTION(\"MediaTek interrupt polarity controller\");\nMODULE_LICENSE(\"GPL v2\");\n",
+      "reason": "The donor adds a second module_init next to the one in IRQCHIP_PLATFORM_DRIVER_END, so it cannot build as a module, and it would create the domain without a bound device, which fw_devlink consumers wait for. Keep the platform driver only.",
+      "evidence": "Pinned ACK include/linux/irqchip.h (IRQCHIP_PLATFORM_DRIVER_END ends in builtin_platform_driver, which is module_init in a module) and drivers/irqchip/irqchip.c platform_irqchip_probe."
     }
   ]
 }

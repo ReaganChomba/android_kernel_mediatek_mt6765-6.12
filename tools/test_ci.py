@@ -646,5 +646,38 @@ class Msdc0RouteTests(unittest.TestCase):
         self.assertTrue(any("cap-mmc-hw-reset" in f for f in failures))
 
 
+class IrqPolarityTests(unittest.TestCase):
+    """MT6765 SPIs that stock marks active-low must go through sysirq (device runs 5 and 6)."""
+
+    @staticmethod
+    def tree(nodes):
+        import board_x652
+        tree = board_x652.Tree.__new__(board_x652.Tree)
+        be = lambda *v: b"".join(x.to_bytes(4, "big") for x in v)
+        tree.nodes = {"/": {"interrupt-parent": be(1)},
+                      "/gic": {"compatible": b"arm,gic-v3\0", "phandle": be(1)},
+                      "/sysirq": {"compatible": b"mediatek,mt6577-sysirq\0", "phandle": be(2), "interrupt-parent": be(1)}}
+        for path, (parent, cells) in nodes.items():
+            tree.nodes[path] = {"interrupt-parent": be(parent), "interrupts": be(*cells)}
+        tree.by_phandle = {1: "/gic", 2: "/sysirq"}
+        return tree
+
+    def failures(self, parent, cells):
+        import board_x652
+        stock = self.tree({"/usb": (2, [0, 73, 8]), "/pwrap": (2, [0, 179, 4])})
+        return board_x652.gate_irq_polarity(self.tree({"/usb": (parent, cells)}), stock)["failures"]
+
+    def test_sysirq_route_passes(self):
+        self.assertEqual(self.failures(2, [0, 73, 8]), [])
+
+    def test_active_high_line_may_stay_on_gic(self):
+        self.assertEqual(self.failures(1, [0, 179, 4, 0]), [])
+
+    def test_wrong_routes_fail(self):
+        self.assertTrue(any("straight to the GIC" in f for f in self.failures(1, [0, 73, 4, 0])))
+        self.assertTrue(any("type 4" in f for f in self.failures(2, [0, 73, 4])))
+        self.assertTrue(any("only SPIs" in f for f in self.failures(2, [1, 73, 8])))
+
+
 if __name__ == "__main__":
     unittest.main()

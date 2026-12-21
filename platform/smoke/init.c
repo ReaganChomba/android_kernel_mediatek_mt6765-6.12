@@ -9,10 +9,17 @@
  * the first errors and a short repeating report: online CPUs, the busiest
  * interrupts, and an eMMC read check.
  *
- * If /init.chain exists (a recovery init added to a local test ramdisk), it is
- * moved to /init and executed as PID 1. Otherwise the smoke init reports for
- * REPORT_SECONDS, offers the kernel log on a USB serial gadget, and restarts.
- * It opens block devices read-only, mounts none and never writes to one.
+ * The kernel log is offered on a USB serial port. CPUs left offline by maxcpus=
+ * are started once the clock driver is loaded: MT6765 needs its PLL and SCP
+ * clock setup first, and on GKI that is a module.
+ *
+ * A local test ramdisk can add two things. With SHELL there is a root shell on
+ * a second USB serial port, and the report runs up to SHELL_SECONDS (touch
+ * /restart.now to end it). With CHAIN_INIT, that init becomes PID 1: at once,
+ * or, with a shell, when /chain.now appears. Otherwise the phone restarts.
+ *
+ * It mounts no block device and never writes to one, and marks all of them
+ * read-only, which also holds for the shell and the chained init.
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -20,8 +27,10 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
@@ -36,13 +45,15 @@
 #define CHAIN_INIT "/init.chain"
 #define REPORT_SECONDS 300
 #define REPORT_PERIOD 15
-#define USB_AT_SECONDS 45
+#define SHELL_SECONDS 1800
+#define SHELL "/sbin/sh"
+#define CPUS_AT_SECONDS 20
 #define MAX_IRQS 512
 #define MAX_CPUS 8
 #define GADGET "/sys/kernel/config/usb_gadget/x652"
 
 /* Loaded before everything else in modules.load. */
-static const char *const first[] = { "mtk_wdt.ko" };
+static const char *const first[] = { "mtk_wdt.ko", "irq-mtk-sysirq.ko" };
 
 static int kmsg = -1;
 
@@ -198,6 +209,20 @@ static void load_modules(void)
 	say("modules loaded %d, failed %d\n", loaded, failed);
 }
 
+static pid_t children[4];
+
+/* End the helpers and free the USB controller for the next init. */
+static void release(void)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(children) / sizeof(children[0]); i++)
+		if (children[i] > 0)
+			kill(-children[i], SIGKILL);
+	put(GADGET "/UDC", "\n");
+	sleep(1);
+}
+
 static void chain(void)
 {
 	char *const argv[] = { "/init", NULL };
@@ -206,6 +231,8 @@ static void chain(void)
 	if (stat(CHAIN_INIT, &st) || !S_ISREG(st.st_mode))
 		return;
 	say("handing over to %s as /init\n", CHAIN_INIT);
+	release();
+	umount2("/sys/kernel/config", MNT_DETACH);
 	umount2("/sys/kernel/debug", MNT_DETACH);
 	umount2("/sys", MNT_DETACH);
 	umount2("/proc", MNT_DETACH);
@@ -321,10 +348,38 @@ static int block_node(const char *name, char *path, size_t size)
 	snprintf(sys, sizeof(sys), "/sys/class/block/%s/dev", name);
 	if (sscanf(get(sys, dev, sizeof(dev)), "%u:%u", &major, &minor) != 2)
 		return -1;
-	snprintf(path, size, "/dev/%s", name);
+	snprintf(path, size, "/dev/smoke-%.200s", name);
 	if (mknod(path, S_IFBLK | 0400, makedev(major, minor)) && errno != EEXIST)
 		return -1;
 	return 0;
+}
+
+/* Refuse writes to every eMMC block device, whoever opens it. */
+static void set_read_only(void)
+{
+	struct dirent *e;
+	DIR *dir = opendir("/sys/class/block");
+	int done = 0, failed = 0;
+
+	while (dir && (e = readdir(dir))) {
+		char path[300];
+		int fd, on = 1;
+
+		if (strncmp(e->d_name, "mmcblk", 6))
+			continue;
+		fd = block_node(e->d_name, path, sizeof(path)) ? -1 : open(path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0 || ioctl(fd, BLKROSET, &on))
+			failed++;
+		else
+			done++;
+		if (fd >= 0)
+			close(fd);
+	}
+	if (dir)
+		closedir(dir);
+	say("block devices read-only %d, failed %d\n", done, failed);
+	if (failed)
+		unlink(CHAIN_INIT);	/* no other init on writable storage */
 }
 
 /* Read the start of "boot": a correct magic proves real data, not only commands. */
@@ -387,10 +442,66 @@ static pid_t start(void (*fn)(void))
 	pid_t pid = fork();
 
 	if (!pid) {
+		setsid();	/* own group, so that release() also ends its children */
 		fn();
 		_exit(0);
 	}
 	return pid;
+}
+
+/* Start the CPUs that maxcpus= left offline, one at a time. */
+static void start_cpus(void)
+{
+	char path[64], value[16];
+	int cpu, err;
+
+	for (cpu = 1; cpu < MAX_CPUS; cpu++) {
+		snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/online", cpu);
+		if (strcmp(get(path, value, sizeof(value)), "0"))
+			continue;
+		say("  cpu%d: starting\n", cpu);
+		sleep(1);	/* let the log leave the phone first */
+		err = put(path, "1");
+		say("  cpu%d: %s\n", cpu, err ? strerror(-err) : "online");
+	}
+}
+
+/* A root shell on the second USB serial port, restarted when it exits. */
+static void usb_shell(void)
+{
+	char value[64];
+	unsigned int major, minor;
+	int fd, tries;
+
+	for (tries = 0; tries < 30; tries++, sleep(1))
+		if (sscanf(get("/sys/class/tty/ttyGS1/dev", value, sizeof(value)), "%u:%u", &major, &minor) == 2)
+			break;
+	if (tries == 30)
+		return;
+	mknod("/dev/ttyGS1", S_IFCHR | 0600, makedev(major, minor));
+	setenv("PATH", "/sbin:/system/bin", 1);
+	setenv("LD_LIBRARY_PATH", "/sbin", 1);
+	setenv("HOME", "/", 1);
+	setenv("TERM", "dumb", 1);
+	for (;;) {
+		pid_t pid = fork();
+
+		if (!pid) {
+			setsid();
+			fd = open("/dev/ttyGS1", O_RDWR);
+			if (fd < 0)
+				_exit(1);
+			ioctl(fd, TIOCSCTTY, 0);
+			dup2(fd, 0);
+			dup2(fd, 1);
+			dup2(fd, 2);
+			execl(SHELL, "sh", "-i", (char *)NULL);
+			say("  shell: %s\n", strerror(errno));
+			_exit(1);
+		}
+		waitpid(pid, NULL, 0);
+		sleep(2);
+	}
 }
 
 /* Copy the kernel log, from its start, to the USB serial port. */
@@ -421,6 +532,11 @@ static void usb_log(void)
 	mkdir(GADGET "/functions/acm.usb0", 0755);
 	if (symlink(GADGET "/functions/acm.usb0", GADGET "/configs/c.1/acm.usb0") && errno != EEXIST)
 		err = -errno;
+	if (!access(SHELL, X_OK)) {
+		mkdir(GADGET "/functions/acm.usb1", 0755);
+		if (symlink(GADGET "/functions/acm.usb1", GADGET "/configs/c.1/acm.usb1") && errno != EEXIST)
+			err = -errno;
+	}
 	dir = opendir("/sys/class/udc");
 	while (dir && (e = readdir(dir)))
 		if (e->d_name[0] != '.')
@@ -505,31 +621,36 @@ static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
 	struct timespec t0, now;
-	pid_t emmc = -1, usb = -1;
-	int n = 0;
+	int wait, n = 0, shell = !access(SHELL, X_OK), limit = shell ? SHELL_SECONDS : REPORT_SECONDS;
+	pid_t *const emmc = &children[0], *const usb = &children[1], *const cpus = &children[2], *const sh = &children[3];
 
 	clock_gettime(CLOCK_MONOTONIC, &t0);
+	*usb = start(usb_log);
+	if (shell)
+		*sh = start(usb_shell);
 	do {
 		say("=== report %d: cpus online %s ===\n", ++n,
 		    get("/sys/devices/system/cpu/online", online, sizeof(online)));
 		report_handoff();
 		report_irqs(6);
-		if (emmc > 0 && !waitpid(emmc, NULL, WNOHANG))
+		if (*emmc > 0 && !waitpid(*emmc, NULL, WNOHANG))
 			say("  eMMC: check still blocked\n");
 		else
-			emmc = start(check_emmc);
+			*emmc = start(check_emmc);
 		clock_gettime(CLOCK_MONOTONIC, &now);
-		if (usb < 0 && now.tv_sec - t0.tv_sec >= USB_AT_SECONDS)
-			usb = start(usb_log);
-		if (usb > 0) {
-			snprintf(path, sizeof(path), "/sys/class/udc/musb-hdrc/state");
-			say("  usb: state %s\n", get(path, udc, sizeof(udc)));
+		if (!*cpus && now.tv_sec - t0.tv_sec >= CPUS_AT_SECONDS)
+			*cpus = start(start_cpus);
+		snprintf(path, sizeof(path), "/sys/class/udc/musb-hdrc/state");
+		say("  usb: state %s\n", get(path, udc, sizeof(udc)));
+		for (wait = now.tv_sec - t0.tv_sec < REPORT_SECONDS ? REPORT_PERIOD : 60; wait > 0; wait--) {
+			if (!access("/chain.now", F_OK) || !access("/restart.now", F_OK))
+				return;
+			sleep(1);
 		}
-		sleep(REPORT_PERIOD - 1);
 		if (n == 1)
 			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
 		clock_gettime(CLOCK_MONOTONIC, &now);
-	} while (now.tv_sec - t0.tv_sec < REPORT_SECONDS);
+	} while (now.tv_sec - t0.tv_sec < limit);
 }
 
 int main(void)
@@ -556,8 +677,12 @@ int main(void)
 	dump("/proc/modules", NULL);
 	dump("/sys/kernel/debug/pinctrl/1000b000.pinctrl/pinmux-pins", "mmc");
 	dump("/sys/kernel/debug/mmc0/ios", NULL);
-	chain();
+	set_read_only();
+	if (access(SHELL, X_OK))
+		chain();
 	report();
+	if (!access("/chain.now", F_OK))
+		chain();
 	say("restarting\n");
 	reboot(RB_AUTOBOOT);
 	for (;;)

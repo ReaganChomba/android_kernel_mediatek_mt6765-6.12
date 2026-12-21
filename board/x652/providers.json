@@ -2,6 +2,7 @@
   "schema": 1,
   "note": "Critical Stage B2 providers. Each label must exist in the merged X652 DTB, carry the compatible, not be disabled, and the compatible must appear in the pinned driver source. stock_path is used for report-only property comparison.",
   "providers": [
+    {"label": "sysirq", "compatible": "mediatek,mt6577-sysirq", "driver": "drivers/irqchip/irq-mtk-sysirq.c", "stock_path": "/intpol-controller@10200a80", "built": true},
     {"label": "pwrap", "compatible": "mediatek,mt6765-pwrap", "driver": "drivers/soc/mediatek/mtk-pmic-wrap.c", "stock_path": "/pwrap@1000d000", "built": true},
     {"label": "main_pmic", "compatible": "mediatek,mt6357", "driver": "drivers/mfd/mt6397-core.c", "parent": "pwrap", "stock_path": "/mt-pmic", "built": true},
     {"label": "mt6357regulator", "compatible": "mediatek,mt6357-regulator", "driver": "drivers/mfd/mt6397-core.c", "parent": "main_pmic", "built": true},

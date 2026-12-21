@@ -20,6 +20,16 @@ def apply(ci):
     for item in manifest["additions"]:
         path = ci.WS / item["path"]
         ci.check_scope(path, ci.WS)
+        if item.get("create"):
+            if path.exists():
+                raise RuntimeError("Platform BUILD file already exists: " + item["path"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text((ci.SOURCE / item["append_file"]).read_text(), encoding="utf-8")
+            for name in item.get("copy", []):   # after source_repairs, so the repaired text is built
+                source = ci.WS / name
+                ci.check_scope(source, ci.WS)
+                (path.parent / source.name).write_bytes(source.read_bytes())
+            continue
         text = path.read_text(encoding="utf-8")
         if hashlib.sha256(text.encode()).hexdigest() != item["source_text_sha256_lf"]:
             raise RuntimeError("Platform BUILD source changed: " + item["path"])

@@ -45,6 +45,7 @@
     }
   ],
   "x652_layer": "mt6765-x652-soc.dtsi",
+  "irq_layer": "mt6765-x652-irq.dtsi",
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"
