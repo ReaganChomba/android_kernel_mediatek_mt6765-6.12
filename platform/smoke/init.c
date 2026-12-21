@@ -468,6 +468,39 @@ static void usb_log(void)
 	}
 }
 
+/*
+ * A local test image may put registers it read before the kernel started into
+ * the version banner, after " x652 ". Repeat them where a photo can catch them.
+ */
+static void report_handoff(void)
+{
+	int fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC), i;
+	char rec[2048], *p, *end;
+	ssize_t len;
+
+	for (i = 0; fd >= 0 && i < 64; i++) {
+		len = read(fd, rec, sizeof(rec) - 1);
+		if (len < 0 && errno == EPIPE)
+			continue;
+		if (len <= 0)
+			break;
+		rec[len] = '\0';
+		p = strstr(rec, "Linux version ");
+		if (!p)
+			continue;
+		p = strstr(p, " x652 ");
+		end = p ? strstr(p, " #1 ") : NULL;
+		if (end) {
+			while (end > p && end[-1] == ' ')
+				end--;
+			say("  handoff:%.*s\n", (int)(end - p - 5), p + 5);
+		}
+		break;
+	}
+	if (fd >= 0)
+		close(fd);
+}
+
 static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
@@ -479,6 +512,7 @@ static void report(void)
 	do {
 		say("=== report %d: cpus online %s ===\n", ++n,
 		    get("/sys/devices/system/cpu/online", online, sizeof(online)));
+		report_handoff();
 		report_irqs(6);
 		if (emmc > 0 && !waitpid(emmc, NULL, WNOHANG))
 			say("  eMMC: check still blocked\n");
