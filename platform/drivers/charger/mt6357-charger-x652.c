@@ -62,31 +62,10 @@ static int charger_feed(struct charger *chg)
 				 VALUE(RG_CHRWDT_WR, 1));
 }
 
-/* Limits first, then the watchdog, then the charger. */
-static int charger_on(struct charger *chg)
-{
-	int ret;
-
-	ret = regmap_update_bits(chg->map, MT6357_CHR_CON0,
-				 FIELD(RG_CS_VTH) | FIELD(RG_CS_EN) | FIELD(RG_VBAT_CV_EN),
-				 VALUE(RG_CS_VTH, CS_450MA) | VALUE(RG_CS_EN, 1) | VALUE(RG_VBAT_CV_EN, 1));
-	if (!ret)
-		ret = regmap_update_bits(chg->map, MT6357_CHR_TOP_CON5,
-					 FIELD(RG_VBAT_CV_VTH) | FIELD(RG_PCHR_FLAG_EN),
-					 VALUE(RG_VBAT_CV_VTH, CV_4200MV) | VALUE(RG_PCHR_FLAG_EN, 1));
-	if (!ret)
-		ret = regmap_update_bits(chg->map, MT6357_CHR_CON1,
-					 FIELD(RG_ULC_DET_EN) | FIELD(RG_HWCV_EN),
-					 VALUE(RG_ULC_DET_EN, 1) | VALUE(RG_HWCV_EN, 1));
-	if (!ret)
-		ret = charger_feed(chg);
-	if (!ret)
-		ret = regmap_update_bits(chg->map, MT6357_CHR_CON1,
-					 FIELD(RG_CSDAC_EN) | FIELD(RG_CHR_EN),
-					 VALUE(RG_CSDAC_EN, 1) | VALUE(RG_CHR_EN, 1));
-	return ret;
-}
-
+/*
+ * Also before every charge: CSDAC_MODE was found cleared after the cable had been out
+ * (device run 13), and 4.9 sets it each time too.
+ */
 static int charger_protect(struct charger *chg)
 {
 	int ret;
@@ -101,6 +80,33 @@ static int charger_protect(struct charger *chg)
 	if (!ret)
 		ret = regmap_update_bits(chg->map, MT6357_CHR_CON1, FIELD(RG_CSDAC_MODE),
 					 VALUE(RG_CSDAC_MODE, 1));
+	return ret;
+}
+
+/* Limits first, then the watchdog, then the charger. */
+static int charger_on(struct charger *chg)
+{
+	int ret = charger_protect(chg);
+
+	if (!ret)
+		ret = regmap_update_bits(chg->map, MT6357_CHR_CON0,
+					 FIELD(RG_CS_VTH) | FIELD(RG_CS_EN) | FIELD(RG_VBAT_CV_EN),
+					 VALUE(RG_CS_VTH, CS_450MA) | VALUE(RG_CS_EN, 1) |
+					 VALUE(RG_VBAT_CV_EN, 1));
+	if (!ret)
+		ret = regmap_update_bits(chg->map, MT6357_CHR_TOP_CON5,
+					 FIELD(RG_VBAT_CV_VTH) | FIELD(RG_PCHR_FLAG_EN),
+					 VALUE(RG_VBAT_CV_VTH, CV_4200MV) | VALUE(RG_PCHR_FLAG_EN, 1));
+	if (!ret)
+		ret = regmap_update_bits(chg->map, MT6357_CHR_CON1,
+					 FIELD(RG_ULC_DET_EN) | FIELD(RG_HWCV_EN),
+					 VALUE(RG_ULC_DET_EN, 1) | VALUE(RG_HWCV_EN, 1));
+	if (!ret)
+		ret = charger_feed(chg);
+	if (!ret)
+		ret = regmap_update_bits(chg->map, MT6357_CHR_CON1,
+					 FIELD(RG_CSDAC_EN) | FIELD(RG_CHR_EN),
+					 VALUE(RG_CSDAC_EN, 1) | VALUE(RG_CHR_EN, 1));
 	return ret;
 }
 
