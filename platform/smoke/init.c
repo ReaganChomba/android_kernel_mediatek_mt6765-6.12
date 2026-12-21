@@ -543,7 +543,8 @@ int main(void)
 	mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11));
 	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	/* By default the kernel drops most /dev/kmsg lines from userspace (10 per 5 s). */
-	put("/proc/sys/kernel/printk_devkmsg", "on");
+	if (put("/proc/sys/kernel/printk_devkmsg", "on\n"))	/* the newline is required */
+		say("kmsg rate limit still on\n");
 
 	say("start\n");
 	load_modules();
