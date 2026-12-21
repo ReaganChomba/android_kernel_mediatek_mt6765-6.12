@@ -5,10 +5,11 @@
  * Loads the staged module closure in modules.load order, the watchdog
  * driver first: LK leaves the RGU watchdog running, with about 5 s left when the
  * kernel starts (device run 9), and only mtk_wdt keeps it fed. Logs every
- * result, deferred probes and the block devices to the kernel log. Bulk data goes in at debug level, so a console shows only
- * the first errors and a short repeating report: online CPUs, the busiest
- * interrupts, temperatures, battery voltage and an eMMC read check. The screen
- * shows colour bars, and a finger draws on the area below them. Key presses are logged.
+ * result, deferred probes and the block devices to the kernel log. Bulk data
+ * goes in at debug level, so a console shows only the first errors and a short
+ * repeating report: online CPUs, the busiest interrupts, temperatures, battery
+ * voltage and an eMMC read check. The screen shows colour bars, and a finger
+ * draws on the area below them. Key presses are logged.
  *
  * The kernel log is offered on a USB serial port. CPUs left offline by maxcpus=
  * are started once the clock driver is loaded: MT6765 needs its PLL and SCP
@@ -729,20 +730,28 @@ static const char *open_screen(struct screen *s)
 	struct drm_mode_fb_cmd2 fb = { };
 	struct drm_mode_map_dumb map = { };
 	struct drm_mode_crtc crtc = { };
+	unsigned int n;
 
 	s->fd = open_class("/sys/class/drm/card0/dev", "/dev/smoke-card0", O_RDWR);
 	if (s->fd < 0)
 		return "no DRM device";
+	errno = 0;	/* a check below can fail without an error code */
 	res.crtc_id_ptr = (unsigned long)crtcs;
 	res.connector_id_ptr = (unsigned long)connectors;
 	res.count_crtcs = res.count_connectors = 4;
 	if (ioctl(s->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) || !res.count_crtcs || !res.count_connectors)
 		return "resources";
+	/* The kernel only looks for modes when asked with a count of 0 (device run 10). */
 	conn.connector_id = connectors[0];
-	conn.modes_ptr = (unsigned long)modes;
-	conn.count_modes = 4;
-	if (ioctl(s->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) || !conn.count_modes || conn.count_modes > 4)
+	if (ioctl(s->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn))
 		return "connector";
+	n = conn.count_modes;
+	if (!n || n > 4)
+		return "no usable mode list";
+	conn = (struct drm_mode_get_connector){ .connector_id = connectors[0], .count_modes = n,
+						.modes_ptr = (unsigned long)modes };
+	if (ioctl(s->fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn))
+		return "modes";
 	dumb.width = s->width = modes[0].hdisplay;
 	dumb.height = s->height = modes[0].vdisplay;
 	dumb.bpp = 32;
