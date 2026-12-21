@@ -768,6 +768,26 @@ def gate_charger(merged):
     return {"passed": not failures, "failures": failures, "zone": zone, "trips": trips}
 
 
+def gate_i2c(merged):
+    """Bus numbers and speed as on 4.9, and the LCD bias chip on bus 5."""
+    failures, buses = [], {}
+    aliases = merged.nodes["/aliases"]
+    for n in range(7):
+        path, node = merged.label("i2c%d" % n)
+        buses[n] = path
+        if strings(aliases.get("i2c%d" % n, b"")) != [path]:
+            failures.append("i2c%d is not bus %d" % (n, n))
+        if u32s(node.get("clock-frequency", b"")) != [400000]:
+            failures.append("i2c%d is not at 400 kHz" % n)
+        # The 6.12 driver finds the hardware divider itself. The 4.9 value 5 would be divided twice.
+        if u32s(node.get("clock-div", b"")) != [1]:
+            failures.append("i2c%d clock-div is not 1" % n)
+    path, bias = merged.label("i2c_lcd_bias_mtk")
+    if path.rsplit("/", 1)[0] != buses[5] or u32s(bias["reg"]) != [0x3e]:
+        failures.append("LCD bias is not at 0x3e on i2c5: %s" % path)
+    return {"passed": not failures, "failures": failures, "buses": buses, "lcd_bias": path}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -877,6 +897,7 @@ def check(dm, out, cpp):
         "panel": gate_panel(merged),
         "keys": gate_keys(merged),
         "charger": gate_charger(merged),
+        "i2c": gate_i2c(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

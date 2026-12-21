@@ -342,6 +342,20 @@ are in `mt6357-charger-policy.h`; `tools/charger_policy_test.c` runs them on a P
 Not included: charger type detection, fast and dual charging, fuel gauge and
 battery percentage. The battery zone now switches the phone off at 60 degrees C.
 
+## Stage B11: I2C
+
+The donor's `i2c-mt65xx` driver runs the seven I2C buses at 400 kHz, numbered as
+on 4.9. Its `clock-div` stays 1: this driver works out the hardware divider
+itself, and with the 4.9 value of 5 the buses would run five times too fast.
+4.9 also writes 0x28 to the controller's DEBUGCTRL register; the 6.12 driver
+does not. If transfers fail, that is the first difference to look at.
+
+`platform/drivers/regulator/ktd2151-x652.c` (new) reads the LCD bias chip on
+bus 5 and compares it with what the 4.9 panel driver sets. It writes nothing:
+the first screen runs on this supply. The panel driver will need it.
+
+Not included: the flash (AW3644), cameras and the other devices on these buses.
+
 ## The boot loader's watchdog
 
 LK leaves the hardware watchdog running with about 5 seconds left when the

@@ -67,6 +67,15 @@
       "reason": "Own package, so that the donor power supply package stays as it is."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/regulator/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_bias.BUILD",
+      "copy_port": [
+        "platform/drivers/regulator/ktd2151-x652.c"
+      ],
+      "reason": "Own package, so that the donor regulator package stays as it is."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -284,6 +293,19 @@
       ]
     },
     {
+      "label": "//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user",
+      "out": "i2c-mt65xx.ko",
+      "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/regulator/x652:ktd2151-x652.mgk_64_k612.6.12.user",
+      "out": "ktd2151-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/regulator/ktd2151-x652.c"
+      ]
+    },
+    {
       "label": "//kernel_device_modules-6.12:mgk_64_k612.user",
       "out": "thermal-generic-adc.ko",
       "registration": "ack_kernel_build_module",
@@ -313,7 +335,8 @@
     "CONFIG_GENERIC_ADC_THERMAL": "m",
     "CONFIG_DEVICE_MODULES_SPI_MT65XX": "m",
     "CONFIG_DRM_SIMPLEDRM": "y",
-    "CONFIG_KEYBOARD_MTK_KPD": "m"
+    "CONFIG_KEYBOARD_MTK_KPD": "m",
+    "CONFIG_DEVICE_MODULES_I2C_MT65XX": "m"
   },
   "source_repairs": [
     {

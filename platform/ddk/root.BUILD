@@ -33,5 +33,7 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/input/keyboard:mtk-kpd.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/input/keyboard/x652:mt6357-pwrkey-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/power/supply/x652:mt6357-charger-x652.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/regulator/x652:ktd2151-x652.mgk_64_k612.6.12.user',
     ],
 )

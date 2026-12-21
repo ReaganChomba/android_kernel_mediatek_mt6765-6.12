@@ -820,6 +820,26 @@ class KeyTests(unittest.TestCase):
             self.assertFalse(gate(**change)["passed"], change)
 
 
+class I2cTests(unittest.TestCase):
+    def test_i2c_gate(self):
+        import board_x652
+        import struct
+        import types
+        u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
+
+        def gate(div=1, speed=400000, bias_bus=5, address=0x3e, swap=False):
+            nodes = {"i2c%d" % n: ("/i2c@%d" % n, {"clock-div": u32(div), "clock-frequency": u32(speed)}) for n in range(7)}
+            nodes["i2c_lcd_bias_mtk"] = ("/i2c@%d/bias" % bias_bus, {"reg": u32(address)})
+            order = [1, 0, 2, 3, 4, 5, 6] if swap else range(7)
+            aliases = {"i2c%d" % n: b"/i2c@%d\0" % m for n, m in enumerate(order)}
+            return board_x652.gate_i2c(types.SimpleNamespace(label=nodes.__getitem__, nodes={"/aliases": aliases}))
+
+        good = gate()
+        self.assertTrue(good["passed"], good["failures"])
+        for change in ({"div": 5}, {"speed": 100000}, {"bias_bus": 4}, {"address": 0x3f}, {"swap": True}):
+            self.assertFalse(gate(**change)["passed"], change)
+
+
 class ChargerTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gcc"), "needs gcc")
     def test_charging_rules(self):
