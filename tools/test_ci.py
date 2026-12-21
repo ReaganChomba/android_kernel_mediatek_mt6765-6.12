@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -677,6 +679,80 @@ class IrqPolarityTests(unittest.TestCase):
         self.assertTrue(any("straight to the GIC" in f for f in self.failures(1, [0, 73, 4, 0])))
         self.assertTrue(any("type 4" in f for f in self.failures(2, [0, 73, 4])))
         self.assertTrue(any("only SPIs" in f for f in self.failures(2, [1, 73, 8])))
+
+
+class ThermalTests(unittest.TestCase):
+    """Temperature conversions must give what the X652 4.9 kernel gives."""
+
+    # Made-up calibration words 100..102, and what the 4.9 mtk_tc.c functions return for them:
+    # per sensor (raw 3400, raw 3000) in millidegrees C and the ADC threshold for 117 degrees C.
+    GOLDEN = {
+        (0x0e08ff65, 0x8c1f4306, 0x81002060): [
+            (51900, 103300, 2893), (51200, 102700, 2888), (52100, 103600, 2895), (51600, 103100, 2891), (51800, 103300, 2892)],
+        (0x0e08ffe5, 0x8c1f4306, 0x81002060): [
+            (52900, 106500, 2921), (52300, 105800, 2916), (53200, 106700, 2923), (52700, 106200, 2919), (52900, 106400, 2920)],
+    }
+
+    def test_soc_sensor_maths_equals_49(self):
+        compiler = shutil.which("gcc") or shutil.which("cc")
+        if not compiler:
+            self.skipTest("no host C compiler")
+        rows = ",".join("{%s}" % ",".join(map(str, words)) for words in self.GOLDEN)
+        code = """#include <stdio.h>
+#include "mt6765-soc-temp.h"
+int main(void) { static const unsigned int w[][3] = {%s}; struct mt6765_cal c; unsigned int k; int s;
+for (k = 0; k < sizeof(w) / sizeof(w[0]); k++) { mt6765_cal_init(&c, w[k]); for (s = 0; s < MT6765_NUM_SENSORS; s++)
+printf("%%d %%d %%d\\n", mt6765_raw_to_mcelsius(&c, s, 3400), mt6765_raw_to_mcelsius(&c, s, 3000),
+mt6765_mcelsius_to_raw(&c, s, 117000)); } return 0; }
+""" % rows
+        with tempfile.TemporaryDirectory() as tmp:
+            source, binary = Path(tmp, "t.c"), Path(tmp, "t.exe")
+            source.write_text(code)
+            subprocess.run([compiler, "-Wall", "-Wextra", "-Werror", "-I", str(ci.SOURCE / "platform/drivers/thermal"),
+                            "-o", str(binary), str(source)], check=True)
+            out = subprocess.run([str(binary)], check=True, stdout=subprocess.PIPE, text=True).stdout
+        self.assertEqual([tuple(map(int, line.split())) for line in out.splitlines()],
+                         [row for rows_ in self.GOLDEN.values() for row in rows_])
+
+    def test_thermistor_tables_follow_the_49_resistance_formula(self):
+        import board_x652
+        spec = board_x652.load("thermistors.json")
+        for item in spec["thermistors"]:
+            ohms = spec["tables"][item["table"]]["celsius_ohm"]
+            table = board_x652.thermistor_mv(item, spec["tables"])
+            self.assertTrue(all(a[1] > b[1] for a, b in zip(table, table[1:])), item["label"])
+            for (t1, v1), (t2, v2) in zip(table, table[1:]):
+                if not 0 <= t1 < 60000:
+                    continue
+                for mv in range(v2, v1 + 1):
+                    new = t1 + (t2 - t1) * (mv - v1) / (v2 - v1)     # thermal-generic-adc.c
+                    r = item["pullup_ohm"] * mv / (item["pullup_mv"] - mv)
+                    i = next((n for n in range(1, len(ohms)) if ohms[n][1] <= r), len(ohms) - 1)
+                    (c1, r1), (c2, r2) = ohms[i - 1], ohms[i]
+                    old = 1000 * ((r - r2) * c1 + (r1 - r) * c2) / (r1 - r2)     # 4.9
+                    self.assertLess(abs(new - old), 600, (item["label"], mv))
+
+    def test_provider_from_a_kernel_build_is_found_by_path(self):
+        import provider_gate
+        import types
+        rel = "dm/mgk.user/drivers/x.ko"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "manifests").mkdir()
+            (root / "manifests/platform.json").write_text(json.dumps(
+                {"providers": [{"label": "//dm:mgk.user", "out": "x.ko", "bin_path": rel}]}))
+            seen = {}
+            fake = types.SimpleNamespace(
+                SOURCE=root, WS=root, META=root, query_files=lambda expression, name: seen.update(q=expression) or [],
+                check_scope=lambda *a: None, digest=lambda p: "0", write_json=lambda p, v: seen.update(report=v))
+            with self.assertRaises(RuntimeError):
+                provider_gate.check_products(fake)
+            built = root / "bazel-bin" / rel
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b"ko")
+            provider_gate.check_products(fake)
+            self.assertTrue(seen["report"]["passed"])
+            self.assertNotIn("mgk.user", seen["q"])
 
 
 if __name__ == "__main__":

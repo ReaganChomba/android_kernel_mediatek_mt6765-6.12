@@ -111,7 +111,8 @@ def enabled_compatibles(nodes):
 
 
 RESOURCE_CELLS = {"clocks": "#clock-cells", "power-domains": "#power-domain-cells",
-                  "phys": "#phy-cells", "dmas": "#dma-cells"}
+                  "phys": "#phy-cells", "dmas": "#dma-cells",
+                  "io-channels": "#io-channel-cells", "nvmem-cells": "#nvmem-cell-cells"}
 
 
 # Undefined-symbol names in a module's string table (linkers may tail-merge the

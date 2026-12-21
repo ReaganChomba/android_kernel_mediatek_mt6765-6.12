@@ -7,7 +7,7 @@
  * keeps it fed. Logs every result, deferred probes and the block devices to
  * the kernel log. Bulk data goes in at debug level, so a console shows only
  * the first errors and a short repeating report: online CPUs, the busiest
- * interrupts, and an eMMC read check.
+ * interrupts, temperatures, battery voltage and an eMMC read check.
  *
  * The kernel log is offered on a USB serial port. CPUs left offline by maxcpus=
  * are started once the clock driver is loaded: MT6765 needs its PLL and SCP
@@ -619,6 +619,57 @@ static void report_handoff(void)
 		close(fd);
 }
 
+/* Temperatures by zone, then the PMIC's battery and supply inputs in mV. */
+static void report_power(void)
+{
+	char path[600], type[32], value[32], line[400] = "";
+	struct dirent *e, *f;
+	size_t used = 0;
+	DIR *dir, *iio;
+	int i;
+
+	for (i = 0; i < 32; i++) {
+		snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/type", i);
+		if (!*get(path, type, sizeof(type)))
+			break;
+		type[strcspn(type, "-")] = '\0';
+		snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", i);
+		get(path, value, sizeof(value));
+		if (*value)
+			used += snprintf(line + used, sizeof(line) - used, " %s %.1f", type, atoi(value) / 1000.0);
+		else
+			used += snprintf(line + used, sizeof(line) - used, " %s ?", type);
+		if (used >= sizeof(line))
+			break;
+	}
+	say("  temp C:%s\n", i ? line : " no zones");
+
+	used = 0;
+	line[0] = '\0';
+	dir = opendir("/sys/bus/iio/devices");
+	while (dir && (e = readdir(dir))) {
+		snprintf(path, sizeof(path), "/sys/bus/iio/devices/%.200s/name", e->d_name);
+		if (!strstr(get(path, type, sizeof(type)), "mt635x-auxadc"))
+			continue;
+		snprintf(path, sizeof(path), "/sys/bus/iio/devices/%.200s", e->d_name);
+		iio = opendir(path);
+		while (iio && (f = readdir(iio)) && used < sizeof(line)) {
+			/* in_voltage<n>_<NAME>_input */
+			if (!strstr(f->d_name, "_BATADC_input") && !strstr(f->d_name, "_VCDT_input") &&
+			    !strstr(f->d_name, "_BAT_TEMP_input"))
+				continue;
+			snprintf(path, sizeof(path), "/sys/bus/iio/devices/%.200s/%.200s", e->d_name, f->d_name);
+			used += snprintf(line + used, sizeof(line) - used, " %.40s=%s", f->d_name,
+					 get(path, value, sizeof(value)));
+		}
+		if (iio)
+			closedir(iio);
+	}
+	if (dir)
+		closedir(dir);
+	say("  battery mV:%s\n", *line ? line : " no PMIC ADC");
+}
+
 static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
@@ -635,6 +686,7 @@ static void report(void)
 		    get("/sys/devices/system/cpu/online", online, sizeof(online)));
 		report_handoff();
 		report_irqs(6);
+		report_power();
 		if (*emmc > 0 && !waitpid(*emmc, NULL, WNOHANG))
 			say("  eMMC: check still blocked\n");
 		else

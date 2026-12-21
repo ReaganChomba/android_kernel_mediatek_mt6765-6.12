@@ -24,5 +24,9 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/regulator:mtk-dvfsrc-regulator.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/watchdog:mtk_wdt.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/irqchip/x652:irq-mtk-sysirq.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/nvmem:nvmem_mtk-devinfo.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/iio/adc:mt6577_auxadc.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/iio/adc:mt635x-auxadc.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/thermal/x652:mt6765-soc-temp.mgk_64_k612.6.12.user',
     ],
 )

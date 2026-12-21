@@ -216,7 +216,8 @@ What the gates recompute from the built bytes, against `boot_image` in
 The ramdisk `/init` is `platform/smoke/init.c`, built static with the pinned
 NDK r27c. It loads `mtk_wdt.ko` first, then the rest in order, logs each
 result, deferred probes, `/proc/partitions` and `/proc/modules` to the kernel
-log, waits 8 s and restarts. With `/init.chain` present (a recovery init in a
+log, waits 8 s, then repeats a short report (interrupts, temperatures, battery
+voltage, eMMC read) for 5 minutes and restarts. With `/init.chain` present (a recovery init in a
 local test ramdisk; never in this repository) it hands over to it instead.
 
 Watchdog: LK leaves the RGU watchdog running with interval 0xFFF (about 32 s).
@@ -234,3 +235,33 @@ Not verified:
 
 Each device action needs its own authorization: backing up recovery,
 writing it, booting it and restoring it.
+
+## Stage B7: temperatures and battery voltage
+
+| Reading | 6.12 driver | X652 4.9 equivalent |
+|---|---|---|
+| Five SoC sensors and their maximum | `platform/drivers/thermal/mt6765-soc-temp.c` (new) | `mtktscpu`, `tzts1..5` |
+| Board and modem-PA thermistors | `mt6577_auxadc` + ACK `generic-adc-thermal` | `mtktsAP`, `mtktsbtsmdpa` |
+| Battery temperature | `mt635x-auxadc` + ACK `generic-adc-thermal` | battery `temp` |
+| Battery and charger voltage | `mt635x-auxadc` IIO channels `BATADC`, `VCDT` | battery `voltage_now` |
+| Factory calibration words | `nvmem_mtk-devinfo` (from the loader's `atag,devinfo`) | devinfo |
+
+The donor covers the MT6765 sensors only in its legacy thermal bundle, which
+needs GPU, PPM and cooler interfaces, so there is one small new driver. Its
+register values and order of operations come from the 4.9 source. The
+conversion maths was compared with the 4.9 functions on 34.9 million random
+values (all equal); `test_ci.py` keeps a few of them.
+
+Over-temperature handling:
+
+- **117 degrees C:** the thermal controller resets the phone through the RGU,
+  without the kernel, as in 4.9. The driver arms this only if all five sensors
+  give believable readings, and says so in the log if it does not.
+- **110 degrees C:** the kernel restarts the phone. This is lower than 4.9
+  (117) because 6.12 cannot slow the CPUs yet.
+- **Battery at 60 degrees C:** reported only, until the reading is checked on
+  the phone. 4.9 restarts there.
+
+Thermistor tables are resistances from 4.9 in `thermistors.json`;
+`board_x652.py` turns them into millivolts. Not included: battery level and
+current (gauge), charging control, PMIC temperatures, CPU slowing.

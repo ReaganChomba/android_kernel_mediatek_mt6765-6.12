@@ -1,6 +1,7 @@
 """Register native Stage B providers and require their actual build products."""
 import hashlib
 import json
+from pathlib import Path
 
 
 def apply(ci):
@@ -29,6 +30,8 @@ def apply(ci):
                 source = ci.WS / name
                 ci.check_scope(source, ci.WS)
                 (path.parent / source.name).write_bytes(source.read_bytes())
+            for name in item.get("copy_port", []):   # sources that live in this repository
+                (path.parent / Path(name).name).write_bytes((ci.SOURCE / name).read_bytes())
             continue
         text = path.read_text(encoding="utf-8")
         if hashlib.sha256(text.encode()).hexdigest() != item["source_text_sha256_lf"]:
@@ -49,11 +52,14 @@ def apply(ci):
 
 def check_products(ci):
     manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
-    expression = "set(" + " ".join(p["label"] for p in manifest["providers"]) + ")"
+    expression = "set(" + " ".join(p["label"] for p in manifest["providers"] if "bin_path" not in p) + ")"
     files = ci.query_files(expression, "platform-provider-files")
     report, missing = [], []
     for provider in manifest["providers"]:
-        candidates = {str(path): path for path in files if path.name == provider["out"]}
+        if "bin_path" in provider:   # one module out of a kernel_build, at its known output path
+            candidates = {provider["bin_path"]: ci.WS / "bazel-bin" / provider["bin_path"]}
+        else:
+            candidates = {str(path): path for path in files if path.name == provider["out"]}
         if len(candidates) != 1:
             missing.append({"label": provider["label"], "out": provider["out"], "matches": len(candidates)})
             continue

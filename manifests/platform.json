@@ -29,6 +29,16 @@
       "reason": "Own package: a BUILD file in drivers/irqchip would hide its Kconfig from the root mgk_configs glob."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/thermal/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_thermal.BUILD",
+      "copy_port": [
+        "platform/drivers/thermal/mt6765-soc-temp.c",
+        "platform/drivers/thermal/mt6765-soc-temp.h"
+      ],
+      "reason": "Own package: a BUILD file in drivers/thermal would hide its Kconfig from the root mgk_configs glob. The donor has no MT6765 driver outside its legacy thermal bundle."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -187,6 +197,35 @@
       "source_files": [
         "drivers/irqchip/irq-mtk-sysirq.c"
       ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/nvmem:nvmem_mtk-devinfo.mgk_64_k612.6.12.user",
+      "out": "nvmem_mtk-devinfo.ko",
+      "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/iio/adc:mt6577_auxadc.mgk_64_k612.6.12.user",
+      "out": "mt6577_auxadc.ko",
+      "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/iio/adc:mt635x-auxadc.mgk_64_k612.6.12.user",
+      "out": "mt635x-auxadc.ko",
+      "registration": "existing_native_ddk_or_factory"
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/thermal/x652:mt6765-soc-temp.mgk_64_k612.6.12.user",
+      "out": "mt6765-soc-temp.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/thermal/mt6765-soc-temp.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12:mgk_64_k612.user",
+      "out": "thermal-generic-adc.ko",
+      "registration": "ack_kernel_build_module",
+      "bin_path": "kernel_device_modules-6.12/mgk_64_k612.user/drivers/thermal/thermal-generic-adc.ko"
     }
   ],
   "required_config": {
@@ -205,7 +244,11 @@
     "CONFIG_PSTORE": "y",
     "CONFIG_PSTORE_RAM": "y",
     "CONFIG_PSTORE_CONSOLE": "y",
-    "CONFIG_DEVICE_MODULES_MEDIATEK_WATCHDOG": "m"
+    "CONFIG_DEVICE_MODULES_MEDIATEK_WATCHDOG": "m",
+    "CONFIG_MTK_DEVINFO": "m",
+    "CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC": "m",
+    "CONFIG_MEDIATEK_MT635X_AUXADC": "m",
+    "CONFIG_GENERIC_ADC_THERMAL": "m"
   },
   "source_repairs": [
     {

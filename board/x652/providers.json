@@ -19,7 +19,14 @@
     {"label": "usb", "compatible": "mediatek,mt6765-usb20", "driver": "drivers/misc/mediatek/usb/usb20/musb_core.c", "stock_path": "/usb0@11200000", "built": true},
     {"label": "otg_iddig", "compatible": "mediatek,usb_iddig_bi_eint", "driver": "drivers/misc/mediatek/usb/usb20/usb20_host.c", "stock_path": "/otg_iddig", "built": true},
     {"label": "u2phy0", "compatible": "mediatek,generic-tphy-v1", "driver": "drivers/phy/mediatek/phy-mtk-tphy.c", "built": true},
-    {"label": "toprgu", "compatible": "mediatek,mt6589-wdt", "driver": "drivers/watchdog/mtk_wdt.c", "stock_path": "/toprgu@10007000", "built": true}
+    {"label": "toprgu", "compatible": "mediatek,mt6589-wdt", "driver": "drivers/watchdog/mtk_wdt.c", "stock_path": "/toprgu@10007000", "built": true},
+    {"label": "efuse", "compatible": "mediatek,devinfo", "driver": "drivers/nvmem/mtk-devinfo.c", "built": true},
+    {"label": "auxadc", "compatible": "mediatek,mt6765-auxadc", "driver": "drivers/iio/adc/mt6577_auxadc.c", "stock_path": "/auxadc@11001000", "built": true},
+    {"label": "pmic_auxadc", "compatible": "mediatek,mt6357-auxadc", "driver": "drivers/iio/adc/mt635x-auxadc.c", "parent": "main_pmic", "built": true},
+    {"label": "therm_ctrl", "compatible": "mediatek,mt6765-thermal", "driver": "platform/drivers/thermal/mt6765-soc-temp.c", "driver_tree": "port", "stock_path": "/therm_ctrl@1100b000", "built": true},
+    {"label": "tboard_thermistor1", "compatible": "generic-adc-thermal", "driver": "drivers/thermal/thermal-generic-adc.c", "driver_tree": "ack", "built": true},
+    {"label": "tboard_thermistor2", "compatible": "generic-adc-thermal", "driver": "drivers/thermal/thermal-generic-adc.c", "driver_tree": "ack", "built": true},
+    {"label": "battery_thermistor", "compatible": "generic-adc-thermal", "driver": "drivers/thermal/thermal-generic-adc.c", "driver_tree": "ack", "built": true}
   ],
   "dependency_bindings_reviewed": [
     {"module": "mtk_uart_apdma", "compatible": "mediatek,mt6577-uart-dma", "nodes": ["/dma-controller@11000580"], "evidence": "uart0 serial@11020000 has dmas = <&apdma 0 &apdma 1>, dma-names tx/rx, in both the 4.9 stock DT and the merged 6.12 DT; 8250_mtk.ko depends on mtk_uart_apdma.ko (closure, run 50452077485). Node reg/clock/dma-cells match 4.9 stock."}
