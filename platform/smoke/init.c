@@ -935,6 +935,16 @@ static void vsync_checks(struct screen *s)
 		flips++;
 	}
 	say("  vsync: %d page flips with events in %ld ms\n", flips, ms_since(&t0));
+
+	/* As TWRP 3.7 does: flips without an event, back to back (-EBUSY in device run 16). */
+	flip.flags = 0;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (flips = 0; flips < 30; flips++)
+		if (ioctl(s->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip)) {
+			say("  vsync: flip without event %d: %s\n", flips, strerror(errno));
+			break;
+		}
+	say("  vsync: %d page flips without events in %ld ms\n", flips, ms_since(&t0));
 }
 
 /* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */

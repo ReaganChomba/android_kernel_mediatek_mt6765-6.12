@@ -148,6 +148,7 @@ struct x652 {
 	struct drm_device drm;
 	struct drm_simple_display_pipe pipe;
 	struct drm_connector connector;
+	struct drm_crtc_funcs crtc_funcs;
 	struct backlight_device *bl;
 	void __iomem *regs[ARRAY_SIZE(blocks)];
 	void __iomem *ovl, *pwm, *rdma;
@@ -466,6 +467,22 @@ static void x652_update(struct drm_simple_display_pipe *pipe, struct drm_plane_s
 	x652_send_event(pipe);
 }
 
+/*
+ * A flip without an event cannot be waited for. TWRP 3.7 (Android 9 minui) flips
+ * like that and flips again at once, which a nonblocking commit answers with
+ * -EBUSY while the previous flip waits for its vblank (device run 16). Such flips
+ * are blocking commits here: they wait for the previous flip and for the vblank.
+ */
+static int x652_page_flip(struct drm_crtc *crtc, struct drm_framebuffer *fb,
+			  struct drm_pending_vblank_event *event, u32 flags,
+			  struct drm_modeset_acquire_ctx *ctx)
+{
+	if (event)
+		return drm_atomic_helper_page_flip(crtc, fb, event, flags, ctx);
+	return drm_atomic_helper_update_plane(crtc->primary, crtc, fb, 0, 0, WIDTH, HEIGHT,
+					      0, 0, WIDTH << 16, HEIGHT << 16, ctx);
+}
+
 /* The frame-done interrupt stays on; the vblank core decides whom to tell. */
 static int x652_enable_vblank(struct drm_simple_display_pipe *pipe)
 {
@@ -655,6 +672,9 @@ static int x652_probe(struct platform_device *pdev)
 					   ARRAY_SIZE(x652_formats), NULL, &d->connector);
 	if (ret)
 		return ret;
+	d->crtc_funcs = *d->pipe.crtc.funcs;
+	d->crtc_funcs.page_flip = x652_page_flip;
+	d->pipe.crtc.funcs = &d->crtc_funcs;
 	drm_mode_config_reset(&d->drm);
 	WRITE_ONCE(d->crtc_ready, d->vsync);
 

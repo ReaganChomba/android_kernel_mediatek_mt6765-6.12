@@ -388,6 +388,12 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
   page-flip events are sent there. If no frame-done interrupt arrives within
   100 ms at probe, the driver writes changes at once and has no vblank.
   Underflow and abnormal interrupts are counted in the log.
+- A page flip without an event is a blocking commit (waits for the previous flip
+  and the vblank). TWRP 3.7 flips that way, twice in a row, and got -EBUSY from
+  the nonblocking path (device run 16). Flips with an event stay nonblocking.
+- Device run 16: vsync 60.5 Hz (120 vblanks in 1982 ms, 60 flips with events in
+  997 ms, 60 interrupts/s, no underflow). TWRP found the card, chose RGB565 and
+  found `x652-backlight` by itself.
 - Device run 15: took over from LK; RGB565 and the backlight seen working.
 - Not yet: panel sleep and resume, more layers.
 
