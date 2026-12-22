@@ -6,10 +6,10 @@ package(
     ],
 )
 
-# X652: read-only probe of the display state LK leaves, before a display driver.
+# X652: display driver on the path LK leaves running.
 define_mgk_ddk_ko(
-    name = "x652-display-probe",
+    name = "x652-display",
     srcs = [
-        "x652-display-probe.c",
+        "x652-display.c",
     ],
 )

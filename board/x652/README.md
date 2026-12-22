@@ -356,20 +356,37 @@ the first screen runs on this supply. The panel driver will need it.
 
 Not included: the flash (AW3644), cameras and the other devices on these buses.
 
-## Stage B12a: what LK leaves on the display
+## Stage B12b: X652 display driver on LK's display path
 
-A small X652 display driver is planned. It would keep LK's running display path
-and change only the OVL layer and the display PWM (backlight). The donor's full
-display stack would need about 45 more modules and the GCE command engine.
-First, `platform/drivers/display/x652-display-probe.c` logs the registers such a
-driver depends on, without writing any:
+`platform/drivers/display/x652-display.c` replaces simpledrm. It keeps the display
+path LK starts (DSI video mode, OVL0, RDMA0, the panel as LK set it up) and changes
+only OVL0 layer 3 and the display PWM. The donor's full display stack would need
+about 45 more modules and the GCE command engine.
 
-- the larb0 bits that say whether the display reads through the IOMMU (M4U)
-- the OVL0 layers (LK uses layer 3), RDMA0, mutex 0 and the DSI timing
-- the display PWM
+What LK leaves (its log and the dumped LK image):
 
-Offsets are the 4.9 MT6765 ones. The gate `display_probe` checks that each block
-is at the address of its stock display node.
+- "ddp path m4u off": the display reads physical memory, not through the IOMMU.
+- Layer 0 shows the logo at 0x7ef40000 (pitch 2944), layer 3 the screen at
+  0x7f3be000 (pitch 2880), both BGRA8888 with alpha 255.
+- Its video memory 0x7ef40000 size 0xfb0000 is passed to the kernel as a no-map
+  /reserved-memory node (`mblock-8-framebuffer`); see `board/loader-dt-contract.json`.
+- The PWM has period 1023 and the duty in CON_1 bits 28:16 (LK: 202).
+
+The driver first logs the registers it depends on (larb0, OVL0, RDMA0, mutex 0,
+DSI timing, PWM). It takes over only if OVL0 does not use the IOMMU, its area is
+720x1600, layer 3 is on and inside the video memory, and LK's no-map reservation
+covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
+
+- Buffers: fixed 4.5 MiB slots in LK's video memory (3 of them), XRGB8888,
+  ARGB8888 or RGB565 (TWRP uses RGB565). Layer 3 is made opaque as in the donor
+  (alpha 255 and constant blending).
+- Backlight: `/sys/class/backlight/x652-backlight`, 0 to 1023, starting at LK's
+  level; 0 switches the PWM off.
+- Not yet: vsync (a flip can tear), panel sleep and resume, more layers.
+
+The gate `display` checks that each register block is at the address of its stock
+display node, that the video memory is LK's framebuffer reservation and that the
+display holds the same clocks as the first screen.
 
 ## The boot loader's watchdog
 

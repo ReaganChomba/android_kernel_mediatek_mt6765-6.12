@@ -35,6 +35,6 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/power/supply/x652:mt6357-charger-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/regulator/x652:ktd2151-x652.mgk_64_k612.6.12.user',
-        '//kernel_device_modules-6.12/drivers/gpu/x652:x652-display-probe.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/gpu/x652:x652-display.mgk_64_k612.6.12.user',
     ],
 )

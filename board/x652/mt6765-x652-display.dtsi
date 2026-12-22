@@ -1,11 +1,19 @@
 /*
- * X652 display, step 1: a read-only probe of the display state LK leaves
- * (platform/drivers/display). The addresses are those of the stock display nodes;
- * the board gate "display_probe" checks that they still match.
+ * X652 display (platform/drivers/display/x652-display.c): takes over the path LK leaves.
+ *
+ * The buffers live in LK's video memory, which LK reserves itself when it starts the
+ * kernel (LK log: "mblock-8-framebuffer", 0x7ef40000 size 0xfb0000, no-map). It is not
+ * reserved again here (the reserved_memory gate forbids overlapping LK). The driver
+ * uses it only if a no-map /reserved-memory node covers exactly x652,lk-video-memory.
+ * The register blocks are those of the stock display nodes (board gate "display").
+ * The clocks are the ones the first screen holds; the driver takes them before
+ * simpledrm lets go, so that nothing turns them off.
  */
+#include <dt-bindings/clock/mt6765-clk.h>
+
 / {
-	display_probe: display-probe {
-		compatible = "x652,display-probe";
+	x652_display: display {
+		compatible = "x652,display";
 		reg = <0 0x14003000 0 0x1000>,
 		      <0 0x1400b000 0 0x1000>,
 		      <0 0x1400c000 0 0x1000>,
@@ -14,5 +22,23 @@
 		      <0 0x14014000 0 0x1000>,
 		      <0 0x1100e000 0 0x1000>;
 		reg-names = "larb0", "ovl0", "ovl0_2l", "rdma0", "mutex", "dsi0", "pwm";
+		x652,lk-video-memory = <0 0x7ef40000 0 0xfb0000>;
+		clocks = <&mmsys_config CLK_MM_SMI_COMMON>,
+			 <&mmsys_config CLK_MM_SMI_LARB0>,
+			 <&mmsys_config CLK_MM_SMI_COMM0>,
+			 <&mmsys_config CLK_MM_SMI_COMM1>,
+			 <&mmsys_config CLK_MM_DISP_OVL0>,
+			 <&mmsys_config CLK_MM_DISP_OVL0_2L>,
+			 <&mmsys_config CLK_MM_DISP_RDMA0>,
+			 <&mmsys_config CLK_MM_DISP_COLOR0>,
+			 <&mmsys_config CLK_MM_DISP_CCORR0>,
+			 <&mmsys_config CLK_MM_DISP_AAL0>,
+			 <&mmsys_config CLK_MM_DISP_GAMMA0>,
+			 <&mmsys_config CLK_MM_DISP_DITHER0>,
+			 <&mmsys_config CLK_MM_DSI0>,
+			 <&mmsys_config CLK_MM_DIG_DSI>,
+			 <&mmsys_config CLK_MM_F26M_HRTWT>,
+			 <&apmixed CLK_APMIXED_MIPID0_26M>,
+			 <&infracfg_ao CLK_IFR_DISP_PWM>;
 	};
 };

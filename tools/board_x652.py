@@ -793,10 +793,21 @@ DISPLAY_BLOCKS = {"larb0": "mediatek,smi_larb0", "ovl0": "mediatek,disp_ovl0", "
                   "pwm": "mediatek,disp_pwm0"}
 
 
-def gate_display_probe(merged):
-    """Every block the display probe reads is at the address of its stock display node."""
+def gate_display(merged, contract=None):
+    """Display blocks at their stock addresses; video memory exactly LK's framebuffer reservation; clocks held."""
     failures, bases = [], {}
-    _, probe = merged.label("display_probe")
+    contract = contract or json.loads(LOADER_CONTRACT.read_text())
+    _, probe = merged.label("x652_display")
+    _, fb = merged.label("lk_framebuffer")
+    region = next(r for r in contract["boot_image"]["lk_reservations"] if r["name"] == "framebuffer")
+    vram = u32s(probe.get("x652,lk-video-memory", b""))
+    start, size = (vram[0] << 32 | vram[1], vram[2] << 32 | vram[3]) if len(vram) == 4 else (0, 0)
+    if (start, start + size) != (int(region["start"], 16), int(region["end"], 16)):
+        failures.append("x652,lk-video-memory %#x+%#x is not the LK framebuffer reservation %s" % (start, size, region))
+    if "memory-region" in probe:
+        failures.append("the display must not reserve memory of its own; LK reserves it")
+    if probe.get("clocks") != fb.get("clocks"):
+        failures.append("display clocks differ from the first screen's, so some could be turned off at takeover")
     names = strings(probe.get("reg-names", b""))
     regs = u32s(probe.get("reg", b""))
     if sorted(names) != sorted(DISPLAY_BLOCKS) or len(regs) != 4 * len(names):
@@ -810,7 +821,7 @@ def gate_display_probe(merged):
         bases[name] = "0x%x" % base
         if stock != [base]:
             failures.append("%s at 0x%x, stock node %s" % (name, base, ["0x%x" % s for s in stock]))
-    return {"passed": not failures, "failures": failures, "blocks": bases}
+    return {"passed": not failures, "failures": failures, "blocks": bases, "vram": [hex(start), hex(size)]}
 
 
 def gate_otg_vbus(merged):
@@ -923,7 +934,7 @@ def check(dm, out, cpp):
         "keys": gate_keys(merged),
         "charger": gate_charger(merged),
         "i2c": gate_i2c(merged),
-        "display_probe": gate_display_probe(merged),
+        "display": gate_display(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

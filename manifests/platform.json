@@ -80,7 +80,7 @@
       "create": true,
       "append_file": "platform/ddk/drivers_display.BUILD",
       "copy_port": [
-        "platform/drivers/display/x652-display-probe.c"
+        "platform/drivers/display/x652-display.c"
       ],
       "reason": "Own package, outside the donor display tree."
     },
@@ -315,11 +315,11 @@
       ]
     },
     {
-      "label": "//kernel_device_modules-6.12/drivers/gpu/x652:x652-display-probe.mgk_64_k612.6.12.user",
-      "out": "x652-display-probe.ko",
+      "label": "//kernel_device_modules-6.12/drivers/gpu/x652:x652-display.mgk_64_k612.6.12.user",
+      "out": "x652-display.ko",
       "registration": "new_native_ddk",
       "source_files": [
-        "platform/drivers/display/x652-display-probe.c"
+        "platform/drivers/display/x652-display.c"
       ]
     },
     {

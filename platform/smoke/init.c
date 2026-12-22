@@ -695,7 +695,8 @@ static int open_class(const char *sys, const char *path, int flags)
 
 struct screen {
 	int fd;
-	unsigned int width, height, pitch, fb;
+	unsigned int width, height, pitch, fb, crtc, connector;
+	struct drm_mode_modeinfo mode;
 	unsigned char *map;
 };
 
@@ -735,9 +736,17 @@ static const char *open_screen(struct screen *s)
 	struct drm_mode_crtc crtc = { };
 	unsigned int n;
 
-	s->fd = open_class("/sys/class/drm/card0/dev", "/dev/smoke-card0", O_RDWR);
+	/* The X652 driver's card is not card0 when it replaces simpledrm. */
+	for (n = 0, s->fd = -1; s->fd < 0 && n < 8; n++) {
+		char sys[64], node[32];
+
+		snprintf(sys, sizeof(sys), "/sys/class/drm/card%u/dev", n);
+		snprintf(node, sizeof(node), "/dev/smoke-card%u", n);
+		s->fd = open_class(sys, node, O_RDWR);
+	}
 	if (s->fd < 0)
 		return "no DRM device";
+	say("  screen: card%u\n", n - 1);
 	errno = 0;	/* a check below can fail without an error code */
 	res.crtc_id_ptr = (unsigned long)crtcs;
 	res.connector_id_ptr = (unsigned long)connectors;
@@ -772,7 +781,9 @@ static const char *open_screen(struct screen *s)
 	s->map = mmap(NULL, dumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, map.offset);
 	if (s->map == MAP_FAILED)
 		return "map";
-	crtc.crtc_id = crtcs[0];
+	s->crtc = crtc.crtc_id = crtcs[0];
+	s->connector = connectors[0];
+	s->mode = modes[0];
 	crtc.fb_id = s->fb;
 	crtc.set_connectors_ptr = (unsigned long)connectors;
 	crtc.count_connectors = 1;
@@ -804,6 +815,82 @@ static int open_input(const char *name, const char *node, int flags)
 	return fd;
 }
 
+static int show(struct screen *s, unsigned int fb)
+{
+	struct drm_mode_crtc crtc = { .crtc_id = s->crtc, .fb_id = fb, .count_connectors = 1,
+				      .set_connectors_ptr = (unsigned long)&s->connector, .mode_valid = 1,
+				      .mode = s->mode };
+
+	return ioctl(s->fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+}
+
+static void set_backlight(const char *dir, int level)
+{
+	char path[300], value[16];
+
+	snprintf(path, sizeof(path), "%s/brightness", dir);
+	snprintf(value, sizeof(value), "%d", level);
+	put(path, value);
+	snprintf(path, sizeof(path), "%s/actual_brightness", dir);
+	say("  backlight: set %d, reads %s\n", level, get(path, value, sizeof(value)));
+}
+
+/*
+ * With the X652 display driver: an RGB565 frame (the colour bars in reverse order) for
+ * six seconds, then back; the backlight dimmed for three seconds, then back.
+ */
+#define BACKLIGHT "/sys/class/backlight/x652-backlight"
+static void display_checks(struct screen *s, const unsigned int *bars)
+{
+	struct drm_mode_create_dumb dumb = { .width = s->width, .height = s->height, .bpp = 16 };
+	struct drm_mode_fb_cmd2 fb = { .width = s->width, .height = s->height,
+				       .pixel_format = 'R' | 'G' << 8 | '1' << 16 | '6' << 24 };
+	struct drm_mode_map_dumb map = { };
+	char name[32] = "", value[16];
+	struct drm_version version = { .name = name, .name_len = sizeof(name) - 1 };
+	unsigned short *p;
+	int x, y, level;
+
+	if (ioctl(s->fd, DRM_IOCTL_VERSION, &version) || strcmp(name, "x652-display")) {
+		say("  screen: driver %s\n", name);
+		return;
+	}
+	if (ioctl(s->fd, DRM_IOCTL_MODE_CREATE_DUMB, &dumb)) {
+		say("  screen: RGB565 buffer: %s\n", strerror(errno));
+		return;
+	}
+	fb.handles[0] = map.handle = dumb.handle;
+	fb.pitches[0] = dumb.pitch;
+	if (ioctl(s->fd, DRM_IOCTL_MODE_ADDFB2, &fb) || ioctl(s->fd, DRM_IOCTL_MODE_MAP_DUMB, &map)) {
+		say("  screen: RGB565 framebuffer: %s\n", strerror(errno));
+		return;
+	}
+	p = mmap(NULL, dumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, map.offset);
+	if (p == MAP_FAILED) {
+		say("  screen: RGB565 map: %s\n", strerror(errno));
+		return;
+	}
+	for (y = 0; y < (int)s->height; y++)
+		for (x = 0; x < (int)s->width; x++) {
+			unsigned int c = y < (int)s->height / 5 ? bars[7 - x * 8 / s->width] : 0x404040;
+
+			p[(size_t)y * dumb.pitch / 2 + x] = (c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 0x1f);
+		}
+	if (show(s, fb.fb_id)) {
+		say("  screen: RGB565 not accepted: %s\n", strerror(errno));
+		return;
+	}
+	say("  screen: RGB565 shown, colour bars in reverse order\n");
+	sleep(6);
+	say(show(s, s->fb) ? "  screen: XRGB8888 back failed\n" : "  screen: XRGB8888 back\n");
+
+	level = atoi(get(BACKLIGHT "/brightness", value, sizeof(value)));
+	say("  backlight: %s of %s\n", value, get(BACKLIGHT "/max_brightness", value, sizeof(value)));
+	set_backlight(BACKLIGHT, 80);
+	sleep(3);
+	set_backlight(BACKLIGHT, level > 0 ? level : 600);
+}
+
 /* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */
 static void panel(void)
 {
@@ -829,6 +916,7 @@ static void panel(void)
 		for (i = 0; i < 16; i++)
 			fill(&s, 4 + (w - 8) * i / 16, h / 5, 4 + (w - 8) * (i + 1) / 16, h / 5 + 80, i * 0x111111);
 		say("  screen: %dx%d drawn\n", w, h);
+		display_checks(&s, bars);
 	}
 	for (i = 0; (fd = open_input("mtk-tpd", "/dev/smoke-touch", O_RDONLY)) < 0 && i < 30; i++)
 		sleep(1);

@@ -840,28 +840,33 @@ class I2cTests(unittest.TestCase):
             self.assertFalse(gate(**change)["passed"], change)
 
 
-class DisplayProbeTests(unittest.TestCase):
-    def test_display_probe_gate(self):
+class DisplayTests(unittest.TestCase):
+    def test_display_gate(self):
         import board_x652
         import struct
         import types
         u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
         blocks = dict(zip(board_x652.DISPLAY_BLOCKS, range(0x14000000, 0x14100000, 0x1000)))
 
-        def gate(moved=None, twice=None):
+        def gate(moved=None, twice=None, vram=(0x7ef40000, 0xfb0000), own=False, clocks=b"c1"):
             nodes = {"/n%s" % name: {"compatible": compat.encode() + b"\0", "reg": u32(0, blocks[name], 0, 0x1000)}
                      for name, compat in board_x652.DISPLAY_BLOCKS.items()}
             if twice:
                 nodes["/again"] = dict(nodes["/n" + twice])
-            probe = {"reg-names": b"\0".join(n.encode() for n in blocks) + b"\0",
+            probe = {"reg-names": b"\0".join(n.encode() for n in blocks) + b"\0", "clocks": clocks,
+                     "x652,lk-video-memory": u32(0, vram[0], 0, vram[1]), **({"memory-region": u32(7)} if own else {}),
                      "reg": b"".join(u32(0, blocks[n] + (0x1000 if n == moved else 0), 0, 0x1000) for n in blocks)}
-            return board_x652.gate_display_probe(types.SimpleNamespace(
-                label=lambda name: ("/probe", probe), nodes=nodes))
+            fb = {"reg": u32(0, 0x7f3be000, 0, 0x465000), "clocks": b"c1"}
+            contract = {"boot_image": {"lk_reservations": [{"name": "framebuffer", "start": "0x7ef40000", "end": "0x7fef0000"}]}}
+            return board_x652.gate_display(types.SimpleNamespace(
+                label=lambda name: {"x652_display": ("/display", probe), "lk_framebuffer": ("/fb", fb)}[name],
+                nodes=nodes), contract)
 
         good = gate()
         self.assertTrue(good["passed"], good["failures"])
-        self.assertFalse(gate(moved="dsi0")["passed"])
-        self.assertFalse(gate(twice="pwm")["passed"])
+        for change in ({"moved": "dsi0"}, {"twice": "pwm"}, {"vram": (0x7ef40000, 0x100000)}, {"own": True},
+                       {"clocks": b"c2"}):
+            self.assertFalse(gate(**change)["passed"], change)
 
 
 class ChargerTests(unittest.TestCase):
