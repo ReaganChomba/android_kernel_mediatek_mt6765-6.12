@@ -356,6 +356,21 @@ the first screen runs on this supply. The panel driver will need it.
 
 Not included: the flash (AW3644), cameras and the other devices on these buses.
 
+## Stage B12a: what LK leaves on the display
+
+A small X652 display driver is planned. It would keep LK's running display path
+and change only the OVL layer and the display PWM (backlight). The donor's full
+display stack would need about 45 more modules and the GCE command engine.
+First, `platform/drivers/display/x652-display-probe.c` logs the registers such a
+driver depends on, without writing any:
+
+- the larb0 bits that say whether the display reads through the IOMMU (M4U)
+- the OVL0 layers (LK uses layer 3), RDMA0, mutex 0 and the DSI timing
+- the display PWM
+
+Offsets are the 4.9 MT6765 ones. The gate `display_probe` checks that each block
+is at the address of its stock display node.
+
 ## The boot loader's watchdog
 
 LK leaves the hardware watchdog running with about 5 seconds left when the

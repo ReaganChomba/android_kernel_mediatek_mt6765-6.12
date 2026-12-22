@@ -76,6 +76,15 @@
       "reason": "Own package, so that the donor regulator package stays as it is."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/gpu/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_display.BUILD",
+      "copy_port": [
+        "platform/drivers/display/x652-display-probe.c"
+      ],
+      "reason": "Own package, outside the donor display tree."
+    },
+    {
       "path": "kernel_device_modules-6.12/BUILD.bazel",
       "source_text_sha256_lf": "ef2f6adb15ae6238cdbba82641336a1756df1d48667c4182eb939d2a8f9ec9cc",
       "append_file": "platform/ddk/root.BUILD"
@@ -303,6 +312,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/regulator/ktd2151-x652.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/gpu/x652:x652-display-probe.mgk_64_k612.6.12.user",
+      "out": "x652-display-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/display/x652-display-probe.c"
       ]
     },
     {

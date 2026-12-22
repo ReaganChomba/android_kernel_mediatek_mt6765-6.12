@@ -840,6 +840,30 @@ class I2cTests(unittest.TestCase):
             self.assertFalse(gate(**change)["passed"], change)
 
 
+class DisplayProbeTests(unittest.TestCase):
+    def test_display_probe_gate(self):
+        import board_x652
+        import struct
+        import types
+        u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
+        blocks = dict(zip(board_x652.DISPLAY_BLOCKS, range(0x14000000, 0x14100000, 0x1000)))
+
+        def gate(moved=None, twice=None):
+            nodes = {"/n%s" % name: {"compatible": compat.encode() + b"\0", "reg": u32(0, blocks[name], 0, 0x1000)}
+                     for name, compat in board_x652.DISPLAY_BLOCKS.items()}
+            if twice:
+                nodes["/again"] = dict(nodes["/n" + twice])
+            probe = {"reg-names": b"\0".join(n.encode() for n in blocks) + b"\0",
+                     "reg": b"".join(u32(0, blocks[n] + (0x1000 if n == moved else 0), 0, 0x1000) for n in blocks)}
+            return board_x652.gate_display_probe(types.SimpleNamespace(
+                label=lambda name: ("/probe", probe), nodes=nodes))
+
+        good = gate()
+        self.assertTrue(good["passed"], good["failures"])
+        self.assertFalse(gate(moved="dsi0")["passed"])
+        self.assertFalse(gate(twice="pwm")["passed"])
+
+
 class ChargerTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gcc"), "needs gcc")
     def test_charging_rules(self):

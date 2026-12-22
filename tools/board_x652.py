@@ -224,7 +224,7 @@ def generate_base(dm):
         raise RuntimeError("Donor product tail changed; re-review dropped items")
     includes = "".join('#include "%s"\n' % name for name in spec["keep_includes"])
     layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
-                                                                "panel_layer", "keys_layer", "charger_layer"))
+                                                                "panel_layer", "keys_layer", "charger_layer", "display_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -788,6 +788,31 @@ def gate_i2c(merged):
     return {"passed": not failures, "failures": failures, "buses": buses, "lcd_bias": path}
 
 
+DISPLAY_BLOCKS = {"larb0": "mediatek,smi_larb0", "ovl0": "mediatek,disp_ovl0", "ovl0_2l": "mediatek,disp_ovl0_2l",
+                  "rdma0": "mediatek,disp_rdma0", "mutex": "mediatek,disp_mutex0", "dsi0": "mediatek,dsi0",
+                  "pwm": "mediatek,disp_pwm0"}
+
+
+def gate_display_probe(merged):
+    """Every block the display probe reads is at the address of its stock display node."""
+    failures, bases = [], {}
+    _, probe = merged.label("display_probe")
+    names = strings(probe.get("reg-names", b""))
+    regs = u32s(probe.get("reg", b""))
+    if sorted(names) != sorted(DISPLAY_BLOCKS) or len(regs) != 4 * len(names):
+        failures.append("probe blocks %s" % names)
+        return {"passed": False, "failures": failures}
+    for i, name in enumerate(names):
+        base = regs[4 * i] << 32 | regs[4 * i + 1]
+        stock = [u32s(n["reg"])[:2] for n in merged.nodes.values()
+                 if DISPLAY_BLOCKS[name] in strings(n.get("compatible", b"")) and "reg" in n]
+        stock = [hi << 32 | lo for hi, lo in stock]
+        bases[name] = "0x%x" % base
+        if stock != [base]:
+            failures.append("%s at 0x%x, stock node %s" % (name, base, ["0x%x" % s for s in stock]))
+    return {"passed": not failures, "failures": failures, "blocks": bases}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -898,6 +923,7 @@ def check(dm, out, cpp):
         "keys": gate_keys(merged),
         "charger": gate_charger(merged),
         "i2c": gate_i2c(merged),
+        "display_probe": gate_display_probe(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

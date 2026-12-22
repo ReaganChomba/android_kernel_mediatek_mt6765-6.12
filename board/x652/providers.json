@@ -40,7 +40,8 @@
     {"label": "i2c4", "compatible": "mediatek,mt6765-i2c", "driver": "drivers/i2c/busses/i2c-mt65xx.c", "stock_path": "/i2c4@11011000", "built": true},
     {"label": "i2c5", "compatible": "mediatek,mt6765-i2c", "driver": "drivers/i2c/busses/i2c-mt65xx.c", "stock_path": "/i2c5@11016000", "built": true},
     {"label": "i2c6", "compatible": "mediatek,mt6765-i2c", "driver": "drivers/i2c/busses/i2c-mt65xx.c", "stock_path": "/i2c6@1100d000", "built": true},
-    {"label": "i2c_lcd_bias_mtk", "compatible": "mediatek,i2c_lcd_bias", "driver": "platform/drivers/regulator/ktd2151-x652.c", "driver_tree": "port", "parent": "i2c5", "built": true}
+    {"label": "i2c_lcd_bias_mtk", "compatible": "mediatek,i2c_lcd_bias", "driver": "platform/drivers/regulator/ktd2151-x652.c", "driver_tree": "port", "parent": "i2c5", "built": true},
+    {"label": "display_probe", "compatible": "x652,display-probe", "driver": "platform/drivers/display/x652-display-probe.c", "driver_tree": "port", "built": true}
   ],
   "dependency_bindings_reviewed": [
     {"module": "mtk_uart_apdma", "compatible": "mediatek,mt6577-uart-dma", "nodes": ["/dma-controller@11000580"], "evidence": "uart0 serial@11020000 has dmas = <&apdma 0 &apdma 1>, dma-names tx/rx, in both the 4.9 stock DT and the merged 6.12 DT; 8250_mtk.ko depends on mtk_uart_apdma.ko (closure, run 50452077485). Node reg/clock/dma-cells match 4.9 stock."}
