@@ -10,6 +10,8 @@
  * simpledrm lets go, so that nothing turns them off.
  */
 #include <dt-bindings/clock/mt6765-clk.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 
 / {
 	x652_display: display {
@@ -22,6 +24,9 @@
 		      <0 0x14014000 0 0x1000>,
 		      <0 0x1100e000 0 0x1000>;
 		reg-names = "larb0", "ovl0", "ovl0_2l", "rdma0", "mutex", "dsi0", "pwm";
+		/* RDMA0, as the stock disp_rdma0 node: active low, through sysirq (gate "display") */
+		interrupt-parent = <&sysirq>;
+		interrupts = <GIC_SPI 218 IRQ_TYPE_LEVEL_LOW>;
 		x652,lk-video-memory = <0 0x7ef40000 0 0xfb0000>;
 		clocks = <&mmsys_config CLK_MM_SMI_COMMON>,
 			 <&mmsys_config CLK_MM_SMI_LARB0>,

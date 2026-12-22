@@ -14,17 +14,23 @@
  * state described above and LK's reservation of its video memory (no-map, exactly the
  * range in x652,lk-video-memory) is in /reserved-memory. Otherwise simpledrm stays.
  *
- * Not included yet: vsync (registers are written at once, so a flip can tear), panel
- * sleep and resume, more than one layer.
+ * Vsync: layer changes are written in the RDMA0 "frame done" interrupt, in the
+ * vertical blanking before the next frame, and page-flip events are sent there. If
+ * that interrupt does not arrive at probe, changes are written at once as before.
+ *
+ * Not included yet: panel sleep and resume, more than one layer.
  *
  * Offsets: 4.9 drivers/misc/mediatek/video/mt6765/dispsys (ddp_reg_ovl.h, ddp_reg_dma.h,
- * ddp_reg_mutex.h, ddp_reg_dsi.h, ddp_reg_pq.h) and m4u/mt6765/m4u_reg.h. Layer formats
+ * ddp_reg_mutex.h, ddp_reg_dsi.h, ddp_reg_pq.h) and m4u/mt6765/m4u_reg.h. RDMA
+ * interrupt bits and the write-~status acknowledge: 4.9 ddp_irq.c. Layer formats
  * and the opaque setting follow the donor mtk_disp_ovl.c (MT6765: RGB565 is CFMT 0).
  */
 #include <linux/aperture.h>
 #include <linux/backlight.h>
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/completion.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -47,6 +53,7 @@
 #include <drm/drm_modes.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_simple_kms_helper.h>
+#include <drm/drm_vblank.h>
 
 #define WIDTH		720
 #define HEIGHT		1600
@@ -68,6 +75,12 @@
 #define PITCH_SRC		GENMASK(15, 0)
 #define PITCH_CONST_BLD		BIT(28)
 #define OVL_L3_ADDR		0xfa0
+/* RDMA0 */
+#define RDMA_INT_ENABLE		0x000
+#define RDMA_INT_STATUS		0x004
+#define RDMA_FRAME_DONE		BIT(2)
+#define RDMA_ABNORMAL		BIT(3)
+#define RDMA_UNDERFLOW		BIT(4)
 /* display PWM */
 #define PWM_EN			0x000
 #define PWM_COMMIT		0x00c
@@ -137,7 +150,13 @@ struct x652 {
 	struct drm_connector connector;
 	struct backlight_device *bl;
 	void __iomem *regs[ARRAY_SIZE(blocks)];
-	void __iomem *ovl, *pwm;
+	void __iomem *ovl, *pwm, *rdma;
+	/* vsync */
+	spinlock_t irq_lock;	/* pending layer */
+	bool vsync, pending, crtc_ready;
+	u32 pend_con, pend_pitch, pend_addr;
+	unsigned long frames, underflows, abnormal;
+	struct completion first_frame;
 	phys_addr_t vram;
 	void *vram_map;
 	size_t slot_size;
@@ -321,17 +340,67 @@ static const struct drm_connector_funcs x652_connector_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
 };
 
-/* Layer 3, opaque as in the donor: alpha enabled at 255 and constant blending. */
+static void x652_write_layer(struct x652 *d, u32 con, u32 pitch, u32 addr)
+{
+	u32 keep_con = readl(d->ovl + OVL_L3_CON) & ~(CON_ALPHA | CON_AEN | CON_CFMT | CON_BTSW | CON_RGB_SWAP);
+	u32 keep_pitch = readl(d->ovl + OVL_L3_PITCH) & ~(PITCH_SRC | PITCH_CONST_BLD);
+
+	writel(keep_con | con, d->ovl + OVL_L3_CON);
+	writel(keep_pitch | pitch, d->ovl + OVL_L3_PITCH);
+	writel(addr, d->ovl + OVL_L3_ADDR);
+}
+
+/*
+ * Layer 3, opaque as in the donor: alpha enabled at 255 and constant blending.
+ * With vsync the registers are written in the next frame-done interrupt.
+ */
 static void x652_show(struct x652 *d, struct drm_framebuffer *fb)
 {
 	u32 cfmt = fb->format->format == DRM_FORMAT_RGB565 ? 0 : 2;
-	u32 con = readl(d->ovl + OVL_L3_CON) & ~(CON_ALPHA | CON_AEN | CON_CFMT | CON_BTSW | CON_RGB_SWAP);
-	u32 pitch = readl(d->ovl + OVL_L3_PITCH) & ~PITCH_SRC;
+	u32 con = FIELD_PREP(CON_ALPHA, 0xff) | CON_AEN | FIELD_PREP(CON_CFMT, cfmt);
+	u32 pitch = PITCH_CONST_BLD | fb->pitches[0];
+	u32 addr = to_bo(fb->obj[0])->paddr + fb->offsets[0];
+	unsigned long flags;
 
-	con |= FIELD_PREP(CON_ALPHA, 0xff) | CON_AEN | FIELD_PREP(CON_CFMT, cfmt);
-	writel(con, d->ovl + OVL_L3_CON);
-	writel(pitch | PITCH_CONST_BLD | fb->pitches[0], d->ovl + OVL_L3_PITCH);
-	writel(to_bo(fb->obj[0])->paddr + fb->offsets[0], d->ovl + OVL_L3_ADDR);
+	if (!d->vsync) {
+		x652_write_layer(d, con, pitch, addr);
+		return;
+	}
+	spin_lock_irqsave(&d->irq_lock, flags);
+	d->pend_con = con;
+	d->pend_pitch = pitch;
+	d->pend_addr = addr;
+	d->pending = true;
+	spin_unlock_irqrestore(&d->irq_lock, flags);
+}
+
+static irqreturn_t x652_irq(int irq, void *data)
+{
+	struct x652 *d = data;
+	u32 status = readl(d->rdma + RDMA_INT_STATUS);
+
+	if (!status)
+		return IRQ_NONE;
+	writel(~status, d->rdma + RDMA_INT_STATUS);
+	if (status & RDMA_UNDERFLOW)
+		dev_err_ratelimited(d->drm.dev, "RDMA0 underflow, %lu so far\n", ++d->underflows);
+	if (status & RDMA_ABNORMAL)
+		dev_err_ratelimited(d->drm.dev, "RDMA0 abnormal, %lu so far\n", ++d->abnormal);
+	if (!(status & RDMA_FRAME_DONE))
+		return IRQ_HANDLED;
+
+	/* Frame done: the vertical blanking before the next frame starts. */
+	spin_lock(&d->irq_lock);
+	if (d->pending) {
+		x652_write_layer(d, d->pend_con, d->pend_pitch, d->pend_addr);
+		d->pending = false;
+	}
+	spin_unlock(&d->irq_lock);
+	if (!d->frames++)
+		complete(&d->first_frame);
+	if (READ_ONCE(d->crtc_ready))
+		drm_crtc_handle_vblank(&d->pipe.crtc);
+	return IRQ_HANDLED;
 }
 
 static int x652_check(struct drm_simple_display_pipe *pipe, struct drm_plane_state *plane,
@@ -348,7 +417,24 @@ static int x652_check(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 	return 0;
 }
 
-/* No vblank interrupt yet: the atomic helpers complete page-flip events at once. */
+/* With vsync the event goes out at the vblank that shows the frame; else at once. */
+static void x652_send_event(struct drm_simple_display_pipe *pipe)
+{
+	struct x652 *d = to_x652(pipe->crtc.dev);
+	struct drm_crtc *crtc = &pipe->crtc;
+	struct drm_pending_vblank_event *event = crtc->state->event;
+
+	if (!event)
+		return;
+	crtc->state->event = NULL;
+	spin_lock_irq(&crtc->dev->event_lock);
+	if (d->vsync && crtc->state->active && drm_crtc_vblank_get(crtc) == 0)
+		drm_crtc_arm_vblank_event(crtc, event);
+	else
+		drm_crtc_send_vblank_event(crtc, event);
+	spin_unlock_irq(&crtc->dev->event_lock);
+}
+
 static void x652_enable(struct drm_simple_display_pipe *pipe, struct drm_crtc_state *crtc,
 			struct drm_plane_state *plane)
 {
@@ -356,12 +442,19 @@ static void x652_enable(struct drm_simple_display_pipe *pipe, struct drm_crtc_st
 
 	if (plane->fb)
 		x652_show(d, plane->fb);
+	if (d->vsync)
+		drm_crtc_vblank_on(&pipe->crtc);
 	x652_blank(d, false);
+	x652_send_event(pipe);
 }
 
 static void x652_disable(struct drm_simple_display_pipe *pipe)
 {
-	x652_blank(to_x652(pipe->crtc.dev), true);
+	struct x652 *d = to_x652(pipe->crtc.dev);
+
+	x652_blank(d, true);
+	if (d->vsync)
+		drm_crtc_vblank_off(&pipe->crtc);
 }
 
 static void x652_update(struct drm_simple_display_pipe *pipe, struct drm_plane_state *old)
@@ -370,6 +463,17 @@ static void x652_update(struct drm_simple_display_pipe *pipe, struct drm_plane_s
 
 	if (plane->fb && plane->crtc && plane->crtc->state->active)
 		x652_show(to_x652(pipe->crtc.dev), plane->fb);
+	x652_send_event(pipe);
+}
+
+/* The frame-done interrupt stays on; the vblank core decides whom to tell. */
+static int x652_enable_vblank(struct drm_simple_display_pipe *pipe)
+{
+	return 0;
+}
+
+static void x652_disable_vblank(struct drm_simple_display_pipe *pipe)
+{
 }
 
 static const struct drm_simple_display_pipe_funcs x652_pipe_funcs = {
@@ -377,6 +481,8 @@ static const struct drm_simple_display_pipe_funcs x652_pipe_funcs = {
 	.enable = x652_enable,
 	.disable = x652_disable,
 	.update = x652_update,
+	.enable_vblank = x652_enable_vblank,
+	.disable_vblank = x652_disable_vblank,
 };
 
 static const struct drm_mode_config_funcs x652_mode_config_funcs = {
@@ -402,6 +508,7 @@ static int x652_map(struct x652 *d, struct platform_device *pdev)
 			return -ENOMEM;
 	}
 	d->ovl = d->regs[1];
+	d->rdma = d->regs[3];
 	d->pwm = d->regs[6];
 	return 0;
 }
@@ -504,6 +611,21 @@ static int x652_probe(struct platform_device *pdev)
 	d->slot_size = PAGE_ALIGN((size_t)WIDTH * 4 * HEIGHT);
 	d->slots = min_t(size_t, resource_size(&vram) / d->slot_size, BITS_PER_LONG);
 
+	/*
+	 * Vsync: frame done, abnormal and underflow (LK enables these and frame start).
+	 * Used only if a frame-done interrupt arrives within 100 ms (60 Hz panel).
+	 */
+	spin_lock_init(&d->irq_lock);
+	init_completion(&d->first_frame);
+	ret = platform_get_irq_optional(pdev, 0);
+	if (ret > 0) {
+		writel(RDMA_FRAME_DONE | RDMA_ABNORMAL | RDMA_UNDERFLOW, d->rdma + RDMA_INT_ENABLE);
+		ret = devm_request_irq(dev, ret, x652_irq, 0, "x652-display", d);
+	}
+	if (!ret && wait_for_completion_timeout(&d->first_frame, msecs_to_jiffies(100)))
+		d->vsync = !drm_vblank_init(&d->drm, 1);
+	dev_info(dev, "vsync %s (%d)\n", d->vsync ? "on" : "off, changes are written at once", ret);
+
 	ret = aperture_remove_conflicting_devices(vram.start, resource_size(&vram), "x652-display");
 	if (ret)
 		return ret;
@@ -534,13 +656,14 @@ static int x652_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	drm_mode_config_reset(&d->drm);
+	WRITE_ONCE(d->crtc_ready, d->vsync);
 
 	platform_set_drvdata(pdev, d);
 	ret = drm_dev_register(&d->drm, 0);
 	if (ret)
 		return ret;
-	dev_info(dev, "took over from LK: %u buffers of %zu KiB, backlight %d of %d\n",
-		 d->slots, d->slot_size >> 10, props.brightness, PWM_MAX);
+	dev_info(dev, "took over from LK: %u buffers of %zu KiB, backlight %d of %d, %lu frames so far\n",
+		 d->slots, d->slot_size >> 10, props.brightness, PWM_MAX, d->frames);
 	return 0;
 }
 

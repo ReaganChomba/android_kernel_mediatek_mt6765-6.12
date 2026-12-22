@@ -848,24 +848,26 @@ class DisplayTests(unittest.TestCase):
         u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
         blocks = dict(zip(board_x652.DISPLAY_BLOCKS, range(0x14000000, 0x14100000, 0x1000)))
 
-        def gate(moved=None, twice=None, vram=(0x7ef40000, 0xfb0000), own=False, clocks=b"c1"):
+        def gate(moved=None, twice=None, vram=(0x7ef40000, 0xfb0000), own=False, clocks=b"c1", irq=218):
             nodes = {"/n%s" % name: {"compatible": compat.encode() + b"\0", "reg": u32(0, blocks[name], 0, 0x1000)}
                      for name, compat in board_x652.DISPLAY_BLOCKS.items()}
+            nodes["/nrdma0"].update({"interrupts": u32(0, 218, 8), "interrupt-parent": u32(5)})
             if twice:
                 nodes["/again"] = dict(nodes["/n" + twice])
             probe = {"reg-names": b"\0".join(n.encode() for n in blocks) + b"\0", "clocks": clocks,
+                     "interrupts": u32(0, irq, 8), "interrupt-parent": u32(5),
                      "x652,lk-video-memory": u32(0, vram[0], 0, vram[1]), **({"memory-region": u32(7)} if own else {}),
                      "reg": b"".join(u32(0, blocks[n] + (0x1000 if n == moved else 0), 0, 0x1000) for n in blocks)}
             fb = {"reg": u32(0, 0x7f3be000, 0, 0x465000), "clocks": b"c1"}
             contract = {"boot_image": {"lk_reservations": [{"name": "framebuffer", "start": "0x7ef40000", "end": "0x7fef0000"}]}}
             return board_x652.gate_display(types.SimpleNamespace(
                 label=lambda name: {"x652_display": ("/display", probe), "lk_framebuffer": ("/fb", fb)}[name],
-                nodes=nodes), contract)
+                nodes={**nodes, "/display": probe}, by_phandle={5: "/sysirq"}), contract)
 
         good = gate()
         self.assertTrue(good["passed"], good["failures"])
         for change in ({"moved": "dsi0"}, {"twice": "pwm"}, {"vram": (0x7ef40000, 0x100000)}, {"own": True},
-                       {"clocks": b"c2"}):
+                       {"clocks": b"c2"}, {"irq": 219}):
             self.assertFalse(gate(**change)["passed"], change)
 
 

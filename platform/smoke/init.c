@@ -846,7 +846,7 @@ static void display_checks(struct screen *s, const unsigned int *bars)
 	struct drm_mode_fb_cmd2 fb = { .width = s->width, .height = s->height,
 				       .pixel_format = 'R' | 'G' << 8 | '1' << 16 | '6' << 24 };
 	struct drm_mode_map_dumb map = { };
-	char name[32] = "", value[16];
+	char name[32] = "", value[16], max[16];
 	struct drm_version version = { .name = name, .name_len = sizeof(name) - 1 };
 	unsigned short *p;
 	int x, y, level;
@@ -885,10 +885,56 @@ static void display_checks(struct screen *s, const unsigned int *bars)
 	say(show(s, s->fb) ? "  screen: XRGB8888 back failed\n" : "  screen: XRGB8888 back\n");
 
 	level = atoi(get(BACKLIGHT "/brightness", value, sizeof(value)));
-	say("  backlight: %s of %s\n", value, get(BACKLIGHT "/max_brightness", value, sizeof(value)));
+	say("  backlight: %d of %s\n", level, get(BACKLIGHT "/max_brightness", max, sizeof(max)));
 	set_backlight(BACKLIGHT, 80);
 	sleep(3);
 	set_backlight(BACKLIGHT, level > 0 ? level : 600);
+}
+
+static long ms_since(const struct timespec *t0)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (now.tv_sec - t0->tv_sec) * 1000 + (now.tv_nsec - t0->tv_nsec) / 1000000;
+}
+
+/* Vsync: 120 vblank waits (2 s at 60 Hz), then 60 page flips, each waiting for its event. */
+static void vsync_checks(struct screen *s)
+{
+	struct drm_mode_crtc_page_flip flip = { .crtc_id = s->crtc, .fb_id = s->fb,
+						.flags = DRM_MODE_PAGE_FLIP_EVENT };
+	struct pollfd pfd = { .fd = s->fd, .events = POLLIN };
+	union drm_wait_vblank vbl;
+	struct timespec t0;
+	char event[256];
+	int i, flips = 0;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (i = 0; i < 120; i++) {
+		memset(&vbl, 0, sizeof(vbl));
+		vbl.request.type = _DRM_VBLANK_RELATIVE;
+		vbl.request.sequence = 1;
+		if (ioctl(s->fd, DRM_IOCTL_WAIT_VBLANK, &vbl)) {
+			say("  vsync: wait %d: %s\n", i, strerror(errno));
+			break;
+		}
+	}
+	say("  vsync: %d vblanks in %ld ms, counter %u\n", i, ms_since(&t0), vbl.reply.sequence);
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (i = 0; i < 60; i++) {
+		if (ioctl(s->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip)) {
+			say("  vsync: flip %d: %s\n", i, strerror(errno));
+			break;
+		}
+		if (poll(&pfd, 1, 200) != 1 || read(s->fd, event, sizeof(event)) <= 0) {
+			say("  vsync: no event for flip %d\n", i);
+			break;
+		}
+		flips++;
+	}
+	say("  vsync: %d page flips with events in %ld ms\n", flips, ms_since(&t0));
 }
 
 /* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */
@@ -917,6 +963,7 @@ static void panel(void)
 			fill(&s, 4 + (w - 8) * i / 16, h / 5, 4 + (w - 8) * (i + 1) / 16, h / 5 + 80, i * 0x111111);
 		say("  screen: %dx%d drawn\n", w, h);
 		display_checks(&s, bars);
+		vsync_checks(&s);
 	}
 	for (i = 0; (fd = open_input("mtk-tpd", "/dev/smoke-touch", O_RDONLY)) < 0 && i < 30; i++)
 		sleep(1);

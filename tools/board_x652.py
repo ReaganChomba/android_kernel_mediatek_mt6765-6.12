@@ -797,7 +797,7 @@ def gate_display(merged, contract=None):
     """Display blocks at their stock addresses; video memory exactly LK's framebuffer reservation; clocks held."""
     failures, bases = [], {}
     contract = contract or json.loads(LOADER_CONTRACT.read_text())
-    _, probe = merged.label("x652_display")
+    dpath, probe = merged.label("x652_display")
     _, fb = merged.label("lk_framebuffer")
     region = next(r for r in contract["boot_image"]["lk_reservations"] if r["name"] == "framebuffer")
     vram = u32s(probe.get("x652,lk-video-memory", b""))
@@ -806,6 +806,13 @@ def gate_display(merged, contract=None):
         failures.append("x652,lk-video-memory %#x+%#x is not the LK framebuffer reservation %s" % (start, size, region))
     if "memory-region" in probe:
         failures.append("the display must not reserve memory of its own; LK reserves it")
+    rdma = [path for path, node in merged.nodes.items()
+            if DISPLAY_BLOCKS["rdma0"] in strings(node.get("compatible", b"")) and path != dpath]
+    if len(rdma) != 1:
+        failures.append("stock RDMA0 node not found once: %s" % rdma)
+    elif probe.get("interrupts") != merged.nodes[rdma[0]].get("interrupts") or \
+            irq_parent(merged, dpath) != irq_parent(merged, rdma[0]):
+        failures.append("display interrupt differs from the stock RDMA0 node %s" % rdma[0])
     if probe.get("clocks") != fb.get("clocks"):
         failures.append("display clocks differ from the first screen's, so some could be turned off at takeover")
     names = strings(probe.get("reg-names", b""))

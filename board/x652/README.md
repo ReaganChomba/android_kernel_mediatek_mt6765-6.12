@@ -382,11 +382,19 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
   (alpha 255 and constant blending).
 - Backlight: `/sys/class/backlight/x652-backlight`, 0 to 1023, starting at LK's
   level; 0 switches the PWM off.
-- Not yet: vsync (a flip can tear), panel sleep and resume, more layers.
+- Vsync: the RDMA0 "frame done" interrupt (SPI 218, active low through sysirq, as
+  the stock `disp_rdma0` node; bits and the write-~status acknowledge as 4.9
+  `ddp_irq.c`). Layer changes are written there, in the vertical blanking, and
+  page-flip events are sent there. If no frame-done interrupt arrives within
+  100 ms at probe, the driver writes changes at once and has no vblank.
+  Underflow and abnormal interrupts are counted in the log.
+- Device run 15: took over from LK; RGB565 and the backlight seen working.
+- Not yet: panel sleep and resume, more layers.
 
 The gate `display` checks that each register block is at the address of its stock
 display node, that the video memory is LK's framebuffer reservation and that the
-display holds the same clocks as the first screen.
+display holds the same clocks as the first screen, and that its interrupt is the
+stock RDMA0 one.
 
 ## The boot loader's watchdog
 
