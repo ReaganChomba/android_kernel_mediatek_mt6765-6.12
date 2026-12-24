@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X652 GPU (GE8320) power inputs on the GPU node, for the stage-1 probe and the
+ * later pvrsrvkm port. 4.9 kept them on its gpufreq node (mt6765.dts:2620-2625):
+ * clk_mux = TOP_MFG_SEL, main parent = TOP_MFGPLL, sub parent = clk26m, MTCMOS =
+ * SCP_SYS_MFG_ASYNC / MFG / MFG_CORE0. 6.12 has those MTCMOS only as scpsys power
+ * domains (clk-mt6765-pg.c:2936-2940 has them commented out); names as in the
+ * donor gpufreq node (mt6765.dts:3482-3501), which no closure driver binds.
+ * Interrupt routing stays in mt6765-x652-irq.dtsi.
+ */
+&mfg_doma {
+	clocks = <&topckgen CLK_TOP_MFG_SEL>,
+		 <&topckgen CLK_TOP_MFGPLL>,
+		 <&clk26m>;
+	clock-names = "clk_mux", "clk_main_parent", "clk_sub_parent";
+	power-domains = <&scpsys MT6765_POWER_DOMAIN_MFG_ASYNC>,
+			<&scpsys MT6765_POWER_DOMAIN_MFG>,
+			<&scpsys MT6765_POWER_DOMAIN_MFG_CORE0>;
+	power-domain-names = "pd_mfg_async", "pd_mfg", "pd_mfg_core0";
+	/*
+	 * Donor property for its GED driver, which is not in the module closure; the
+	 * stage-1 probe takes no supply (no Vcore request). Without a driver for /ged the
+	 * closure's supplier check fails, so it goes until GED is ported.
+	 */
+	/delete-property/ ged-supply;
+};

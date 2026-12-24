@@ -418,14 +418,29 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
   The video stream, DSI clocks, LCD bias and panel/touch reset stay on, so the
   panel keeps its registers and the touch firmware stays loaded (4.9 instead
   stops video, powers the panel down and resends its init table in command
-  mode). Off by default since device run 18; `panel_sleep=1` (module parameter)
-  turns it on.
+  mode). Removed after device run 18; replaced by panel power (below).
 - Device run 18: XBGR8888 frame accepted; panel sleep and wake each took 155 ms
   with no DCS errors, but after the wakes in TWRP the picture had two thin black
   columns with flickering edges at the left, the same after every wake (run 17,
   without panel sleep, looked right). So the panel needs the 4.9 wake path; until
   then output off/on only switches the backlight.
-- Not yet: full panel power-off, more layers.
+- Panel power (`panel_power=1`, module parameter, off by default): the 4.9
+  power-off/on. Off: touch told first (X652_PANEL_OFF_PRE: IRQ off, work
+  cancelled), video stop as 4.9 `ddp_dsi_stop` (DSI_START 0, command mode, not
+  busy, HS clock off), 0x28, 20 ms, 0x10, 270 ms, LCD bias ENN, 5 ms, ENP off,
+  then the touch chip to sleep (0xa5 = 3). On: bias as 4.9 (ENN low, ENP low,
+  ENP high, ENN high, KTD2151 0x00/0x01 = 0x14, 0x03 = 0x33, 0xff = 0x80), touch
+  and panel reset as the 4.9 panel driver, the 113-entry init table in command
+  mode (`x652_panel_init_table.h`, generated from the 4.9 panel driver, equal to
+  the table LK sends; `tools/panel_table_test.c` checks the packets), video
+  again, 0x29 120 ms after the 0x11, then the touch driver checks the chip ID and
+  reloads its firmware if the chip lost it. Pins: reset GPIO45, ENP GPIO154, ENN
+  GPIO159 and the touch reset GPIO174 (shared with the touch driver), as the
+  stock mtkfb pinctrl states; gate `panel_power`. If any pin, the KTD2151 or
+  started burst-mode DSI is missing at probe, the driver logs "panel power not
+  available" and keeps the backlight-only blank. The smoke test switches
+  `panel_power` on for its three off/on cycles only.
+- Not yet: more layers.
 
 The gate `display` checks that each register block is at the address of its stock
 display node, that the video memory is LK's framebuffer reservation and that the
@@ -450,3 +465,57 @@ kernel starts (device run 9: two resets at 5.18 s of kernel time). `mtk_wdt` has
 to load before that. Every init for this phone must load it among the first
 modules, and a slow console can use up the time: the first run 9 image had a full
 screen console that took 25 to 50 ms per line.
+
+## Combined stage-1 build (after device run 19)
+
+One build with the 4.9 panel power-off/on (above) and a first, mostly read-only
+step for each remaining block. Nothing here loads firmware, starts a secure OS,
+changes CPU frequency or voltage, or writes the gauge beyond its latch bits.
+
+- Fuel gauge (`platform/drivers/gauge`, layer `mt6765-x652-gauge.dtsi`, gate
+  `gauge`): binds `mtk_gauge` (MFD cell "mt6357-gauge"), reads gauge current
+  and the coulomb counter as 4.9 `mt6357_gauge.c` (only FGADC_CON1 bits 0 and 3,
+  the latch handshake, are written) and estimates the charge from the stock
+  battery0 profile (copied from the stock `bat_gm30` node, byte-equal, gate).
+  No power_supply and no capacity: 4.9 has no X652 Q_MAX, so the estimate is
+  relative to the table end and nothing acts on it. The donor's RTC nvmem cells
+  are dropped (no RTC driver in the closure). `tools/gauge_math_test.c` checks
+  the arithmetic against the stock tables. Smoke line `gauge:`.
+- CPU frequency (`platform/drivers/cpufreq`, layer `mt6765-x652-cpufreq.dtsi`,
+  gate `cpu_dvfs`): read-only report of ARMPLL/CCIPLL, CKDIV1, VPROC and
+  VSRAM_PROC against the 4.9 C62LY table (level 5, from the efuse segment
+  cells; only the level is printed). It writes nothing (the gate scans its
+  source). On 4.9 SSPM firmware does DVFS; no 6.12 driver does it yet. Smoke
+  line `cpu dvfs:`.
+- USB OTG: the charger does not charge while the USB controller is in host mode
+  (`mt_usb_is_device()`, as 4.9 charger detection), so the phone never charges
+  from its own GPIO42 boost; log "USB host mode on: not charging, CHRDET n". The
+  smoke test logs every OTG change to `/otg.log` (the serial link is gone in
+  host mode), makes a USB disk read-only before reading 4 MiB of it, and gives
+  the gadget its device role back after host mode (cmode 0, then 3).
+- Modem: smoke only, read only. In recovery mode LK loads no modem and makes no
+  CCCI carve-outs; the smoke test checks that LK's `ccci,modem_info_v2` and the
+  reserved memory agree ("modem: RESULT ... consistent"). No CCCI module.
+- Connectivity (`platform/drivers/connectivity`, layer
+  `mt6765-x652-connectivity.dtsi`, gate `consys`): stage 1a binds
+  `consys@18002000` and reads only always-on AP registers (SPM power status,
+  CONN bus protection, the CONNSYS CPU reset bit); supplies VCN18/VCN28/VCN33
+  are named, not enabled. `power-domains` is removed for this stage, because
+  genpd would power CONN at bind with the donor's bus-protection table, which
+  differs from 4.9. The chip-ID test (`chipid_test`) refuses until a later
+  build restores the domain with the 4.9 table. Smoke lines `consys:`.
+- GPU (`platform/drivers/gpu/x652-rgx-probe.c`, layer `mt6765-x652-gpu.dtsi`):
+  idle at load. `echo 1 > /sys/module/x652_rgx_probe/parameters/run` (by hand)
+  powers MFG_ASYNC, MFG, MFG_CORE0 in the 4.9 order at 26 MHz, checks the SPM
+  status and bus protection, reads the BVNC (expected 22.87.104.18, DDK
+  1.10@5130912) and powers off. No GPU register write, interrupt or firmware.
+  The donor `ged-supply` is dropped (no GED driver in the closure).
+- TEE (`platform/drivers/tee/x652-teei-probe.c`): binds `microtrust,utos`, counts
+  its two interrupts and checks the soter shared memory and the 0x70000000
+  teei reservation without mapping them. No SMC: the first 280-driver SMC starts
+  the secure OS.
+- Cameras (`platform/drivers/camera`, gate `camera`): binds `kd_camera_hw1`.
+  Writing 1 to `scan` (the smoke test does it after its first report) powers
+  each of the five sensors with its 4.9 sequence under the CAM power domain,
+  reads its ID and powers it off. The AF supply (vldo28, also the touch supply)
+  is never taken. No SENINF, ISP, lens, EEPROM or flash.

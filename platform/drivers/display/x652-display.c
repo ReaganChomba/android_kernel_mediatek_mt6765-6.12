@@ -18,24 +18,21 @@
  * vertical blanking before the next frame, and page-flip events are sent there. If
  * that interrupt does not arrive at probe, changes are written at once as before.
  *
- * Panel sleep: when the output is turned off the backlight goes off and the panel gets
- * DCS display off (0x28) and sleep in (0x10); when it is turned on again, sleep out
- * (0x11) and display on (0x29), with the waits of the 4.9 panel driver (20 and 120 ms
- * after 0x28 and 0x10; 0x29 at least 120 ms after 0x11). The commands are short DCS
- * packets sent in video mode through the DSI "VM command" registers, the way 4.9 sends
- * its 0x29 after resume (ddp_dsi.c DSI_set_cmdq_V2 and DSI_EnableVM_CMD, waiting for
- * VM_CMD_DONE as its cmdq variant does). Unlike 4.9 the video stream, the DSI clocks,
- * the LCD bias and the panel/touch reset stay as they are, so the panel keeps its
- * registers and the touch firmware stays loaded; 4.9 instead stops video, powers the
- * panel down and resends its init table.
+ * Panel power (panel_power=1, off by default until tested on the phone): the 4.9
+ * suspend/resume sequence. Off: video stopped (DSI command mode), DCS 0x28, 20 ms,
+ * 0x10, 270 ms, then the LCD bias off (ENN, 5 ms, ENP). On: bias on with the KTD2151
+ * writes, touch and panel reset, the 113-entry init table in command mode ending
+ * with 0x11, video again, 0x29 at least 120 ms after the 0x11. Unlike 4.9 the DSI
+ * stays powered and configured (no ULPS, no clock gating, no DSI reset) and OVL0,
+ * RDMA0 and the mutex are not touched; their start of frame comes from DSI0. The
+ * touch driver is told before and after (x652-panel-client.h) because the FT8006P is
+ * one chip for screen and touch and shares the reset. With panel_power=0 the output
+ * off/on only switches the backlight (device runs 17 and 19: picture right).
+ * Device run 18 tried sleep in/out alone through the video-mode command path: the
+ * picture came back with black columns at the left; 4.9 never does that.
  *
- * Off by default (panel_sleep=1 turns it on): in device run 18 every wake left two thin
- * black columns with flickering edges at the left of the picture, the same after each
- * wake, until the next boot. 4.9 never wakes the panel this way; the 4.9 path (power
- * off, init table, sleep out in command mode) is not implemented yet. With it off the
- * output off/on only switches the backlight, as in run 17, where TWRP looked right.
- *
- * Not included yet: full panel power-off, more than one layer.
+ * Not included yet: system suspend, the touch gesture mode (bias kept on), more
+ * than one layer.
  *
  * Offsets: 4.9 drivers/misc/mediatek/video/mt6765/dispsys (ddp_reg_ovl.h, ddp_reg_dma.h,
  * ddp_reg_mutex.h, ddp_reg_dsi.h, ddp_reg_pq.h) and m4u/mt6765/m4u_reg.h. RDMA
@@ -52,11 +49,14 @@
 #include <linux/completion.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
+#include <linux/gpio/consumer.h>
+#include <linux/i2c.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
@@ -76,6 +76,10 @@
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_simple_kms_helper.h>
 #include <drm/drm_vblank.h>
+
+#include "x652-panel-client.h"
+#include "x652_panel_pack.h"
+#include "x652_panel_init_table.h"
 
 #define WIDTH		720
 #define HEIGHT		1600
@@ -105,9 +109,20 @@
 #define RDMA_UNDERFLOW		BIT(4)
 /* DSI0 (4.9 ddp_reg_dsi.h; data IDs ddp_dsi.h) */
 #define DSI_START		0x000
+#define DSI_START_VIDEO		BIT(0)
 #define DSI_VM_CMD_START	BIT(16)
 #define DSI_INTSTA		0x00c
+#define DSI_INT_CMD_DONE	BIT(1)
 #define DSI_VM_CMD_DONE		BIT(5)
+#define DSI_INT_BUSY		BIT(31)
+#define DSI_MODE_CTRL		0x014
+#define DSI_MODE		GENMASK(1, 0)	/* 0 command, 3 burst video */
+#define DSI_MODE_CMD		0
+#define DSI_MODE_BURST		3
+#define DSI_CMDQ_SIZE		0x060
+#define DSI_PHY_LCCON		0x104
+#define LC_HS_TX_EN		BIT(0)
+#define DSI_CMDQ0		0x200
 #define DSI_VM_CMD_CON		0x130
 #define VM_CMD_EN		BIT(0)
 #define VM_LONG_PKT		BIT(1)
@@ -176,6 +191,12 @@ static const struct probe_reg probe_regs[] = {
 	{ "dsi0", 0x050, "HSA_WC" },
 	{ "dsi0", 0x054, "HBP_WC" },
 	{ "dsi0", 0x058, "HFP_WC" },
+	{ "dsi0", 0x008, "INTEN" },
+	{ "dsi0", 0x060, "CMDQ_SIZE" },
+	{ "dsi0", 0x0a0, "TIME_CON0" },
+	{ "dsi0", 0x104, "PHY_LCCON" },
+	{ "dsi0", 0x108, "PHY_LD0CON" },
+	{ "dsi0", 0x200, "CMDQ0" },
 	{ "pwm", 0x000, "EN" },
 	{ "pwm", 0x018, "CON_0" },
 	{ "pwm", 0x01c, "CON_1" },
@@ -192,6 +213,13 @@ struct x652 {
 	void __iomem *regs[ARRAY_SIZE(blocks)];
 	void __iomem *ovl, *pwm, *rdma, *dsi;
 	bool panel_on;		/* the panel as LK left it: on */
+	/* panel power */
+	struct gpio_desc *lcm_rst, *enp, *enn, *tp_rst;
+	struct i2c_client *bias;
+	bool power_ok;		/* all of the above found, in the state LK leaves */
+	ktime_t sleep_out;	/* when the 0x11 went out */
+	unsigned int no_cmd_done;	/* commands that ended without CMD_DONE */
+	u32 lccon;		/* PHY_LCCON before the video stop */
 	/* vsync */
 	spinlock_t irq_lock;	/* pending layer */
 	bool vsync, pending, crtc_ready;
@@ -355,11 +383,7 @@ static void x652_blank(struct x652 *d, bool blanked)
 	mutex_unlock(&d->lock);
 }
 
-/* -------------------------------------------------------------- panel sleep */
-
-static bool panel_sleep;
-module_param(panel_sleep, bool, 0644);
-MODULE_PARM_DESC(panel_sleep, "Put the panel to sleep (DCS 0x28/0x10) when the output is off (leaves artefacts, run 18)");
+/* -------------------------------------------------------------- panel power */
 
 /*
  * One short DCS packet in video mode, sent in the vertical front porch: 4.9
@@ -390,38 +414,275 @@ static int x652_dcs(struct x652 *d, u8 cmd, int param)
 	return ret;
 }
 
-/* 4.9 lcm suspend_setting: 0x28, 20 ms, 0x10, 120 ms. */
-static void x652_panel_sleep(struct x652 *d)
-{
-	ktime_t t0 = ktime_get();
+static bool panel_power;
+module_param(panel_power, bool, 0644);
+MODULE_PARM_DESC(panel_power, "Power the panel off and on with the output, as 4.9 (test)");
 
-	if (!panel_sleep || !d->panel_on)
-		return;
-	if (x652_dcs(d, 0x28, -1))
-		return;
-	msleep(20);
-	if (x652_dcs(d, 0x10, -1))
-		return;
-	msleep(120);
-	d->panel_on = false;
-	dev_info(d->drm.dev, "panel asleep (%lld ms)\n", ktime_ms_delta(ktime_get(), t0));
+static BLOCKING_NOTIFIER_HEAD(x652_panel_chain);
+
+int x652_panel_register_client(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&x652_panel_chain, nb);
+}
+EXPORT_SYMBOL_GPL(x652_panel_register_client);
+
+int x652_panel_unregister_client(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_unregister(&x652_panel_chain, nb);
+}
+EXPORT_SYMBOL_GPL(x652_panel_unregister_client);
+
+static void x652_rmw(void __iomem *reg, u32 mask, u32 val)
+{
+	writel((readl(reg) & ~mask) | val, reg);
 }
 
-/* Sleep out, then display on at least 120 ms later (4.9 lcm_display_on), then 20 ms. */
-static void x652_panel_wake(struct x652 *d)
+/* Physical levels, as the 4.9 pinctrl states out0/out1. */
+static void x652_pin(struct gpio_desc *g, int level)
+{
+	gpiod_direction_output_raw(g, level);
+}
+
+static int x652_dsi_idle(struct x652 *d, u64 timeout_us)
+{
+	u32 sta;
+
+	return readl_poll_timeout(d->dsi + DSI_INTSTA, sta, !(sta & DSI_INT_BUSY), 10, timeout_us);
+}
+
+/*
+ * One packet in command mode: 4.9 DSI_set_cmdq_V2 with force_update=1: wait not busy,
+ * fill the queue and CMDQ_SIZE, DSI_START 0 then 1, wait not busy (dsi_wait_not_busy:
+ * BUSY, about 100 ms). 6.12: CMD_DONE is cleared before and counted after, only as a
+ * diagnostic; 4.9 waits for BUSY alone.
+ */
+static int x652_cmd(struct x652 *d, u8 cmd, u8 count, const u8 *param)
+{
+	u32 w[X652_CMDQ_WORDS];	/* 512 bytes; the table needs at most 6 words */
+	unsigned int n, i;
+	int ret;
+
+	n = x652_dsi_pack(cmd, count, param, w);
+	if (!n)
+		return -EINVAL;
+	ret = x652_dsi_idle(d, 100 * USEC_PER_MSEC);
+	if (ret)
+		goto err;
+	for (i = 0; i < n; i++)
+		writel(w[i], d->dsi + DSI_CMDQ0 + 4 * i);
+	writel(n, d->dsi + DSI_CMDQ_SIZE);
+	writel((u32)~DSI_INT_CMD_DONE, d->dsi + DSI_INTSTA);	/* write 0 to clear */
+	x652_rmw(d->dsi + DSI_START, DSI_START_VIDEO, 0);
+	x652_rmw(d->dsi + DSI_START, DSI_START_VIDEO, DSI_START_VIDEO);
+	ret = x652_dsi_idle(d, 100 * USEC_PER_MSEC);
+	if (ret)
+		goto err;
+	if (!(readl(d->dsi + DSI_INTSTA) & DSI_INT_CMD_DONE))
+		d->no_cmd_done++;
+	writel((u32)~DSI_INT_CMD_DONE, d->dsi + DSI_INTSTA);
+	return 0;
+err:
+	dev_err(d->drm.dev, "command 0x%02x (%u bytes) not sent: INTSTA 0x%08x MODE 0x%08x\n",
+		cmd, count, readl(d->dsi + DSI_INTSTA), readl(d->dsi + DSI_MODE_CTRL));
+	return ret;
+}
+
+/* 4.9 ddp_dsi_stop, video branch: DSI_START 0, command mode, wait not busy (1 s), HS clock off. */
+static int x652_video_stop(struct x652 *d)
+{
+	int ret;
+
+	d->lccon = readl(d->dsi + DSI_PHY_LCCON);	/* restored by x652_video_start */
+	x652_rmw(d->dsi + DSI_START, DSI_START_VIDEO, 0);
+	x652_rmw(d->dsi + DSI_MODE_CTRL, DSI_MODE, DSI_MODE_CMD);
+	ret = x652_dsi_idle(d, USEC_PER_SEC);
+	if (ret)
+		return ret;
+	x652_rmw(d->dsi + DSI_PHY_LCCON, LC_HS_TX_EN, 0);
+	/* 6.12: 4.9 also writes INTEN = 0 and INTSTA = 0; this driver uses no DSI interrupt. */
+	return 0;
+}
+
+/*
+ * 4.9 ddp_dsi_start (mode, HS clock on) and ddp_dsi_trigger (DSI_START 0 then 1).
+ * 6.12: PHY_LCCON gets back the value it had before the stop (LK's; 4.9 sets
+ * LC_HS_TX_EN = 1); the trigger's MMSYS_MISC = 0x14 write is left out (LK's value stays).
+ */
+static void x652_video_start(struct x652 *d)
+{
+	x652_rmw(d->dsi + DSI_MODE_CTRL, DSI_MODE, DSI_MODE_BURST);
+	writel(d->lccon | LC_HS_TX_EN, d->dsi + DSI_PHY_LCCON);
+	x652_rmw(d->dsi + DSI_START, DSI_START_VIDEO, 0);
+	x652_rmw(d->dsi + DSI_START, DSI_START_VIDEO, DSI_START_VIDEO);
+}
+
+/* 4.9 lcm_resume_power + lcm_init_power. I2C errors are logged and ignored, as 4.9. */
+static int x652_bias_on(struct x652 *d)
+{
+	static const u8 regs[][2] = { { 0x00, 0x14 }, { 0x01, 0x14 }, { 0x03, 0x33 }, { 0xff, 0x80 } };
+	int i, errors = 0;
+
+	x652_pin(d->enn, 0);
+	usleep_range(2000, 2500);
+	x652_pin(d->enp, 0);
+	usleep_range(6000, 6500);
+	x652_pin(d->enp, 1);
+	usleep_range(5000, 5500);
+	x652_pin(d->enn, 1);
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		if (i2c_smbus_write_byte_data(d->bias, regs[i][0], regs[i][1]) < 0)
+			errors++;
+		usleep_range(1000, 1500);
+	}
+	return errors;
+}
+
+/* 4.9 lcm_resume: touch and panel reset, 5 ms apart, 20 ms after; then the table. */
+static int x652_reset_and_init(struct x652 *d)
+{
+	const u8 *p = x652_init_table, *end = p + sizeof(x652_init_table);
+	int ret = 0;
+
+	x652_pin(d->tp_rst, 0);
+	usleep_range(5000, 5500);
+	x652_pin(d->lcm_rst, 0);
+	usleep_range(5000, 5500);
+	x652_pin(d->tp_rst, 1);
+	usleep_range(5000, 5500);
+	x652_pin(d->lcm_rst, 1);
+	msleep(20);
+	while (p < end && !ret) {
+		ret = x652_cmd(d, p[0], p[1], p + 2);
+		p += 2 + p[1];
+	}
+	d->sleep_out = ktime_get();	/* the last entry is 0x11 */
+	usleep_range(5000, 5500);
+	return ret;
+}
+
+/* Power on; on a failed table the reset and table are tried once more. Video always restarts. */
+static void x652_panel_on(struct x652 *d)
 {
 	ktime_t t0 = ktime_get();
+	s64 since;
+	int bias, ret;
 
-	if (d->panel_on)
-		return;
-	if (x652_dcs(d, 0x11, -1))
-		return;
-	msleep(120);
-	if (x652_dcs(d, 0x29, -1))
-		return;
+	bias = x652_bias_on(d);
+	ret = x652_reset_and_init(d);
+	if (ret) {
+		dev_warn(d->drm.dev, "panel init failed (%d), once more\n", ret);
+		ret = x652_reset_and_init(d);
+	}
+	x652_video_start(d);
+	since = ktime_ms_delta(ktime_get(), d->sleep_out);
+	if (since < 120)
+		msleep(120 - since);
+	x652_dcs(d, 0x29, -1);		/* video mode: the existing VM-command path */
 	msleep(20);
 	d->panel_on = true;
-	dev_info(d->drm.dev, "panel awake (%lld ms)\n", ktime_ms_delta(ktime_get(), t0));
+	blocking_notifier_call_chain(&x652_panel_chain, X652_PANEL_ON_POST, NULL);
+	dev_info(d->drm.dev, "panel on: bias (%d I2C errors), reset, %d commands %s, %u without CMD_DONE, video, 0x29 (%lld ms)\n",
+		 bias, X652_INIT_ENTRIES, ret ? "FAILED" : "sent", d->no_cmd_done,
+		 ktime_ms_delta(ktime_get(), t0));
+}
+
+static void x652_panel_off(struct x652 *d)
+{
+	ktime_t t0 = ktime_get();
+	int ret;
+
+	if (!panel_power || !d->power_ok || !d->panel_on)
+		return;
+	blocking_notifier_call_chain(&x652_panel_chain, X652_PANEL_OFF_PRE, NULL);
+	ret = x652_video_stop(d);
+	if (ret) {
+		/* DSI did not go idle: video again, the panel stays on as it was. */
+		x652_video_start(d);
+		blocking_notifier_call_chain(&x652_panel_chain, X652_PANEL_ON_POST, NULL);
+		dev_err(d->drm.dev, "panel off: DSI not idle (INTSTA 0x%08x), panel left on\n",
+			readl(d->dsi + DSI_INTSTA));
+		return;
+	}
+	ret = x652_cmd(d, 0x28, 0, NULL);	/* 4.9 suspend_setting */
+	if (!ret) {
+		msleep(20);
+		ret = x652_cmd(d, 0x10, 0, NULL);
+	}
+	if (ret) {
+		/* The panel may have taken 0x28: bring it back the 4.9 resume way. */
+		dev_err(d->drm.dev, "panel off: DCS failed, powering the panel on again\n");
+		x652_panel_on(d);
+		return;
+	}
+	msleep(120 + 150);			/* suspend_setting 120 ms, lcm_suspend 150 ms */
+	x652_pin(d->enn, 0);			/* lcm_suspend_power */
+	usleep_range(5000, 5500);
+	x652_pin(d->enp, 0);
+	d->panel_on = false;
+	blocking_notifier_call_chain(&x652_panel_chain, X652_PANEL_OFF_POST, NULL);
+	dev_info(d->drm.dev, "panel off: video stopped, 0x28 0x10, bias off (%lld ms)\n",
+		 ktime_ms_delta(ktime_get(), t0));
+}
+
+/*
+ * Wake: only if this driver powered the panel off. If panel_power was switched off
+ * while the panel was off, it still comes back on.
+ */
+static void x652_panel_wake(struct x652 *d)
+{
+	if (d->power_ok && !d->panel_on)
+		x652_panel_on(d);
+}
+
+/* Probe: take the lines as they are; use them only if LK's state is what 4.9 leaves. */
+static void x652_put_i2c(void *client)
+{
+	put_device(&((struct i2c_client *)client)->dev);
+}
+
+static void x652_power_probe(struct x652 *d, struct device *dev)
+{
+	struct { struct gpio_desc **g; const char *con; enum gpiod_flags flags; } lines[] = {
+		{ &d->lcm_rst, "reset", GPIOD_ASIS },
+		{ &d->enp, "enp", GPIOD_ASIS },
+		{ &d->enn, "enn", GPIOD_ASIS },
+		/* shared with the touch driver, which must also ask for it non-exclusively */
+		{ &d->tp_rst, "touch-reset", GPIOD_ASIS | GPIOD_FLAGS_BIT_NONEXCLUSIVE },
+	};
+	struct device_node *np;
+	const char *why = NULL;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(lines); i++) {
+		*lines[i].g = devm_gpiod_get_optional(dev, lines[i].con, lines[i].flags);
+		if (IS_ERR_OR_NULL(*lines[i].g)) {
+			*lines[i].g = NULL;
+			why = why ?: lines[i].con;
+			continue;
+		}
+		dev_info(dev, "panel power: %s %s, level %d\n", lines[i].con,
+			 gpiod_get_direction(*lines[i].g) ? "input" : "output",
+			 gpiod_get_raw_value_cansleep(*lines[i].g));
+		/* LK leaves bias on and both resets released: all high, outputs */
+		if (gpiod_get_direction(*lines[i].g) || gpiod_get_raw_value_cansleep(*lines[i].g) != 1)
+			why = why ?: lines[i].con;
+	}
+	np = of_find_compatible_node(NULL, NULL, "mediatek,i2c_lcd_bias");
+	if (np) {
+		d->bias = of_find_i2c_device_by_node(np);
+		of_node_put(np);
+	}
+	if (!d->bias || devm_add_action_or_reset(dev, x652_put_i2c, d->bias)) {
+		d->bias = NULL;
+		why = why ?: "LCD bias I2C device";
+	}
+	/* the video state this code stops and restarts: burst video, started (run 18 dump) */
+	if ((readl(d->dsi + DSI_MODE_CTRL) & DSI_MODE) != DSI_MODE_BURST ||
+	    !(readl(d->dsi + DSI_START) & DSI_START_VIDEO))
+		why = why ?: "DSI0 not in started burst video mode";
+	d->power_ok = !why;
+	dev_info(dev, "panel power %s%s%s\n", d->power_ok ? "available" : "not available: ",
+		 why ?: "", panel_power ? "" : " (off, panel_power=0)");
 }
 
 /* ------------------------------------------------------------------- output */
@@ -571,7 +832,7 @@ static void x652_disable(struct drm_simple_display_pipe *pipe)
 	x652_blank(d, true);
 	if (d->vsync)
 		drm_crtc_vblank_off(&pipe->crtc);
-	x652_panel_sleep(d);
+	x652_panel_off(d);
 }
 
 static void x652_update(struct drm_simple_display_pipe *pipe, struct drm_plane_state *old)
@@ -734,6 +995,7 @@ static int x652_probe(struct platform_device *pdev)
 		dev_err(dev, "not taking over from LK: %s\n", refuse);
 		return -ENODEV;
 	}
+	x652_power_probe(d, dev);
 
 	/* Hold the display clocks before simpledrm lets go of them. */
 	ret = devm_clk_bulk_get_all_enable(dev, &clks);

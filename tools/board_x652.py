@@ -224,7 +224,9 @@ def generate_base(dm):
         raise RuntimeError("Donor product tail changed; re-review dropped items")
     includes = "".join('#include "%s"\n' % name for name in spec["keep_includes"])
     layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
-                                                                "panel_layer", "keys_layer", "charger_layer", "display_layer"))
+                                                                "panel_layer", "keys_layer", "charger_layer", "display_layer",
+                                                                "gauge_layer", "cpufreq_layer", "gpu_layer",
+                                                                "connectivity_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -833,6 +835,247 @@ def gate_display(merged, contract=None):
     return {"passed": not failures, "failures": failures, "blocks": bases, "vram": [hex(start), hex(size)]}
 
 
+PANEL_POWER_LINES = {  # display node property -> stock mtkfb pinctrl state (4.9 disp_dts_gpio.c)
+    "reset-gpios": "lcm_rst_out0_gpio",
+    "enp-gpios": "lcd_bias_enp0_gpio",
+    "enn-gpios": "lcd_bias_enn0_gpio",
+}
+
+
+def gate_panel_power(merged):
+    """Panel reset and LCD bias pins of the display node are the stock mtkfb ones; the touch
+    reset is the touchscreen node's; exactly one KTD2151 node, at 0x3e on I2C5 as stock."""
+    failures = []
+    _, disp = merged.label("x652_display")
+    if not any(p in disp for p in list(PANEL_POWER_LINES) + ["touch-reset-gpios"]):
+        return {"passed": True, "failures": [], "note": "no panel power lines (backlight-only off/on)"}
+    _, mtkfb = merged.label("mtkfb")
+    _, ts = merged.label("touchscreen")
+    pio = u32s(merged.nodes[merged.symbols["pio"]]["phandle"])[0]
+    names = strings(mtkfb.get("pinctrl-names", b""))
+
+    def stock_pin(state):
+        if state not in names:
+            return None
+        group = merged.by_phandle[u32s(mtkfb["pinctrl-%d" % names.index(state)])[0]]
+        pins = {v >> 8 for child in merged.children(group).values() for v in u32s(child["pinmux"])}
+        return pins.pop() if len(pins) == 1 else None
+
+    found = {}
+    for prop, state in PANEL_POWER_LINES.items():
+        value = u32s(disp.get(prop, b""))
+        want = [pio, stock_pin(state), 0]
+        found[prop] = value[1:]
+        if value != want:
+            failures.append("%s %s, stock %s is GPIO %s (active high, raw levels)" % (prop, value, state, want[1]))
+    if u32s(disp.get("touch-reset-gpios", b"")) != u32s(ts.get("reset-gpios", b"")):
+        failures.append("touch-reset-gpios differs from the touchscreen node's reset-gpios")
+    bias = [path for path, node in merged.nodes.items()
+            if "mediatek,i2c_lcd_bias" in strings(node.get("compatible", b""))]
+    i2c5 = merged.symbols.get("i2c5")
+    if len(bias) != 1 or bias[0].rsplit("/", 1)[0] != i2c5 or u32s(merged.nodes[bias[0]]["reg"]) != [0x3e]:
+        failures.append("LCD bias nodes %s, want one at 0x3e under %s" % (bias, i2c5))
+    return {"passed": not failures, "failures": failures, "lines": found, "bias": bias}
+
+
+GAUGE_SKIP = ("battery1_", "Q_MAX_SYS_VOLTAGE_BAT1", "Q_MAX_SYS_VOLTAGE_BAT2", "Q_MAX_SYS_VOLTAGE_BAT3")
+GAUGE_IGNORED = ("compatible", "phandle", "linux,phandle")
+
+
+def gate_gauge(merged, stock):
+    """mtk_gauge carries the stock X652 battery0 profile and reads VBAT from AUXADC_BATADC."""
+    failures = []
+    _, node = merged.label("mtk_gauge")
+    _, ref = stock.label("bat_gm30")
+    copied = 0
+    for name, value in sorted(ref.items()):
+        if name in GAUGE_IGNORED or name.startswith(GAUGE_SKIP):
+            continue
+        lname = name.replace("_", "-").lower()
+        if node.get(lname) != value:
+            failures.append("%s differs from stock %s" % (lname, name))
+        copied += 1
+    temps = [struct.unpack(">i", node.get("temperature-t%d" % i, b"\0\0\0\0"))[0] for i in range(5)]
+    if temps != sorted(temps, reverse=True) or len(set(temps)) != 5:
+        failures.append("temperatures not strictly descending: %s" % temps)
+    for i in range(5):
+        if len(node.get("battery0-profile-t%d" % i, b"")) != 100 * 3 * 4:
+            failures.append("battery0-profile-t%d is not 100 rows" % i)
+    _, adc = merged.label("pmic_auxadc")
+    names = strings(node.get("io-channel-names", b""))
+    chans = u32s(node.get("io-channels", b""))
+    if "pmic_battery_voltage" not in names or \
+            chans[2 * names.index("pmic_battery_voltage"):][:2] != u32s(adc["phandle"]) + [0]:
+        failures.append("pmic_battery_voltage is not AUXADC_BATADC")
+    return {"passed": not failures and copied > 0, "failures": failures, "copied": copied, "temperatures": temps}
+
+
+CPU_DVFS_WRITES = re.compile(r"\b(regmap_write|regmap_update_bits|regmap_write_bits|writel|writel_relaxed|"
+                             r"regulator_set_voltage|regulator_enable|regulator_disable|clk_set_rate|clk_prepare)\b")
+
+
+def gate_cpu_dvfs(merged, stock):
+    """Stage 1 only reads: the monitor points at the stock PLL/MCUCFG blocks, VPROC/VSRAM_PROC and
+    the 4.9 segment cells, its source writes nothing, and no CPU node can be scaled with donor OPPs."""
+    failures = []
+    _, node = merged.label("cpu_dvfs_monitor")
+
+    def target(prop):
+        return merged.nodes.get(merged.by_phandle.get((u32s(node.get(prop, b"")) or [0])[0]), {})
+    # Same base as stock; the size may differ (base apmixed 0xe00, stock 0x1000) but must hold
+    # the highest register read: CCIPLL CON1 0x230, CCI CKDIV1 0x7c0.
+    for prop, path, last in (("mediatek,apmixedsys", "/apmixed@1000c000", 0x230),
+                             ("mediatek,mcucfg", "/mcucfg@10200000", 0x7c0)):
+        reg = u32s(target(prop).get("reg", b""))
+        if reg[:2] != u32s(stock.nodes[path]["reg"])[:2] or len(reg) < 4 or reg[3] <= last + 3:
+            failures.append("%s is not the stock %s or too small: %s" % (prop, path, reg))
+    if "syscon" not in strings(target("mediatek,apmixedsys").get("compatible", b"")):
+        failures.append("apmixedsys is not a syscon")
+    for prop, name in (("vproc-supply", "vproc"), ("vsram-proc-supply", "vsram_proc")):
+        if strings(target(prop).get("regulator-name", b"")) != [name]:
+            failures.append("%s is not %s" % (prop, name))
+    cells = [u32s(merged.nodes[merged.by_phandle[p]].get("reg", b"")) for p in u32s(node.get("nvmem-cells", b""))]
+    # 4.9 get_devinfo_with_index(30) and (132): byte offsets 0x78 and 0x210 (mtk_cpufreq_platform.c:563-564)
+    if dict(zip(strings(node.get("nvmem-cell-names", b"")), cells)) != {"segment": [0x78, 4], "ly": [0x210, 4]}:
+        failures.append("segment cells %s" % cells)
+    source = (SOURCE / "platform/drivers/cpufreq/x652-cpu-dvfs-monitor.c").read_text()
+    failures += ["monitor source calls %s" % w for w in sorted(set(CPU_DVFS_WRITES.findall(source)))]
+    for path, cpu in merged.children("/cpus").items():
+        if path.startswith("cpu@") and any(k in cpu for k in ("clocks", "cpu-supply", "proc-supply")):
+            failures.append("/cpus/%s can be scaled" % path)
+    return {"passed": not failures, "failures": failures}
+
+
+CONSYS = "/consys@18002000"
+CONSYS_SUPPLIES = {"vcn18-supply": "vcn18", "vcn28-supply": "vcn28",
+                   "vcn33_bt-supply": "vcn33_bt", "vcn33_wifi-supply": "vcn33_wifi"}
+STOCK_PINCTRL = ["default", "gps_lna_state_init", "gps_lna_state_oh", "gps_lna_state_ol"]
+
+
+def gate_consys(merged, stock, stage="1a"):
+    """CONNSYS node as stock 4.9: reg 0-9, interrupts, EMI carve-out; 6.12 supplies point at the MT6357 LDOs."""
+    failures = []
+    new, old = merged.nodes.get(CONSYS), stock.nodes.get(CONSYS)
+    if new is None or old is None:
+        return {"passed": False, "failures": ["consys node missing"]}
+    if strings(new.get("compatible", b"")) != ["mediatek,mt6765-consys"]:
+        failures.append("compatible %s" % strings(new.get("compatible", b"")))
+    nreg, oreg = u32s(new["reg"]), u32s(old["reg"])
+    if len(oreg) != 40 or nreg[:40] != oreg:
+        failures.append("reg entries 0-9 differ from stock (stock has exactly 10)")
+    # interrupts/parent are covered by gate_irq_polarity; the cell values must still be stock.
+    if u32s(new.get("interrupts", b"")) != u32s(old["interrupts"]):
+        failures.append("interrupts %s, stock %s" % (u32s(new.get("interrupts", b"")), u32s(old["interrupts"])))
+    region = u32s(new.get("memory-region", b""))
+    path = merged.by_phandle.get(region[0]) if region else None
+    if path != "/reserved-memory/consys-reserve-memory":
+        failures.append("memory-region is %s" % path)
+    else:
+        mem, smem = merged.nodes[path], stock.nodes["/reserved-memory/consys-reserve-memory"]
+        for key in ("size", "alignment", "alloc-ranges", "no-map"):
+            if mem.get(key) != smem.get(key):
+                failures.append("consys-reserve-memory %s differs from stock" % key)
+    for prop, name in CONSYS_SUPPLIES.items():
+        ph = u32s(new.get(prop, b""))
+        target = merged.nodes.get(merged.by_phandle.get(ph[0])) if ph else None
+        if not target or strings(target.get("regulator-name", b"")) != [name]:
+            failures.append("%s does not point at regulator %s" % (prop, name))
+    names = strings(new.get("pinctrl-names", b""))
+    if names[:4] != STOCK_PINCTRL:
+        failures.append("pinctrl-names %s do not start with the stock four" % names)
+    has_pd = "power-domains" in new
+    if stage == "1a" and has_pd:
+        failures.append("stage 1a: power-domains must be absent (genpd would power CONN at bind)")
+    if stage == "1b":
+        if not has_pd:
+            failures.append("stage 1b: power-domains missing")
+        if names[4:6] != ["conn_if_on", "conn_if_off"]:
+            failures.append("stage 1b: conn_if_on/conn_if_off pinctrl states missing")
+    return {"passed": not failures, "failures": failures, "stage": stage,
+            "reg_entries": len(nreg) // 4, "pinctrl_names": names}
+
+
+# Stock pins per state: x652-h627-stock-reference.dtso:738-1060 (pinmux = pin << 8 | mode).
+CAMERA_PINS = {
+    "cam0_mclk_on": (100, 1, None), "cam0_mclk_off": (100, 0, None), "cam1_mclk_on": (99, 1, None),
+    "cam1_mclk_off": (99, 0, None), "cam2_mclk_on": (108, 1, None), "cam2_mclk_off": (108, 0, None),
+    "cam3_mclk_on": (88, 1, None), "cam3_mclk_off": (88, 0, None), "cam4_mclk_on": (99, 1, None),
+    "cam4_mclk_off": (99, 0, None),
+    "cam0_rst0": (102, 0, 0), "cam0_rst1": (102, 0, 1), "cam0_pnd0": (98, 0, 0), "cam0_pnd1": (98, 0, 1),
+    "cam1_rst0": (101, 0, 0), "cam1_rst1": (101, 0, 1), "cam1_pnd0": (97, 0, 0), "cam1_pnd1": (97, 0, 1),
+    "cam2_rst0": (109, 0, 0), "cam2_rst1": (109, 0, 1), "cam2_pnd0": (107, 0, 0), "cam2_pnd1": (107, 0, 1),
+    "cam3_rst0": (87, 0, 0), "cam3_rst1": (87, 0, 1), "cam3_pnd0": (160, 0, 0), "cam3_pnd1": (160, 0, 1),
+    "cam4_pnd0": (26, 0, 0), "cam4_pnd1": (26, 0, 1),
+    "cam0_vcama_off": (153, 0, 0), "cam0_vcama_on": (153, 0, 1), "cam0_vcamd_off": (27, 0, 0),
+    "cam0_vcamd_on": (27, 0, 1), "cam1_vcamd_off": (27, 0, 0), "cam1_vcamd_on": (27, 0, 1),
+    "cam1_vcama_off": (150, 0, 0), "cam1_vcama_on": (150, 0, 1), "cam2_vcama_off": (150, 0, 0),
+    "cam2_vcama_on": (150, 0, 1),
+}
+# x652-h627-stock-reference.dtso:1554-1567: supply -> PMIC regulator-name
+CAMERA_SUPPLIES = {
+    "vcama_sub": "vcama", "vcama_main2": "vcama", "vcama_main3": "vcama", "vcama_sub2": "vcama",
+    "vcamd_sub2": "vcamd", "vcamio": "vcamio", "vcamio_sub": "vcamio", "vcamio_main2": "vcamio",
+    "vcamio_sub2": "vcamio", "vcamaf": "vldo28", "vcamaf_main2": "vldo28",
+}
+# 4.9 I2C client node -> bus (dtso:1201-1356; buses confirmed by the stock dmesg ACK errors)
+CAMERA_BUSES = {"mediatek,camera_main": 2, "mediatek,camera_main_three": 2, "mediatek,camera_sub": 4,
+                "mediatek,camera_main_two": 4, "mediatek,camera_sub_two": 6}
+CAMERA_CLOCKS = ["CLK_TOP_CAMTG_SEL", "CLK_TOP_CAMTG1_SEL", "CLK_TOP_CAMTG2_SEL", "CLK_TOP_CAMTG3_SEL",
+                 "CLK_MCLK_24M", "CLK_CAM_SENINF_CG"]
+
+
+def gate_camera(merged):
+    """The camera node has the 4.9 pins, supplies, buses and clocks the stage-1 driver uses, and no other
+    device claims a camera pin. The driver never asks for the AF supply (vldo28, also the touch supply)."""
+    failures = []
+    tables = (SOURCE / "platform/drivers/camera/x652-camera-tables.h").read_text()
+    used_states = set(re.findall(r'"(cam\d_[a-z0-9_]+)"', tables))
+    used_supplies = set(re.findall(r'"(vcam[a-z0-9_]*)"', tables))
+    path, cam = merged.label("kd_camera_hw1")
+    if "mediatek,camera_hw" not in strings(cam.get("compatible", b"")):
+        failures.append("kd_camera_hw1 is not mediatek,camera_hw")
+    names = strings(cam.get("pinctrl-names", b""))
+    for state in sorted(used_states):
+        if state not in names:
+            failures.append("pinctrl state %s missing" % state)
+            continue
+        group = merged.by_phandle[u32s(cam["pinctrl-%d" % names.index(state)])[0]]
+        kids = list(merged.children(group).values())
+        pin, mode, level = CAMERA_PINS[state]
+        got = [u32s(k["pinmux"]) for k in kids]
+        out = [1 if "output-high" in k else 0 if "output-low" in k else None for k in kids]
+        if got != [[pin << 8 | mode]] or out != [level]:
+            failures.append("%s: pinmux %s output %s, stock GPIO%d mode %d output %s" % (state, got, out, pin, mode, level))
+    for supply in sorted(used_supplies & set(CAMERA_SUPPLIES)):
+        ph = u32s(cam.get(supply + "-supply", b""))
+        name = strings(merged.nodes[merged.by_phandle[ph[0]]].get("regulator-name", b""))[:1] if ph else []
+        if name != [CAMERA_SUPPLIES[supply]]:
+            failures.append("%s-supply is %s, stock %s" % (supply, name, CAMERA_SUPPLIES[supply]))
+    if used_supplies & {"vcamaf", "vcamaf_main2"}:
+        failures.append("the stage-1 driver must not take vldo28 (vcamaf), which touch also names")
+    for compat, bus in CAMERA_BUSES.items():
+        nodes = [p for p, n in merged.nodes.items() if compat in strings(n.get("compatible", b""))]
+        if len(nodes) != 1 or nodes[0].rsplit("/", 1)[0] != merged.symbols["i2c%d" % bus]:
+            failures.append("%s is %s, stock is on i2c%d" % (compat, nodes, bus))
+    clocks = strings(cam.get("clock-names", b""))
+    failures += ["clock %s missing" % c for c in CAMERA_CLOCKS if c not in clocks]
+    if not cam.get("power-domains"):
+        failures.append("no CAM power domain: camsys clock gates would be written unpowered")
+    pins = {p for p, _, _ in CAMERA_PINS.values()}
+    for other, node in merged.nodes.items():
+        if other == path or "pinctrl-0" not in node:
+            continue
+        for key in [k for k in node if re.fullmatch(r"pinctrl-\d+", k)]:
+            for ph in u32s(node[key]):
+                group = merged.by_phandle.get(ph)
+                for kid in merged.children(group).values() if group else []:
+                    clash = {v >> 8 for v in u32s(kid.get("pinmux", b""))} & pins
+                    if clash:
+                        failures.append("%s %s also uses camera pins %s" % (other, key, sorted(clash)))
+    return {"passed": not failures, "failures": failures, "node": path, "states": len(used_states),
+            "supplies": sorted(used_supplies & set(CAMERA_SUPPLIES))}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -942,8 +1185,13 @@ def check(dm, out, cpp):
         "panel": gate_panel(merged),
         "keys": gate_keys(merged),
         "charger": gate_charger(merged),
+        "gauge": gate_gauge(merged, stock),
+        "cpu_dvfs": gate_cpu_dvfs(merged, stock),
+        "consys": gate_consys(merged, stock),
+        "camera": gate_camera(merged),
         "i2c": gate_i2c(merged),
         "display": gate_display(merged),
+        "panel_power": gate_panel_power(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),
         "loader_contract": gate_loader_contract(merged),
         "pstore_layout": gate_pstore_layout(merged),

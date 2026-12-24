@@ -11,5 +11,8 @@ define_mgk_ddk_ko(
     name = "x652-display",
     srcs = [
         "x652-display.c",
+        "x652-panel-client.h",
+        "x652_panel_init_table.h",
+        "x652_panel_pack.h",
     ],
 )

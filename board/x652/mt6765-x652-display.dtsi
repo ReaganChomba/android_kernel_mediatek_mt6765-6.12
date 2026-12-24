@@ -8,8 +8,16 @@
  * The register blocks are those of the stock display nodes (board gate "display").
  * The clocks are the ones the first screen holds; the driver takes them before
  * simpledrm lets go, so that nothing turns them off.
+ *
+ * Panel power (driver parameter panel_power): panel reset, LCD bias ENP/ENN and the
+ * touch reset, as the stock mtkfb pinctrl states lcm_rst_out*_gpio (GPIO 45),
+ * lcd_bias_enp*_gpio (GPIO 154) and lcd_bias_enn*_gpio (GPIO 159), and the touchscreen
+ * node's reset (GPIO 174, shared with the touch driver; gate "panel_power"). The
+ * driver drives physical levels, as the 4.9 out0/out1 states. The KTD2151 bias chip
+ * is found by its compatible "mediatek,i2c_lcd_bias" (board overlay, I2C5 0x3e).
  */
 #include <dt-bindings/clock/mt6765-clk.h>
+#include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 
@@ -45,5 +53,9 @@
 			 <&mmsys_config CLK_MM_F26M_HRTWT>,
 			 <&apmixed CLK_APMIXED_MIPID0_26M>,
 			 <&infracfg_ao CLK_IFR_DISP_PWM>;
+		reset-gpios = <&pio 45 GPIO_ACTIVE_HIGH>;
+		enp-gpios = <&pio 154 GPIO_ACTIVE_HIGH>;
+		enn-gpios = <&pio 159 GPIO_ACTIVE_HIGH>;
+		touch-reset-gpios = <&pio 174 GPIO_ACTIVE_LOW>;
 	};
 };

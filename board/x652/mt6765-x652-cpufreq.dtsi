@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Read-only CPU clock and voltage report (platform/drivers/cpufreq). No DVFS: the
+ * donor cluster OPP tables in the base DT are not X652 values (C65-like; X652 4.9 runs
+ * the C62LY table) and nothing on 6.12 consumes them: the CPU nodes have no clocks or
+ * supply, as in stock.
+ */
+/ {
+	cpu_dvfs_monitor: cpu-dvfs-monitor {
+		compatible = "x652,mt6765-cpu-dvfs-monitor";
+		mediatek,apmixedsys = <&apmixed>;
+		mediatek,mcucfg = <&{/mcucfg@10200000}>;
+		vproc-supply = <&mt_pmic_vproc_buck_reg>;
+		vsram-proc-supply = <&mt_pmic_vsram_proc_ldo_reg>;
+		nvmem-cells = <&efuse_segment>, <&efuse_ly>;
+		nvmem-cell-names = "segment", "ly";
+	};
+};

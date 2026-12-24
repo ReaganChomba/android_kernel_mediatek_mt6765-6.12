@@ -22,6 +22,7 @@
 #include <linux/regmap.h>
 #include <linux/thermal.h>
 #include <linux/workqueue.h>
+#include <mtk_musb.h>	/* mt_usb_is_device(), mtk_musb: musb_hdrc */
 #include "mt6357-charger-policy.h"
 
 #define POLL_SECONDS	10
@@ -44,7 +45,20 @@ struct charger {
 	struct delayed_work work;
 	struct chg_policy policy;
 	struct chg_input last;
+	bool host, chrdet;	/* last poll: USB host mode, raw RGS_CHRDET */
 };
+
+/*
+ * In USB host mode VBUS comes from the X652 OTG boost (GPIO42), not from a charger.
+ * 4.9 skipped charger detection then (pmic_chr_type_det_v2.c "Now is usb host mode",
+ * via mt_usb_is_device()), so it never charged from its own boost; the donor's MT6357
+ * charger-type driver does the same. mtk_musb is NULL until the controller probes: with
+ * no controller there is no host mode either.
+ */
+static bool usb_host_mode(void)
+{
+	return READ_ONCE(mtk_musb) && !mt_usb_is_device();
+}
 
 static int charger_off(struct charger *chg)
 {
@@ -118,6 +132,8 @@ static void charger_read(struct charger *chg, struct chg_input *in)
 	*in = (struct chg_input){ .now = ktime_get_boottime_seconds() };
 	int isense;
 
+	chg->host = usb_host_mode();	/* first: is_host is set before the boost starts */
+
 	in->valid = !IS_ERR(zone) && !thermal_zone_get_temp(zone, &in->mcelsius) &&
 		    iio_read_channel_processed(chg->vbat, &in->mv) >= 0 && in->mv > 0;
 	in->have_ma = in->valid && chg->isense &&
@@ -130,7 +146,8 @@ static void charger_read(struct charger *chg, struct chg_input *in)
 		in->fault = true;
 		return;
 	}
-	in->plugged = top & FIELD(RGS_CHRDET);
+	chg->chrdet = top & FIELD(RGS_CHRDET);
+	in->plugged = chg->chrdet && !chg->host;	/* the boost is not a charger */
 	in->fault = (top & FIELD(RGS_VBAT_OV_DET)) || (con2 & FIELD(RGS_VCDT_HV_DET));
 }
 
@@ -143,9 +160,13 @@ static void charger_work(struct work_struct *work)
 	struct charger *chg = container_of(work, struct charger, work.work);
 	struct chg_policy old = chg->policy;
 	struct chg_input in;
+	bool was_host = chg->host;
 	int ret;
 
 	charger_read(chg, &in);
+	if (was_host != chg->host)
+		dev_info(chg->dev, "USB host mode %s, CHRDET %d\n", chg->host ? "on: not charging" : "off",
+			 chg->chrdet);
 	chg_update(&chg->policy, &in);
 	chg->last = in;
 	/* Both paths write every time: LK or a glitch must not leave another setting behind. */

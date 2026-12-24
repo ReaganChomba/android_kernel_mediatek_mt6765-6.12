@@ -43,7 +43,8 @@
       "create": true,
       "append_file": "platform/ddk/drivers_touchscreen.BUILD",
       "copy_port": [
-        "platform/drivers/touchscreen/ft8006p-x652.c"
+        "platform/drivers/touchscreen/ft8006p-x652.c",
+        "platform/drivers/touchscreen/x652-panel-client.h"
       ],
       "reason": "Own package, so that no existing package or Kconfig glob changes. The donor has no FT8006P driver."
     },
@@ -57,12 +58,61 @@
       "reason": "Own package, so that the donor keyboard package stays as it is."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_connectivity.BUILD",
+      "copy_port": [
+        "platform/drivers/connectivity/x652-consys-probe.c"
+      ],
+      "reason": "Own package below the donor connectivity directory; no donor BUILD or Kconfig changes. Stage-1a read-only CONNSYS probe."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/media/platform/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_camera.BUILD",
+      "copy_port": [
+        "platform/drivers/camera/x652-camera.c",
+        "platform/drivers/camera/x652-camera-tables.h"
+      ],
+      "reason": "Own package, outside the donor imgsensor tree. Donor MT6765 imgsensor (isp4_c) has no DDK target and no X652 sensor drivers."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/gpu/x652_rgx/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_gpu_rgx_probe.BUILD",
+      "copy_port": [
+        "platform/drivers/gpu/x652-rgx-probe.c"
+      ],
+      "reason": "Own package. Stage-1 GE8320 power/BVNC probe, idle until triggered; not a DDK substitute."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/tee/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_tee_x652.BUILD",
+      "copy_port": [
+        "platform/drivers/tee/x652-teei-probe.c"
+      ],
+      "reason": "Own package. Stage-1 Microtrust/Soter 280 contract check, no SMC; donor teei 510/Trusty are not used."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/cpufreq/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_cpufreq.BUILD",
+      "copy_port": [
+        "platform/drivers/cpufreq/x652-cpu-dvfs-monitor.c",
+        "platform/drivers/cpufreq/x652-c62ly-table.h"
+      ],
+      "reason": "Own package; no Kconfig there, so no existing glob changes. Read-only report, no DVFS."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/power/supply/x652/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_charger.BUILD",
       "copy_port": [
         "platform/drivers/charger/mt6357-charger-x652.c",
-        "platform/drivers/charger/mt6357-charger-policy.h"
+        "platform/drivers/charger/mt6357-charger-policy.h",
+        "platform/drivers/gauge/mt6357-gauge-x652.c",
+        "platform/drivers/gauge/mt6357-gauge-x652-math.h"
       ],
       "reason": "Own package, so that the donor power supply package stays as it is."
     },
@@ -80,7 +130,10 @@
       "create": true,
       "append_file": "platform/ddk/drivers_display.BUILD",
       "copy_port": [
-        "platform/drivers/display/x652-display.c"
+        "platform/drivers/display/x652-display.c",
+        "platform/drivers/display/x652-panel-client.h",
+        "platform/drivers/display/x652_panel_init_table.h",
+        "platform/drivers/display/x652_panel_pack.h"
       ],
       "reason": "Own package, outside the donor display tree."
     },
@@ -299,6 +352,55 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/charger/mt6357-charger-x652.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652:x652-consys-probe.mgk_64_k612.6.12.user",
+      "out": "x652-consys-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/connectivity/x652-consys-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652:x652-camera.mgk_64_k612.6.12.user",
+      "out": "x652-camera.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/camera/x652-camera.c",
+        "platform/drivers/camera/x652-camera-tables.h"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/gpu/x652_rgx:x652-rgx-probe.mgk_64_k612.6.12.user",
+      "out": "x652-rgx-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/gpu/x652-rgx-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/tee/x652:x652-teei-probe.mgk_64_k612.6.12.user",
+      "out": "x652-teei-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/tee/x652-teei-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/cpufreq/x652:x652-cpu-dvfs-monitor.mgk_64_k612.6.12.user",
+      "out": "x652-cpu-dvfs-monitor.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/cpufreq/x652-cpu-dvfs-monitor.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/power/supply/x652:mt6357-gauge-x652.mgk_64_k612.6.12.user",
+      "out": "mt6357-gauge-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/gauge/mt6357-gauge-x652.c"
       ]
     },
     {

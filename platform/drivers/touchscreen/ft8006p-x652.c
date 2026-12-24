@@ -10,9 +10,16 @@
  * The chip has no flash: it starts in its boot ROM and needs its firmware file at
  * every start. The file is proprietary and is not part of this tree.
  *
- * Left out, because the display is still the one the boot loader set up:
- * - sleep and wake with the panel, and the wake gestures (they need a panel driver);
- * - the LCD bias power cycle that 4.9 did when register 0xc8 read 1. It is logged.
+ * Panel power: the FT8006P is one chip for screen and touch. When x652-display powers
+ * the panel off and on (its panel_power parameter), it toggles the touch reset as the
+ * 4.9 panel driver does and tells this driver before and after (x652-panel-client.h).
+ * As 4.9 fts_x652.c: suspend after the panel is off (register 0xa5 = 3), and on resume
+ * wait for the chip ID (no firmware reload; only if the chip does not answer is the
+ * firmware started again). Nothing here uses SPI or the reset while the panel is off.
+ * Both drivers request the reset line non-exclusively.
+ *
+ * Left out: the wake gestures (bias kept on), and the LCD bias power cycle that 4.9
+ * did when register 0xc8 read 1. It is logged.
  */
 #include <linux/delay.h>
 #include <linux/firmware.h>
@@ -26,6 +33,8 @@
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/workqueue.h>
+
+#include "x652-panel-client.h"
 
 #define FTS_MAX_POINTS		5
 #define FTS_REPORT_LEN		91
@@ -56,6 +65,8 @@ struct fts {
 	bool fw_recovery;
 	bool fw_missing;
 	bool bias_logged;
+	bool paused;		/* the panel is being powered off or is off */
+	struct notifier_block panel_nb;
 	unsigned int fw_failures;
 	u8 flow_last;
 	u8 flow_same;
@@ -353,6 +364,12 @@ static void fts_fw_work(struct work_struct *work)
 	ts->fw_missing = false;
 
 	mutex_lock(&ts->lock);
+	if (ts->paused) {
+		/* the panel is off; its power-on asks for the firmware again if needed */
+		mutex_unlock(&ts->lock);
+		release_firmware(fw);
+		return;
+	}
 	recovery = ts->fw_recovery;
 	ts->fw_recovery = false;
 	if (recovery) {
@@ -412,6 +429,8 @@ static void fts_check_work(struct work_struct *work)
 	u8 value = 0;
 
 	mutex_lock(&ts->lock);
+	if (ts->paused)
+		goto out;
 	if (!ts->fw_running) {
 		if (ts->fw_failures < FTS_FW_ATTEMPTS)
 			queue_work(ts->wq, &ts->fw_work);
@@ -477,7 +496,7 @@ static irqreturn_t fts_irq(int irq, void *data)
 	int ret;
 
 	mutex_lock(&ts->lock);
-	if (!ts->fw_running)
+	if (!ts->fw_running || ts->paused)
 		goto out;
 	memset(report, 0xff, FTS_REPORT_LEN);
 	ret = fts_read(ts, 0x01, report, FTS_REPORT_LEN, true);
@@ -499,6 +518,63 @@ static irqreturn_t fts_irq(int irq, void *data)
 out:
 	mutex_unlock(&ts->lock);
 	return IRQ_HANDLED;
+}
+
+/*
+ * Panel power events from x652-display (4.9 fts_x652.c x652_fts_suspend/resume, which
+ * the 4.9 touch framework called after the panel was off and after it was on again).
+ */
+static int fts_panel_event(struct notifier_block *nb, unsigned long event, void *unused)
+{
+	struct fts *ts = container_of(nb, struct fts, panel_nb);
+	struct device *dev = &ts->spi->dev;
+	static const u8 sleep[] = { 0xa5, 0x03 };
+
+	switch (event) {
+	case X652_PANEL_OFF_PRE:
+		disable_irq(ts->spi->irq);
+		mutex_lock(&ts->lock);
+		ts->paused = true;
+		mutex_unlock(&ts->lock);
+		cancel_delayed_work_sync(&ts->check_work);
+		cancel_work_sync(&ts->fw_work);
+		mutex_lock(&ts->lock);
+		fts_release_all(ts);
+		mutex_unlock(&ts->lock);
+		break;
+	case X652_PANEL_OFF_POST:
+		/* 4.9 x652_fts_suspend: register 0xa5 = 3. Errors do not matter. */
+		mutex_lock(&ts->lock);
+		if (ts->fw_running) {
+			memcpy(ts->packet, sleep, sizeof(sleep));
+			fts_write(ts, ts->packet, 1, sizeof(sleep), true);
+		}
+		mutex_unlock(&ts->lock);
+		break;
+	case X652_PANEL_ON_POST:
+		mutex_lock(&ts->lock);
+		ts->paused = false;
+		fts_release_all(ts);
+		if (fts_wait_valid(ts)) {
+			dev_warn(dev, "no chip ID after panel power on, starting the firmware again\n");
+			ts->fw_running = false;
+			queue_work(ts->wq, &ts->fw_work);
+		} else {
+			dev_info(dev, "chip answers after panel power on\n");
+		}
+		mutex_unlock(&ts->lock);
+		enable_irq(ts->spi->irq);
+		queue_delayed_work(ts->wq, &ts->check_work, FTS_CHECK_PERIOD);
+		break;
+	}
+	return NOTIFY_OK;
+}
+
+static void fts_panel_unregister(void *data)
+{
+	struct fts *ts = data;
+
+	x652_panel_unregister_client(&ts->panel_nb);
 }
 
 /* Runs after the interrupt is freed, so nothing can queue work any more. */
@@ -544,7 +620,8 @@ static int fts_probe(struct spi_device *spi)
 	ret = device_property_read_string(dev, "firmware-name", &ts->fw_name);
 	if (ret)
 		return dev_err_probe(dev, ret, "firmware-name\n");
-	ts->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+	/* shared with x652-display, which toggles it when it powers the panel on */
+	ts->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
 	if (IS_ERR(ts->reset))
 		return dev_err_probe(dev, PTR_ERR(ts->reset), "reset gpio\n");
 	ret = fts_identify(ts);
@@ -578,6 +655,14 @@ static int fts_probe(struct spi_device *spi)
 	ret = devm_request_threaded_irq(dev, spi->irq, NULL, fts_irq, IRQF_ONESHOT, "fts_ts", ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "interrupt\n");
+
+	ts->panel_nb.notifier_call = fts_panel_event;
+	ret = x652_panel_register_client(&ts->panel_nb);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, fts_panel_unregister, ts);
+	if (ret)
+		return ret;
 
 	dev_info(dev, "FT8006P found, %u Hz\n", spi->max_speed_hz);
 	queue_work(ts->wq, &ts->fw_work);

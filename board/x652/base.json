@@ -51,6 +51,10 @@
   "keys_layer": "mt6765-x652-keys.dtsi",
   "charger_layer": "mt6765-x652-charger.dtsi",
   "display_layer": "mt6765-x652-display.dtsi",
+  "gauge_layer": "mt6765-x652-gauge.dtsi",
+  "cpufreq_layer": "mt6765-x652-cpufreq.dtsi",
+  "gpu_layer": "mt6765-x652-gpu.dtsi",
+  "connectivity_layer": "mt6765-x652-connectivity.dtsi",
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"

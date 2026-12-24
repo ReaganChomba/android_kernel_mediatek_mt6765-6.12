@@ -33,6 +33,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -218,7 +219,7 @@ static void load_modules(void)
 	say("modules loaded %d, failed %d\n", loaded, failed);
 }
 
-static pid_t children[6];
+static pid_t children[7];
 
 /* End the helpers and free the USB controller for the next init. */
 static void release(void)
@@ -627,6 +628,29 @@ static void report_handoff(void)
 }
 
 /* Temperatures by zone, then the PMIC's battery and supply inputs in mV. */
+/*
+ * The read-only MT6357 gauge module (MFD cell "mt6357-gauge"): each read latches the
+ * gauge once, nothing is reset or calibrated. i_ma > 0 is charging; dcar_mah counts
+ * from the module's probe; soc_est is an estimate from the stock battery0 table only.
+ */
+#define GAUGE_DRIVER "/sys/bus/platform/drivers/mt6357-gauge-x652"
+static void report_gauge(void)
+{
+	char path[300], line[240] = "";
+	struct dirent *e;
+	DIR *dir = opendir(GAUGE_DRIVER);
+
+	while (dir && (e = readdir(dir)))
+		if (strstr(e->d_name, "gauge")) {
+			snprintf(path, sizeof(path), GAUGE_DRIVER "/%.200s/x652_gauge", e->d_name);
+			if (*get(path, line, sizeof(line)))
+				break;
+		}
+	if (dir)
+		closedir(dir);
+	say("  gauge: %s\n", *line ? line : "no gauge driver");
+}
+
 static void report_power(void)
 {
 	char path[600], type[32], value[32], line[400] = "";
@@ -679,6 +703,8 @@ static void report_power(void)
 	    get("/sys/class/power_supply/battery/status", type, sizeof(type)),
 	    get("/sys/class/power_supply/battery/health", value, sizeof(value)),
 	    get("/sys/class/power_supply/battery/current_now", line, sizeof(line)));
+	report_gauge();
+	say("  cpu dvfs: %s\n", get("/sys/bus/platform/devices/cpu-dvfs-monitor/state", line, sizeof(line)));
 }
 
 /* Character device node for a sysfs "dev" file; -1 if the device is absent. */
@@ -989,23 +1015,42 @@ static void vsync_checks(struct screen *s)
 }
 
 /* Output off for 3 s (backlight off, panel asleep with the X652 driver), then on again. */
+/*
+ * Output off/on, three times, 3 s off each, with the display driver's panel_power
+ * switched on for this check only (the 4.9 panel power-off/on sequence; it goes back
+ * to off afterwards, so the chained TWRP only switches the backlight). After each
+ * wake the vsync checks must pass again: DSI video and RDMA0 frame done are back.
+ * Kernel lines to expect per cycle: "panel off: video stopped, 0x28 0x10, bias off",
+ * "panel on: bias (0 I2C errors), reset, 113 commands sent, ...", and from the touch
+ * driver "chip answers after panel power on". The person at the phone checks the
+ * picture after the last wake (no columns at the left) and touches it.
+ */
+#define PANEL_POWER "/sys/module/x652_display/parameters/panel_power"
 static void sleep_check(struct screen *s)
 {
 	struct drm_mode_crtc off = { .crtc_id = s->crtc };
 	struct timespec t0;
+	int cycle, power = !put(PANEL_POWER, "Y");
 
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (ioctl(s->fd, DRM_IOCTL_MODE_SETCRTC, &off)) {
-		say("  panel: off failed: %s\n", strerror(errno));
-		return;
+	say("  panel: power off/on %s\n", power ? "with the 4.9 sequence" : "not available, backlight only");
+	for (cycle = 1; cycle <= 3; cycle++) {
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		if (ioctl(s->fd, DRM_IOCTL_MODE_SETCRTC, &off)) {
+			say("  panel %d: off failed: %s\n", cycle, strerror(errno));
+			break;
+		}
+		say("  panel %d: off in %ld ms, on again in 3 s\n", cycle, ms_since(&t0));
+		sleep(3);
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		if (show(s, s->fb)) {
+			say("  panel %d: on failed: %s\n", cycle, strerror(errno));
+			break;
+		}
+		say("  panel %d: on in %ld ms\n", cycle, ms_since(&t0));
+		vsync_checks(s);
 	}
-	say("  panel: off in %ld ms, on again in 3 s\n", ms_since(&t0));
-	sleep(3);
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (show(s, s->fb))
-		say("  panel: on failed: %s\n", strerror(errno));
-	else
-		say("  panel: on in %ld ms\n", ms_since(&t0));
+	if (power && put(PANEL_POWER, "N"))
+		say("  panel: could not switch panel_power off again\n");
 }
 
 /* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */
@@ -1103,6 +1148,231 @@ static void keys(void)
 		}
 }
 
+/*
+ * USB OTG host mode (stage 1). In host mode the USB serial link is gone, so every change
+ * is also appended to /otg.log (initramfs): `cat /otg.log` after reconnecting the PC.
+ *   role     /sys/class/usb_role/<sw>/role (musb is_host: host, else device)
+ *   vbus_on  /sys/module/musb_hdrc/parameters/vbus_on, set right before the GPIO42 boost
+ *   iddig    /sys/module/musb_hdrc/parameters/iddig_cnt, ID EINT count
+ *   GPIO41/42 debugfs pinctrl "pins": "<mode><dir><out><in>" (41 = ID in, 42 = boost enable)
+ * A USB disk is made read-only (BLKROSET) before 4 MiB of it are read; nothing is mounted.
+ */
+#define OTG_LOG "/otg.log"
+#define PINS "/sys/kernel/debug/pinctrl/1000b000.pinctrl/pins"
+
+static void otg_pin(int gpio, char *out, size_t size)
+{
+	char want[16], line[256];
+	FILE *f = fopen(PINS, "re");
+
+	snprintf(want, sizeof(want), "(GPIO%d)", gpio);
+	snprintf(out, size, "?");
+	while (f && fgets(line, sizeof(line), f))
+		if (strstr(line, want)) {
+			char *p = strchr(line, ':');	/* "pin 42 (GPIO42) 042: 0111..." */
+
+			if (p && p[1] == ' ')
+				snprintf(out, size, "%.4s", p + 2);	/* mode dir out in */
+			break;
+		}
+	if (f)
+		fclose(f);
+}
+
+static void otg_role(char *out, size_t size)
+{
+	char path[300];
+	struct dirent *e;
+	DIR *dir = opendir("/sys/class/usb_role");
+
+	snprintf(out, size, "?");
+	while (dir && (e = readdir(dir)))
+		if (e->d_name[0] != '.') {
+			snprintf(path, sizeof(path), "/sys/class/usb_role/%.200s/role", e->d_name);
+			get(path, out, size);
+		}
+	if (dir)
+		closedir(dir);
+}
+
+/* USB devices behind the root hub: "1-1 058f:6387 Mass Storage" ... */
+static void otg_devices(char *out, size_t size)
+{
+	char path[300], vid[8], pid[8], name[48];
+	struct dirent *e;
+	size_t used = 0;
+	DIR *dir = opendir("/sys/bus/usb/devices");
+
+	out[0] = '\0';
+	while (dir && (e = readdir(dir)) && used < size)
+		if (isdigit((unsigned char)e->d_name[0]) && !strchr(e->d_name, ':')) {
+			snprintf(path, sizeof(path), "/sys/bus/usb/devices/%.200s/idVendor", e->d_name);
+			get(path, vid, sizeof(vid));
+			snprintf(path, sizeof(path), "/sys/bus/usb/devices/%.200s/idProduct", e->d_name);
+			get(path, pid, sizeof(pid));
+			snprintf(path, sizeof(path), "/sys/bus/usb/devices/%.200s/product", e->d_name);
+			get(path, name, sizeof(name));
+			used += snprintf(out + used, size - used, " %s %s:%s %s", e->d_name, vid, pid, name);
+		}
+	if (dir)
+		closedir(dir);
+}
+
+static void otg_state(char *line, size_t size)
+{
+	char role[16], vbus[8], cnt[16], id[8], boost[8], online[8], devs[300];
+
+	otg_role(role, sizeof(role));
+	get("/sys/module/musb_hdrc/parameters/vbus_on", vbus, sizeof(vbus));
+	get("/sys/module/musb_hdrc/parameters/iddig_cnt", cnt, sizeof(cnt));
+	otg_pin(41, id, sizeof(id));
+	otg_pin(42, boost, sizeof(boost));
+	get("/sys/class/power_supply/usb/online", online, sizeof(online));
+	otg_devices(devs, sizeof(devs));
+	snprintf(line, size, "role %s, vbus_on %s, iddig %s, GPIO41 %s, GPIO42 %s, usb online %s,%s",
+		 role, vbus, cnt, id, boost, online, *devs ? devs : " no devices");
+}
+
+/* Called from report(): one line per report. */
+static void report_otg(void)
+{
+	char line[512];
+
+	otg_state(line, sizeof(line));
+	say("  otg: %s\n", line);
+}
+
+/* Mark any USB disk read-only before anything reads it, then read 4 MiB of it. */
+static void otg_disk(FILE *log)
+{
+	struct dirent *e;
+	DIR *dir = opendir("/sys/class/block");
+
+	while (dir && (e = readdir(dir))) {
+		char path[300], buf[65536];
+		int fd, on = 1, i;
+		struct timespec t0, t1;
+
+		if (strncmp(e->d_name, "sd", 2) || strlen(e->d_name) != 3)
+			continue;
+		fd = block_node(e->d_name, path, sizeof(path)) ? -1 : open(path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0 || ioctl(fd, BLKROSET, &on)) {
+			say("  otg: %s not made read-only, not read\n", e->d_name);
+			if (fd >= 0)
+				close(fd);
+			continue;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		for (i = 0; i < 64 && read(fd, buf, sizeof(buf)) == sizeof(buf); i++)
+			;
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		close(fd);
+		say("  otg: %s read-only, read %d KiB in %ld ms\n", e->d_name, i * 64,
+		    (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+		if (log)
+			fprintf(log, "%s read %d KiB\n", e->d_name, i * 64);
+	}
+	if (dir)
+		closedir(dir);
+}
+
+/*
+ * Child: poll once a second, log every change. When host mode ends, give the gadget its
+ * device role back (cmode 0 then 3), because on 6.12 nothing reconnects it: 4.9 did that
+ * from MT6357 charger detection (base.json open item usb-device-role), and the donor's
+ * host exit leaves the PHY forced invalid (usb20_host.c do_host_work, set_usb_phy_mode).
+ * cmode 0 must never be written in host mode: its VBUS_OFF mailbox clears is_host
+ * (musb_dr.c mt_usb_set_mailbox).
+ */
+static void otg_watch(void)
+{
+	char last[512] = "", now[512], role[16], was[16] = "device";
+
+	for (;;) {
+		otg_state(now, sizeof(now));
+		if (strcmp(now, last)) {
+			FILE *log = fopen(OTG_LOG, "ae");
+			struct timespec t;
+
+			clock_gettime(CLOCK_MONOTONIC, &t);
+			say("  otg: %s\n", now);
+			if (log)
+				fprintf(log, "%ld s: %s\n", (long)t.tv_sec, now);
+			otg_role(role, sizeof(role));
+			if (!strcmp(role, "host") && strstr(now, " 1-"))
+				otg_disk(log);
+			if (!strcmp(was, "host") && !strcmp(role, "device")) {
+				int a = put("/sys/class/udc/musb-hdrc/device/cmode", "0");
+				int b = put("/sys/class/udc/musb-hdrc/device/cmode", "3");
+
+				say("  otg: host mode ended, device role again: %d %d\n", a, b);
+				if (log)
+					fprintf(log, "device role again: %d %d\n", a, b);
+			}
+			snprintf(was, sizeof(was), "%s", role);
+			snprintf(last, sizeof(last), "%s", now);
+			if (log)
+				fclose(log);
+		}
+		sleep(1);
+	}
+}
+/*
+ * CONNSYS stage 1a: the read-only probe's snapshot (SPM power status, CONN bus
+ * protection, CONNSYS CPU reset bit, EMI carve-out, supplies). Nothing is powered.
+ */
+#define CONSYS_DEV "/sys/bus/platform/devices/18002000.consys"
+
+static void report_consys(void)
+{
+	char buf[1024], drv[256];
+	ssize_t n;
+	int fd;
+
+	n = readlink(CONSYS_DEV "/driver", drv, sizeof(drv) - 1);
+	if (n < 0) {
+		say("  consys: no driver bound: %s\n", strerror(errno));
+		return;
+	}
+	drv[n] = 0;
+	say("  consys: driver %s\n", strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv);
+	fd = open(CONSYS_DEV "/snapshot", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		say("  consys: snapshot: %s\n", strerror(errno));
+		return;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	buf[n] = 0;
+	for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n"))
+		say("  consys: %s\n", line);
+	/* Stage 1b is never run from here: only by hand, echo 1 > CONSYS_DEV/chipid_test. */
+}
+
+/*
+ * Camera stage 1: x652-camera powers each sensor with its 4.9 sequence, reads its ID and
+ * powers it off again, when 1 is written to "scan". One console line per slot.
+ */
+#define CAMERA_DEV "/sys/bus/platform/drivers/x652-camera/1a040000.kd_camera_hw1"
+static void report_camera(void)
+{
+	char line[128];
+	int ret = put(CAMERA_DEV "/scan", "1");
+	FILE *f;
+
+	if (ret) {
+		say("  camera: no x652-camera device or scan failed: %s\n", strerror(-ret));
+		return;
+	}
+	f = fopen(CAMERA_DEV "/sensors", "re");
+	while (f && fgets(line, sizeof(line), f))
+		say("  camera: %s", line);
+	if (f)
+		fclose(f);
+}
+
 static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
@@ -1114,6 +1384,7 @@ static void report(void)
 	*usb = start(usb_log);
 	children[4] = start(panel);
 	children[5] = start(keys);
+	children[6] = start(otg_watch);
 	if (shell)
 		*sh = start(usb_shell);
 	do {
@@ -1122,6 +1393,7 @@ static void report(void)
 		report_handoff();
 		report_irqs(6);
 		report_power();
+		report_otg();
 		if (*emmc > 0 && !waitpid(*emmc, NULL, WNOHANG))
 			say("  eMMC: check still blocked\n");
 		else
@@ -1136,10 +1408,235 @@ static void report(void)
 				return;
 			sleep(1);
 		}
-		if (n == 1)
+		if (n == 1) {
 			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
+			report_consys();
+		}
+		if (n == 2)
+			report_camera();	/* after the first report is out */
 		clock_gettime(CLOCK_MONOTONIC, &now);
 	} while (now.tv_sec - t0.tv_sec < limit);
+}
+
+/*
+ * Modem stage 1, read only.
+ *
+ * Logs what the stock LK told the kernel about the modem and checks that the
+ * modem memory is either absent (modem not loaded) or reserved exactly as the
+ * stock 4.9 boot had it. It reads only /sys/firmware/devicetree (the FDT LK
+ * passed) and /proc/iomem. It loads no CCCI module, maps no memory, touches no
+ * register, regulator, clock, EMI MPU or partition. Nothing here can start or
+ * power the modem.
+ *
+ * Called once after set_read_only().
+ *
+ * Sources:
+ *  - struct layout: 4.9 drivers/misc/mediatek/ccci_util/ccci_util_lib_fo.c:70-84
+ *    (_ccci_lk_info, _ccci_lk_info_v2); the property is LK's raw little-endian
+ *    struct, which 4.9 memcpy()s (same file :1069) and the donor too
+ *    (ccci_util_lib_fo.c:696).
+ *  - "no image enabled" when base == 0 and err_no == 0: 4.9 :1083-1088.
+ *  - LK writes ccci,modem_info_v2 into /chosen: board/loader-dt-contract.json
+ *    (/chosen writes); LK logs "[ccci] create modem arguments info DT OK" in
+ *    recovery mode too (smoke612 workspace run2_20261221/expdb_1_12bee03.log:1719).
+ *  - Normal-boot carve-outs: board/loader-reservations.json mblock-12/13/14-ccci
+ *    = 4.9 LK log run2_20261221/pl_lk.txt:4258-4262.
+ *  - Recovery boot: "[ccci] recovery mode, no need load modem" (expdb_1:1674),
+ *    and the 6.12 kernel got no mblock-1x-ccci node (run9_20261221/kmsg.txt:10-28).
+ */
+#define MD_DT "/sys/firmware/devicetree/base"
+
+/* Normal-boot LK carve-outs (board/loader-reservations.json). no_map as LK sets it. */
+static const struct {
+	const char *node;
+	uint64_t base, size;
+	int no_map;
+} ccci_stock[] = {
+	{ "mblock-12-ccci", 0x78000000ull, 0x170000ull, 1 },	/* AP-MD share memory, lk_info */
+	{ "mblock-13-ccci", 0xae000000ull, 0x10000000ull, 0 },	/* MD ROM/RAM (map:1 in LK) */
+	{ "mblock-14-ccci", 0x7c000000ull, 0x1600000ull, 1 },	/* CCB data buffer */
+};
+
+static const char *mroot = "";
+
+static ssize_t md_prop(const char *rel, unsigned char *buf, size_t size)
+{
+	char path[512];
+	ssize_t len;
+	int fd;
+
+	snprintf(path, sizeof(path), "%s" MD_DT "/%s", mroot, rel);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	len = read(fd, buf, size);
+	close(fd);
+	return len;
+}
+
+static int md_exists(const char *rel)
+{
+	char path[512];
+	struct stat st;
+
+	snprintf(path, sizeof(path), "%s" MD_DT "/%s", mroot, rel);
+	return stat(path, &st) == 0;
+}
+
+static uint32_t md_le32(const unsigned char *p)
+{
+	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static uint32_t md_be32(const unsigned char *p)
+{
+	return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+static void md_hex_prop(const char *rel)
+{
+	unsigned char buf[64];
+	char line[3 * sizeof(buf) + 1] = "";
+	ssize_t len = md_prop(rel, buf, sizeof(buf)), i;
+
+	if (len < 0) {
+		say("  modem: %s absent\n", rel);
+		return;
+	}
+	for (i = 0; i < len; i++)
+		snprintf(line + 3 * i, 4, " %02x", buf[i]);
+	say("  modem: %s (%zd bytes):%s\n", rel, len, line);
+}
+
+/* /firmware/android options LK fills from its env (loader-dt-contract.json). serialno is never read. */
+static void md_lk_options(void)
+{
+	static const char *const keys[] = { "mode", "opt_md1_support", "opt_md3_support", "opt_lte_support",
+		"opt_c2k_support", "opt_c2k_lte_mode", "opt_ps1_rat", "opt_eccci_c2k", "opt_using_default" };
+	unsigned char buf[64];
+	char rel[96];
+	size_t i;
+	ssize_t len;
+
+	for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+		snprintf(rel, sizeof(rel), "firmware/android/%s", keys[i]);
+		len = md_prop(rel, buf, sizeof(buf) - 1);
+		buf[len > 0 ? len : 0] = '\0';
+		say("  modem: android.%s=%s\n", keys[i], len < 0 ? "(absent)" : (char *)buf);
+	}
+	say("  modem: md_attr_node %s\n", md_exists("md_attr_node") ? "present" : "absent");
+}
+
+/* Every reserved-memory child whose name has "ccci"; returns how many match stock exactly. */
+static int md_carve_outs(int *found)
+{
+	char path[256], rel[320];
+	unsigned char reg[16];
+	struct dirent *e;
+	DIR *d;
+	int match = 0;
+	size_t i;
+
+	*found = 0;
+	snprintf(path, sizeof(path), "%s" MD_DT "/reserved-memory", mroot);
+	d = opendir(path);
+	if (!d) {
+		say("  modem: no /reserved-memory\n");
+		return 0;
+	}
+	while ((e = readdir(d))) {
+		uint64_t base, size;
+		int nomap, ok = 0;
+
+		if (!strstr(e->d_name, "ccci"))
+			continue;
+		(*found)++;
+		snprintf(rel, sizeof(rel), "reserved-memory/%s/reg", e->d_name);
+		if (md_prop(rel, reg, sizeof(reg)) != 16) {	/* 2/2 cells: loader-dt-contract.json */
+			say("  modem: carve-out %s: no 2+2 cell reg\n", e->d_name);
+			continue;
+		}
+		base = (uint64_t)md_be32(reg) << 32 | md_be32(reg + 4);
+		size = (uint64_t)md_be32(reg + 8) << 32 | md_be32(reg + 12);
+		snprintf(rel, sizeof(rel), "reserved-memory/%s/no-map", e->d_name);
+		nomap = md_exists(rel);
+		for (i = 0; i < sizeof(ccci_stock) / sizeof(ccci_stock[0]); i++)
+			if (!strcmp(e->d_name, ccci_stock[i].node) && base == ccci_stock[i].base &&
+			    size == ccci_stock[i].size && nomap == ccci_stock[i].no_map)
+				ok = 1;
+		match += ok;
+		say("  modem: carve-out %s [%#llx,+%#llx) %s: %s\n", e->d_name, (unsigned long long)base,
+		    (unsigned long long)size, nomap ? "no-map" : "map", ok ? "= stock" : "DIFFERS from stock");
+	}
+	closedir(d);
+	return match;
+}
+
+/* Top-level /proc/iomem entries overlapping the stock modem ranges (needs root). */
+static void md_iomem(void)
+{
+	char path[64], line[160];
+	unsigned long long s, e;
+	size_t i;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/proc/iomem", mroot);
+	f = fopen(path, "re");
+	if (!f) {
+		say("  modem: /proc/iomem unreadable\n");
+		return;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		if (line[0] == ' ' || sscanf(line, "%llx-%llx", &s, &e) != 2)
+			continue;
+		for (i = 0; i < sizeof(ccci_stock) / sizeof(ccci_stock[0]); i++)
+			if (s < ccci_stock[i].base + ccci_stock[i].size && ccci_stock[i].base <= e) {
+				line[strcspn(line, "\n")] = '\0';
+				say("  modem: iomem over %s range: %s\n", ccci_stock[i].node, line);
+			}
+	}
+	fclose(f);
+}
+
+static void modem_evidence(const char *root)
+{
+	unsigned char v2[64];
+	ssize_t len;
+	uint64_t base = 0;
+	int err = 0, found, match, loaded;
+
+	mroot = root;
+	say("modem stage 1 (read only)\n");
+	len = md_prop("chosen/ccci,modem_info_v2", v2, sizeof(v2));
+	if (len >= 44) {
+		base = (uint64_t)md_le32(v2 + 4) << 32 | md_le32(v2);
+		err = (int)md_le32(v2 + 12);
+		say("  modem: lk_info_v2 len %zd base %#llx size %#x err %d ver %d tags %d flag %#x ld_errno %d %d %d %d\n",
+		    len, (unsigned long long)base, md_le32(v2 + 8), err, (int)md_le32(v2 + 16), (int)md_le32(v2 + 20),
+		    md_le32(v2 + 24), (int)md_le32(v2 + 28), (int)md_le32(v2 + 32), (int)md_le32(v2 + 36), (int)md_le32(v2 + 40));
+	} else {
+		say("  modem: ccci,modem_info_v2 %s (len %zd)\n", len < 0 ? "absent" : "too short", len);
+	}
+	md_hex_prop("chosen/ccci,modem_info_v2");
+	md_hex_prop("chosen/ccci,modem_info");
+	md_hex_prop("chosen/atag,mdinfo");
+	md_lk_options();
+	match = md_carve_outs(&found);
+	md_iomem();
+	loaded = len >= 44 && base != 0;
+	if (len < 44)
+		say("modem: RESULT unknown: LK modem info missing\n");
+	else if (!loaded && !found)
+		say("modem: RESULT not loaded by LK (%s), no carve-outs: consistent\n",
+		    err ? "load error" : "no image enabled");
+	else if (!loaded)
+		say("modem: RESULT WARN %d ccci carve-outs but LK reports no image\n", found);
+	else if (match == 3 && found == 3 && base >= ccci_stock[0].base &&
+		 base < ccci_stock[0].base + ccci_stock[0].size)
+		say("modem: RESULT loaded by LK, carve-outs equal stock, lk_info inside share memory\n");
+	else
+		say("modem: RESULT FAIL loaded by LK but carve-outs %d/%d match stock: do not load CCCI\n",
+		    match, found);
 }
 
 int main(void)
@@ -1173,6 +1670,7 @@ int main(void)
 	dump("/sys/kernel/debug/pinctrl/1000b000.pinctrl/pinmux-pins", "mmc");
 	dump("/sys/kernel/debug/mmc0/ios", NULL);
 	set_read_only();
+	modem_evidence("");
 	if (access(SHELL, X_OK))
 		chain();
 	report();
