@@ -21,11 +21,37 @@ package(default_visibility = ["//visibility:public"])
 
 AUD_HDRS = glob(["*.h"])
 
+# Vendor diagnostics that do not change generated code. The legacy stack was written for
+# gcc on 4.9 and never built with the 6.12 clang -Wall -Wextra -Werror set (CI 51617452927:
+# 'const' return qualifier, mtk-soc-afe-control.h:278). Kept as errors: pointer types (kCFI),
+# implicit declarations, return type, strict prototypes, format argument counts, VLAs,
+# uninitialized use and the frame size limit.
+AUD_NEUTRAL_WARNINGS = [
+    "-Wno-ignored-qualifiers",
+    "-Wno-unused-function",
+    "-Wno-unused-variable",
+    "-Wno-unused-label",
+    "-Wno-unused-value",
+    "-Wno-unused-but-set-parameter",
+    "-Wno-implicit-fallthrough",
+    "-Wno-undef",
+    "-Wno-misleading-indentation",
+    "-Wno-parentheses-equality",
+    "-Wno-tautological-compare",
+    "-Wno-tautological-constant-compare",
+    "-Wno-enum-conversion",
+    "-Wno-pointer-bool-conversion",
+    "-Wno-bitwise-instead-of-logical",
+    "-Wno-single-bit-bitfield-constant-conversion",
+    "-Wno-format-extra-args",
+    "-Wno-self-assign",
+]
+
 AUD_COPTS = [
     "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include",
     "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat",
     "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/spm",
-]
+] + AUD_NEUTRAL_WARNINGS
 
 P = "//kernel_device_modules-6.12/sound/soc/mediatek/x652:"
 

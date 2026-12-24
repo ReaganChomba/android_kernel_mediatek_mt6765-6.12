@@ -1243,13 +1243,13 @@
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-auddrv-gpio.c",
       "source_text_sha256_lf": "e0ffb2aa03b5c78a52785672dd3ea932ee440f33534fb006560cb4578e9742aa",
       "before": "#include <linux/gpio.h>\n",
-      "after": "#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n",
-      "reason": "of_get_named_gpio() for the X652 extamp GPIO.",
-      "evidence": "ACK f9211ef4 include/linux/of_gpio.h:22"
+      "after": "#include <linux/device.h>\n#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n",
+      "reason": "dev_err()/struct device and of_get_named_gpio() for the X652 extamp GPIO; none of the vendor includes pulls in linux/device.h on 6.12.",
+      "evidence": "ACK f9211ef4 include/linux/of_gpio.h:22, include/linux/dev_printk.h:153; CI 51617452927 mtk-auddrv-gpio.c:159-181 undeclared dev_err, incomplete struct device"
     },
     {
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-auddrv-gpio.c",
-      "source_text_sha256_lf": "c99c2b1eb0bb9c7c628f6ad294a4ecf8ec65054f231f7d77bbdf404e62457eee",
+      "source_text_sha256_lf": "072a4d5b6fad09ddc8d35887cd41d43002dc4aa3bbaaab7bddfec490edc8c081",
       "before": "static DEFINE_MUTEX(gpio_request_mutex);\n",
       "after": "static DEFINE_MUTEX(gpio_request_mutex);\n\n/* X652: stock AudDrv_GPIO_probe / Tran_AudDrv_GPIO_EXTAMP_Sel (V49 commit 0b5599c2b,\n * sound/soc/mediatek/common_int/mtk-auddrv-gpio.c:158-212), not the donor's pinctrl\n * three-pulse path. Board values: extamp_gpio = <&pio 151 0>, extamp_mode = 1,\n * extamp_speech_mode = 1 (board/x652/x652-h627.dtso fragment@17). */\nstatic int x652_extamp_gpio = -ENODEV;\nstatic u32 x652_extamp_mode, x652_extamp_speech_mode;\n\nstatic void x652_extamp_probe(struct device *dev)\n{\n\tint gpio, ret;\n\n\tgpio = of_get_named_gpio(dev->of_node, \"extamp_gpio\", 0);\n\tif (!gpio_is_valid(gpio)) {\n\t\tdev_err(dev, \"X652 extamp GPIO unavailable: %d\\n\", gpio);\n\t\treturn;\n\t}\n\tif (of_property_read_u32(dev->of_node, \"extamp_mode\", &x652_extamp_mode) ||\n\t    of_property_read_u32(dev->of_node, \"extamp_speech_mode\",\n\t\t\t\t &x652_extamp_speech_mode)) {\n\t\tdev_err(dev, \"X652 extamp modes absent\\n\");\n\t\treturn;\n\t}\n\tret = devm_gpio_request_one(dev, gpio, GPIOF_OUT_INIT_LOW, \"extamp_gpio\");\n\tif (ret) {\n\t\tdev_err(dev, \"X652 extamp GPIO request: %d\\n\", ret);\n\t\treturn;\n\t}\n\t/* Stock uses non-sleeping raw GPIO writes and 1us edges. */\n\tif (gpiod_cansleep(gpio_to_desc(gpio))) {\n\t\tdev_err(dev, \"X652 extamp requires non-sleeping GPIO\\n\");\n\t\treturn;\n\t}\n\tx652_extamp_gpio = gpio;\n\tdev_info(dev, \"X652 extamp gpio %d mode %u speech %u\\n\", gpio,\n\t\t x652_extamp_mode, x652_extamp_speech_mode);\n}\n\nint x652_audio_extamp_select(bool enable, bool speech)\n{\n\tu32 i, mode = speech ? x652_extamp_speech_mode : x652_extamp_mode;\n\n\tif (!gpio_is_valid(x652_extamp_gpio))\n\t\treturn -ENODEV;\n\tmutex_lock(&gpio_request_mutex);\n\tif (enable) {\n\t\tfor (i = 0; i < mode; i++) {\n\t\t\tgpio_set_value(x652_extamp_gpio, 0);\n\t\t\tudelay(1);\n\t\t\tgpio_set_value(x652_extamp_gpio, 1);\n\t\t\tudelay(1);\n\t\t}\n\t} else {\n\t\tgpio_set_value(x652_extamp_gpio, 0);\n\t}\n\tmutex_unlock(&gpio_request_mutex);\n\treturn 0;\n}\nEXPORT_SYMBOL_GPL(x652_audio_extamp_select);\n",
       "reason": "X652 speaker amplifier enable is one raw GPIO151 pulse (mode 1), not the donor 3-pulse pinctrl path; the donor's extamp pinctrl states are unreachable (pinctrl-8/9 absent).",
@@ -1257,7 +1257,7 @@
     },
     {
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-auddrv-gpio.c",
-      "source_text_sha256_lf": "6dc89d4044a9cae0e95b4baf8c58231eb8da30c9234c58b276bed448f4ecdbcc",
+      "source_text_sha256_lf": "73f7d7e4a729a01813c8e34266ff94a239052847804ad67abfd8a7140cb76418",
       "before": "\tpinctrlaud = devm_pinctrl_get(dev);\n",
       "after": "\tx652_extamp_probe(dev);\n\tpinctrlaud = devm_pinctrl_get(dev);\n",
       "reason": "Request the extamp GPIO low at AFE probe, as stock does first in AudDrv_GPIO_probe.",

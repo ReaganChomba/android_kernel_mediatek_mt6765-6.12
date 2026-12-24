@@ -231,8 +231,12 @@ def main():
     tree, out = Tree(a.donor, a.flat), []
     V49 = "V49 0b5599c2b"
 
-    repair(tree, out, GPIO_C, "#include <linux/gpio.h>\n", "#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n",
-           "of_get_named_gpio() for the X652 extamp GPIO.", "ACK f9211ef4 include/linux/of_gpio.h:22")
+    repair(tree, out, GPIO_C, "#include <linux/gpio.h>\n",
+           "#include <linux/device.h>\n#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n",
+           "dev_err()/struct device and of_get_named_gpio() for the X652 extamp GPIO; none of the "
+           "vendor includes pulls in linux/device.h on 6.12.",
+           "ACK f9211ef4 include/linux/of_gpio.h:22, include/linux/dev_printk.h:153; CI 51617452927 "
+           "mtk-auddrv-gpio.c:159-181 undeclared dev_err, incomplete struct device")
     repair(tree, out, GPIO_C, "static DEFINE_MUTEX(gpio_request_mutex);\n", EXTAMP_C,
            "X652 speaker amplifier enable is one raw GPIO151 pulse (mode 1), not the donor 3-pulse pinctrl "
            "path; the donor's extamp pinctrl states are unreachable (pinctrl-8/9 absent).",
