@@ -519,3 +519,10 @@ changes CPU frequency or voltage, or writes the gauge beyond its latch bits.
   each of the five sensors with its 4.9 sequence under the CAM power domain,
   reads its ID and powers it off. The AF supply (vldo28, also the touch supply)
   is never taken. No SENINF, ISP, lens, EEPROM or flash.
+- Audio (`platform/drivers/audio/x652-audio-probe.c`): no device and no DT change.
+  On request (the smoke test, after its first report) it reads the MT6357 audio
+  ID registers (AUD_TOP_ID 0x2080, AUDIO_DIG_ID 0x1580) and DCXO_CW14 through
+  the PMIC wrapper, and looks up the 18 AFE clocks without enabling them. No AFE
+  register is read: with the audio clocks off that could stall the bus. The
+  donor MT6765/MT6357 ASoC stack is mapped but not ported (it does not match
+  the 6.12 remove/copy callbacks).

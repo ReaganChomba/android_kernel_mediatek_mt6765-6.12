@@ -36,6 +36,7 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/power/supply/x652:mt6357-gauge-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/cpufreq/x652:x652-cpu-dvfs-monitor.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/gpu/x652_rgx:x652-rgx-probe.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/sound/x652:x652-audio-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/media/platform/x652:x652-camera.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652:x652-consys-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/tee/x652:x652-teei-probe.mgk_64_k612.6.12.user',

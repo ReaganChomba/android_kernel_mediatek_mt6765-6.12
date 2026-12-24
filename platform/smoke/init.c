@@ -1412,8 +1412,11 @@ static void report(void)
 			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
 			report_consys();
 		}
-		if (n == 2)
+		if (n == 2) {
 			report_camera();	/* after the first report is out */
+			say("  audio: read-only check %d (kernel lines x652-audio)\n",
+			    put("/sys/module/x652_audio_probe/parameters/run", "1"));
+		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
 	} while (now.tv_sec - t0.tv_sec < limit);
 }

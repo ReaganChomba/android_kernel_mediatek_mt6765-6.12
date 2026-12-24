@@ -77,6 +77,15 @@
       "reason": "Own package, outside the donor imgsensor tree. Donor MT6765 imgsensor (isp4_c) has no DDK target and no X652 sensor drivers."
     },
     {
+      "path": "kernel_device_modules-6.12/sound/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_audio_probe.BUILD",
+      "copy_port": [
+        "platform/drivers/audio/x652-audio-probe.c"
+      ],
+      "reason": "Own package. Stage-1 read-only audio evidence; the donor audio stack is not used yet."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/gpu/x652_rgx/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_gpu_rgx_probe.BUILD",
@@ -369,6 +378,14 @@
       "source_files": [
         "platform/drivers/camera/x652-camera.c",
         "platform/drivers/camera/x652-camera-tables.h"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/sound/x652:x652-audio-probe.mgk_64_k612.6.12.user",
+      "out": "x652-audio-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/audio/x652-audio-probe.c"
       ]
     },
     {
