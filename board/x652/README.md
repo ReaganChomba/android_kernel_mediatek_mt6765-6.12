@@ -524,8 +524,7 @@ changes CPU frequency or voltage, or writes the gauge beyond its latch bits.
   ID registers (AUD_TOP_ID 0x2080, AUDIO_DIG_ID 0x1580) and DCXO_CW14 through
   the PMIC wrapper, and looks up the 18 AFE clocks without enabling them. No AFE
   register is read: with the audio clocks off that could stall the bus. The
-  donor MT6765/MT6357 ASoC stack is mapped but not ported (it does not match
-  the 6.12 remove/copy callbacks).
+  donor ASoC stack itself is ported on branch x652/audio (see below).
 
 ## Audio stage 1: donor MT6765/MT6357 ASoC stack (branch x652/audio)
 
