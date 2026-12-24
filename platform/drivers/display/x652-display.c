@@ -371,13 +371,13 @@ static int x652_dcs(struct x652 *d, u8 cmd, int param)
 	else
 		con |= FIELD_PREP(VM_CM_DATA_ID, DSI_DCS_SHORT_0);
 
-	writel(~DSI_VM_CMD_DONE, d->dsi + DSI_INTSTA);		/* write 0 to clear */
+	writel((u32)~DSI_VM_CMD_DONE, d->dsi + DSI_INTSTA);		/* write 0 to clear */
 	writel(con, d->dsi + DSI_VM_CMD_CON);
 	writel(readl(d->dsi + DSI_START) & ~DSI_VM_CMD_START, d->dsi + DSI_START);
 	writel(readl(d->dsi + DSI_START) | DSI_VM_CMD_START, d->dsi + DSI_START);
 	/* 4.9 sets no timeout; three frames at 60 Hz here */
 	ret = readl_poll_timeout(d->dsi + DSI_INTSTA, sta, sta & DSI_VM_CMD_DONE, 200, 50000);
-	writel(~DSI_VM_CMD_DONE, d->dsi + DSI_INTSTA);
+	writel((u32)~DSI_VM_CMD_DONE, d->dsi + DSI_INTSTA);
 	if (ret)
 		dev_err(d->drm.dev, "DCS 0x%02x not sent (VM_CMD_CON 0x%08x, INTSTA 0x%08x)\n",
 			cmd, con, readl(d->dsi + DSI_INTSTA));
