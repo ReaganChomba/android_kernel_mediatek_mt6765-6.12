@@ -154,12 +154,13 @@ static void charger_work(struct work_struct *work)
 		dev_err_ratelimited(chg->dev, "PMIC write failed: %d\n", ret);
 		charger_off(chg);
 	}
+	if (!old.in_topoff && chg->policy.in_topoff)
+		dev_info(chg->dev, "top-off: %d mV, %d mA; full at %d mA x%d or after %d s\n",
+			 in.mv, in.have_ma ? in.ma : 0, CHG_FULL_MA, CHG_FULL_COUNT,
+			 CHG_TOPOFF_SECONDS);
 	if (old.state != chg->policy.state || old.reason != chg->policy.reason) {
 		dev_info(chg->dev, "%s%s, %d mV, %d mA, %d mC\n", states[chg->policy.state],
 			 reasons[chg->policy.reason], in.mv, in.have_ma ? in.ma : 0, in.mcelsius);
-	if (old.in_topoff != chg->policy.in_topoff && chg->policy.in_topoff)
-		dev_info(chg->dev, "top-off: above %d mV, full at %d mA or after %d s\n",
-			 CHG_TOPOFF_MV, CHG_FULL_MA, CHG_TOPOFF_SECONDS);
 		power_supply_changed(chg->battery);
 		power_supply_changed(chg->usb);
 	}
