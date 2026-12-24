@@ -418,7 +418,13 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
   The video stream, DSI clocks, LCD bias and panel/touch reset stay on, so the
   panel keeps its registers and the touch firmware stays loaded (4.9 instead
   stops video, powers the panel down and resends its init table in command
-  mode). `panel_sleep=0` (module parameter) turns this off.
+  mode). Off by default since device run 18; `panel_sleep=1` (module parameter)
+  turns it on.
+- Device run 18: XBGR8888 frame accepted; panel sleep and wake each took 155 ms
+  with no DCS errors, but after the wakes in TWRP the picture had two thin black
+  columns with flickering edges at the left, the same after every wake (run 17,
+  without panel sleep, looked right). So the panel needs the 4.9 wake path; until
+  then output off/on only switches the backlight.
 - Not yet: full panel power-off, more layers.
 
 The gate `display` checks that each register block is at the address of its stock

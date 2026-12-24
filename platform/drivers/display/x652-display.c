@@ -27,7 +27,13 @@
  * VM_CMD_DONE as its cmdq variant does). Unlike 4.9 the video stream, the DSI clocks,
  * the LCD bias and the panel/touch reset stay as they are, so the panel keeps its
  * registers and the touch firmware stays loaded; 4.9 instead stops video, powers the
- * panel down and resends its init table. panel_sleep=0 turns this off.
+ * panel down and resends its init table.
+ *
+ * Off by default (panel_sleep=1 turns it on): in device run 18 every wake left two thin
+ * black columns with flickering edges at the left of the picture, the same after each
+ * wake, until the next boot. 4.9 never wakes the panel this way; the 4.9 path (power
+ * off, init table, sleep out in command mode) is not implemented yet. With it off the
+ * output off/on only switches the backlight, as in run 17, where TWRP looked right.
  *
  * Not included yet: full panel power-off, more than one layer.
  *
@@ -351,9 +357,9 @@ static void x652_blank(struct x652 *d, bool blanked)
 
 /* -------------------------------------------------------------- panel sleep */
 
-static bool panel_sleep = true;
+static bool panel_sleep;
 module_param(panel_sleep, bool, 0644);
-MODULE_PARM_DESC(panel_sleep, "Put the panel to sleep (DCS 0x28/0x10) when the output is off");
+MODULE_PARM_DESC(panel_sleep, "Put the panel to sleep (DCS 0x28/0x10) when the output is off (leaves artefacts, run 18)");
 
 /*
  * One short DCS packet in video mode, sent in the vertical front porch: 4.9
