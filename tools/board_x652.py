@@ -1076,6 +1076,124 @@ def gate_camera(merged):
             "supplies": sorted(used_supplies & set(CAMERA_SUPPLIES))}
 
 
+# i2s2_adc2: the module adds its own device (mtk-soc-pcm-i2s2-adc2.c:330-346), no DT node in
+# stock either. btcvsd_rx/tx_pcm: 4.9 nodes of the old BTCVSD driver; 6.12 mtk-btcvsd.c is one
+# mediatek,mtk-btcvsd-snd node for both directions, checked below.
+AUDIO_MT_SOC_NOT_IN_DT = {"mediatek,mt_soc_pcm_i2s2_adc2", "mediatek,mt_soc_btcvsd_rx_pcm",
+                          "mediatek,mt_soc_btcvsd_tx_pcm"}
+
+
+def _clock_refs(tree, node):
+    """[(provider reg base or node name, index...)] for a clocks property."""
+    cells, refs, i = u32s(node.get("clocks", b"")), [], 0
+    while i < len(cells):
+        path = tree.by_phandle[cells[i]]
+        prov = tree.nodes[path]
+        n = u32s(prov.get("#clock-cells", b"\0\0\0\0"))[0]
+        reg = u32s(prov.get("reg", b""))
+        key = ("0x%x" % ((reg[0] << 32) | reg[1])) if len(reg) >= 2 else path.rsplit("/", 1)[-1]
+        refs.append((key, *cells[i + 1:i + 1 + n]))
+        i += 1 + n
+    return refs
+
+
+def _pio_users(merged, pin, pio):
+    """Nodes that mux or reference GPIO `pin` (pinmux = pin << 8 | func, or <&pio pin flags>)."""
+    users = []
+    for path, node in merged.nodes.items():
+        if any(v >> 8 == pin for v in u32s(node.get("pinmux", b""))):
+            users.append(path)
+        for prop, value in node.items():
+            if (prop.endswith("-gpios") or prop.endswith("-gpio") or prop.endswith("_gpio")) and len(value) % 4 == 0:
+                cells = u32s(value)
+                if any(cells[j] == pio and cells[j + 1] == pin for j in range(0, len(cells) - 1, 3)):
+                    users.append(path + ":" + prop)
+    return users
+
+
+def gate_audio(merged, stock):
+    """MT6765 AFE + MT6357 codec/ACCDET + X652 extamp as stock 4.9."""
+    spec, failures = load("base.json")["audio"], []
+    sysirq = merged.label("sysirq")[0]
+
+    # AFE (DL1 node carries reg, IRQ and the 18 clocks; mtk-soc-pcm-dl1.c probe)
+    path, afe = merged.label("audgpio")
+    old = stock.nodes[by_compatible(stock, "mediatek,mt_soc_pcm_dl1")]
+    if u32s(afe.get("reg", b"")) != u32s(old["reg"]):
+        failures.append("audgpio reg %s" % u32s(afe.get("reg", b"")))
+    if u32s(afe.get("interrupts", b"")) != u32s(old["interrupts"]) or irq_parent(merged, path) != sysirq:
+        failures.append("audgpio irq %s via %s" % (u32s(afe.get("interrupts", b"")), irq_parent(merged, path)))
+    if strings(afe.get("clock-names", b"")) != strings(old["clock-names"]):
+        failures.append("audgpio clock-names differ from stock")
+    if _clock_refs(merged, afe) != _clock_refs(stock, old):
+        failures.append("audgpio clocks %s != stock %s" % (_clock_refs(merged, afe), _clock_refs(stock, old)))
+    sram = merged.nodes[by_compatible(merged, "mediatek,audio_sram")]
+    if u32s(sram["reg"]) != u32s(stock.nodes[by_compatible(stock, "mediatek,audio_sram")]["reg"]):
+        failures.append("audio_sram reg %s" % u32s(sram["reg"]))
+
+    # External speaker amplifier: GPIO151, one pulse, nothing else owns the pin
+    pio = u32s(merged.nodes[merged.symbols["pio"]]["phandle"])[0]
+    want = spec["extamp"]
+    if u32s(afe.get("extamp_gpio", b"")) != [pio, want["pin"], 0]:
+        failures.append("extamp_gpio %s" % u32s(afe.get("extamp_gpio", b"")))
+    for prop, key in (("extamp_mode", "mode"), ("extamp_speech_mode", "speech_mode")):
+        if u32s(afe.get(prop, b"")) != [want[key]]:
+            failures.append("%s %s" % (prop, u32s(afe.get(prop, b""))))
+    allowed = {path + ":extamp_gpio"} | {merged.by_phandle[p] for p in
+               (u32s(afe[k])[0] for k in afe if k.startswith("pinctrl-") and k[9:].isdigit())}
+    for user in _pio_users(merged, want["pin"], pio):
+        if user not in allowed and user.rsplit("/", 1)[0] not in allowed:
+            failures.append("GPIO%d also used by %s" % (want["pin"], user))
+    if any("mediatek,speaker_amp" in strings(n.get("compatible", b"")) for n in merged.nodes.values()):
+        failures.append("smart-PA node present; X652 has an analog amp (SMARTPA off in 4.9)")
+
+    # Machine card + BTCVSD link (mtk-soc-machine.c probe needs mediatek,btcvsd_snd)
+    _, audio = merged.label("audio")
+    bt_path = merged.by_phandle.get(u32s(audio.get("mediatek,btcvsd_snd", b"\0\0\0\0"))[0])
+    old_bt = stock.nodes[by_compatible(stock, "mediatek,audio_bt_cvsd")]
+    if bt_path is None:
+        failures.append("audio has no mediatek,btcvsd_snd")
+    else:
+        bt = merged.nodes[bt_path]
+        if u32s(bt.get("reg", b"")) != u32s(old_bt["reg"])[4:]:
+            failures.append("btcvsd reg %s" % u32s(bt.get("reg", b"")))
+        if u32s(bt.get("interrupts", b""))[:3] != u32s(old_bt["interrupts"]) or irq_parent(merged, bt_path) != sysirq:
+            failures.append("btcvsd irq %s" % u32s(bt.get("interrupts", b"")))
+        if u32s(bt.get("mediatek,offset", b"")) != spec["btcvsd_offset"] or \
+                u32s(old_bt["offset"]) != spec["btcvsd_offset"]:
+            failures.append("btcvsd offset %s" % u32s(bt.get("mediatek,offset", b"")))
+
+    # Every stock mt_soc_* platform node exists, enabled, once
+    for path_s, node in stock.nodes.items():
+        for c in strings(node.get("compatible", b"")):
+            if c.startswith("mediatek,mt_soc_") and c not in AUDIO_MT_SOC_NOT_IN_DT:
+                found = [p for p, n in merged.nodes.items() if c in strings(n.get("compatible", b""))
+                         and strings(n.get("status", b"okay")) == ["okay"]]
+                if len(found) != 1:
+                    failures.append("%s: %s" % (c, found))
+
+    # MT6357 codec, ACCDET, efuse (children of the MFD; cells in mt6397-core.c:396-410)
+    _, acc = merged.label("accdet")
+    if "mediatek,mt6357-accdet" not in strings(acc.get("compatible", b"")):
+        failures.append("accdet compatible %s" % strings(acc.get("compatible", b"")))
+    for prop, value in spec["accdet"].items():
+        if u32s(acc.get(prop, b"")) != value:
+            failures.append("accdet %s %s" % (prop, u32s(acc.get(prop, b""))))
+    failures += ["accdet sets %s" % p for p in spec["accdet_absent"] if p in acc]
+    if strings(acc.get("nvmem-names", b"")) != ["mt63xx-accdet-efuse"] or \
+            strings(acc.get("io-channel-names", b"")) != ["pmic_accdet"]:
+        failures.append("accdet nvmem/iio names")
+    _, codec = merged.label("pmic_codec")
+    if strings(codec.get("compatible", b"")) != ["mediatek,mt6357-sound"] or \
+            strings(codec.get("io-channel-names", b"")) != ["pmic_codec", "pmic_accdet"] or \
+            strings(codec.get("nvmem-names", b"")) != ["pmic-hp-efuse"]:
+        failures.append("pmic_codec compatible/iio/nvmem")
+    for p in (u32s(codec.get("nvmem", b"")) + u32s(acc.get("nvmem", b""))):
+        if "mediatek,mt6357-efuse" not in strings(merged.nodes[merged.by_phandle[p]].get("compatible", b"")):
+            failures.append("nvmem provider %s" % merged.by_phandle[p])
+    return {"passed": not failures, "failures": failures}
+
+
 def gate_otg_vbus(merged):
     """The ported usb20_host.c drives the X652 GPIO42 boost through these states."""
     spec = load("base.json")["otg_vbus"]
@@ -1189,6 +1307,7 @@ def check(dm, out, cpp):
         "cpu_dvfs": gate_cpu_dvfs(merged, stock),
         "consys": gate_consys(merged, stock),
         "camera": gate_camera(merged),
+        "audio": gate_audio(merged, stock),
         "i2c": gate_i2c(merged),
         "display": gate_display(merged),
         "panel_power": gate_panel_power(merged),

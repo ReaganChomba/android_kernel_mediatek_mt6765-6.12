@@ -266,5 +266,68 @@
   "disabled_nodes_like_stock": [
     "msdc2",
     "msdc3"
-  ]
+  ],
+  "audio": {
+    "extamp": {
+      "pin": 151,
+      "mode": 1,
+      "speech_mode": 1
+    },
+    "accdet": {
+      "accdet-mic-vol": [
+        6
+      ],
+      "headset-mode-setting": [
+        1280,
+        1280,
+        1,
+        496,
+        2048,
+        2048,
+        32,
+        68
+      ],
+      "accdet-plugout-debounce": [
+        1
+      ],
+      "accdet-mic-mode": [
+        1
+      ],
+      "headset-eint-level-pol": [
+        8
+      ],
+      "headset-three-key-threshold": [
+        0,
+        80,
+        220,
+        400
+      ],
+      "headset-three-key-threshold-CDD": [
+        0,
+        121,
+        192,
+        600
+      ],
+      "headset-four-key-threshold": [
+        0,
+        58,
+        121,
+        192,
+        400
+      ]
+    },
+    "accdet_absent": [
+      "headset-use-ap-eint",
+      "headset-eint-num",
+      "headset-eint-trig-mode",
+      "headset-key-mode"
+    ],
+    "btcvsd_offset": [
+      3840,
+      2048,
+      320,
+      324,
+      328
+    ]
+  }
 }

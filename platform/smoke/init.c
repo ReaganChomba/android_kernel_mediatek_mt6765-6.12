@@ -174,6 +174,260 @@ static int load_one(const char *name)
 	return 0;
 }
 
+/*
+ * Audio stage 1: the donor MT6765/MT6357 legacy ASoC stack and one quiet tone.
+ *
+ * The audio modules are not loaded by PID 1. The 6.12 kernel panics on oops
+ * (CONFIG_PANIC_ON_OOPS=y) and this vendor stack is new here, so audio_test()
+ * loads them in a child process with kernel.panic_on_oops=0 for its runtime;
+ * the parent sets it back to 1 once the child has ended. Nothing is written to
+ * any block device and no setting survives the reboot.
+ *
+ * The tone: 0.5 s of 1 kHz at -30 dBFS (amplitude 1036 of 32767), 10 ms fades,
+ * between 0.1 s of silence on each side, S16_LE stereo at 48 kHz on the DL1
+ * PCM ("MultiMedia1_PLayback", mtk-soc-machine.c). Line-out gain index 18 is
+ * -10 dB (DAC_DL_PGA_Speaker_GAIN in mtk-soc-codec-6357.c; index 0 is +8 dB,
+ * 19 is -40 dB). Order as the codec controls expect: gains, Speaker_Amp_Switch
+ * (MT6357 line-out), Ext_Speaker_Amp_Switch (GPIO151 amplifier, 40 ms warm-up),
+ * and in reverse at the end, gains back to -40 dB. PCM writes are non-blocking
+ * with a poll timeout and the child has a 20 s alarm.
+ */
+#include <sound/asound.h>
+
+static const char *const audio_prefix[] = {
+	"mtk-soc-", "mtk-auddrv-", "snd-mtk-soc-codec-6357", "mt6357-accdet",
+	"mtk-btcvsd", "nvmem-mt635x-efuse",
+};
+static char audio_mods[48][48];
+static int audio_count;
+
+static int is_audio(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(audio_prefix) / sizeof(audio_prefix[0]); i++)
+		if (!strncmp(name, audio_prefix[i], strlen(audio_prefix[i]))) {
+			if (audio_count < (int)(sizeof(audio_mods) / sizeof(audio_mods[0])))
+				snprintf(audio_mods[audio_count++], sizeof(audio_mods[0]), "%s", name);
+			else
+				say("audio: too many modules, %s not loaded\n", name);
+			return 1;
+		}
+	return 0;
+}
+
+/* Load the audio set: passes until nothing more loads (finit_module fails on unknown symbols). */
+static void audio_load(void)
+{
+	int done[48] = { 0 }, left = audio_count, progress = 1, i;
+
+	while (left && progress) {
+		progress = 0;
+		for (i = 0; i < audio_count; i++) {
+			char path[96];
+			int fd;
+
+			if (done[i])
+				continue;
+			snprintf(path, sizeof(path), "/lib/modules/%.47s", audio_mods[i]);
+			fd = open(path, O_RDONLY | O_CLOEXEC);
+			if (fd < 0) {
+				say("  audio: open %s: %s\n", audio_mods[i], strerror(errno));
+				done[i] = 1;
+				left--;
+				continue;
+			}
+			if (!syscall(SYS_finit_module, fd, "", 0) || errno == EEXIST) {
+				note("audio load %s: ok\n", audio_mods[i]);
+				done[i] = 1;
+				left--;
+				progress = 1;
+			}
+			close(fd);
+		}
+	}
+	for (i = 0; i < audio_count; i++)
+		if (!done[i])
+			say("  audio: %s did not load\n", audio_mods[i]);
+	say("  audio: %d of %d modules loaded\n", audio_count - left, audio_count);
+}
+
+static int ctl_enum(int fd, const char *name, unsigned int item)
+{
+	struct snd_ctl_elem_value v;
+
+	memset(&v, 0, sizeof(v));
+	v.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+	snprintf((char *)v.id.name, sizeof(v.id.name), "%s", name);
+	v.value.enumerated.item[0] = item;
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v)) {
+		say("  audio: %s=%u: %s\n", name, item, strerror(errno));
+		return -1;
+	}
+	return 0;
+}
+
+static void hw_any(struct snd_pcm_hw_params *p)
+{
+	int n;
+
+	memset(p, 0, sizeof(*p));
+	for (n = SNDRV_PCM_HW_PARAM_FIRST_MASK; n <= SNDRV_PCM_HW_PARAM_LAST_MASK; n++)
+		memset(&p->masks[n - SNDRV_PCM_HW_PARAM_FIRST_MASK], 0xff, sizeof(struct snd_mask));
+	for (n = SNDRV_PCM_HW_PARAM_FIRST_INTERVAL; n <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL; n++)
+		p->intervals[n - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL].max = ~0u;
+	p->rmask = ~0u;
+	p->info = ~0u;
+}
+
+static void hw_mask(struct snd_pcm_hw_params *p, int n, unsigned int bit)
+{
+	struct snd_mask *m = &p->masks[n - SNDRV_PCM_HW_PARAM_FIRST_MASK];
+
+	memset(m, 0, sizeof(*m));
+	m->bits[bit >> 5] = 1u << (bit & 31);
+}
+
+static void hw_int(struct snd_pcm_hw_params *p, int n, unsigned int value)
+{
+	struct snd_interval *i = &p->intervals[n - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+
+	i->min = i->max = value;
+	i->integer = 1;
+}
+
+/* "CC-DD: id : name : playback N" line of the DL1 stream; -1 if absent. */
+static int dl1_pcm(int *card)
+{
+	char line[256];
+	int c, d, found = -1;
+	FILE *f = fopen("/proc/asound/pcm", "re");
+
+	while (f && fgets(line, sizeof(line), f))
+		if (strstr(line, "MultiMedia1_PLayback") && strstr(line, "playback") &&
+		    sscanf(line, "%d-%d:", &c, &d) == 2) {
+			*card = c;
+			found = d;
+			break;
+		}
+	if (f)
+		fclose(f);
+	return found;
+}
+
+#define TONE_RATE 48000
+#define TONE_FRAMES (TONE_RATE / 2)
+#define TONE_FADE (TONE_RATE / 100)
+#define TONE_GAP (TONE_RATE / 10)
+#define TONE_AMPLITUDE 1036.0
+
+static void audio_test(void)
+{
+	static int16_t buf[(TONE_GAP * 2 + TONE_FRAMES) * 2];
+	struct snd_pcm_hw_params hw;
+	char path[64];
+	double s0 = 0, s1 = 0.13052619222005157, k = 2 * 0.99144486137381038;	/* sin, 2cos of 2pi/48 */
+	int card = -1, dev = -1, ctl = -1, pcm = -1, i, tries, xruns = 0, amp = 0;
+	long total = sizeof(buf) / sizeof(buf[0]) / 2, written = 0;
+	struct timespec t0, now;
+
+	alarm(20);
+	audio_load();
+	for (tries = 0; tries < 50 && (dev = dl1_pcm(&card)) < 0; tries++)
+		usleep(100000);
+	if (dev < 0) {
+		say("  audio: no MultiMedia1_PLayback PCM after 5 s\n");
+		dump("/proc/asound/cards", NULL);
+		dump("/proc/asound/pcm", NULL);
+		return;
+	}
+	say("  audio: DL1 is card %d device %d\n", card, dev);
+	dump("/proc/asound/cards", NULL);
+
+	/* 1 kHz: a sine recurrence, so no libm in the static init. */
+	for (i = 0; i < TONE_FRAMES; i++) {
+		double g = i < TONE_FADE ? (double)i / TONE_FADE :
+			   i >= TONE_FRAMES - TONE_FADE ? (double)(TONE_FRAMES - 1 - i) / TONE_FADE : 1.0;
+		int16_t v = (int16_t)(s0 * TONE_AMPLITUDE * g);
+		double s2 = k * s1 - s0;
+
+		buf[(TONE_GAP + i) * 2] = buf[(TONE_GAP + i) * 2 + 1] = v;
+		s0 = s1;
+		s1 = s2;
+	}
+
+	snprintf(path, sizeof(path), "/dev/snd/controlC%d", card);
+	ctl = open(path, O_RDWR | O_CLOEXEC);
+	snprintf(path, sizeof(path), "/dev/snd/pcmC%dD%dp", card, dev);
+	pcm = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (ctl < 0 || pcm < 0) {
+		say("  audio: open control %d pcm %d: %s\n", ctl, pcm, strerror(errno));
+		goto out;
+	}
+	hw_any(&hw);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S16_LE);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, 16);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, 32);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_RATE, TONE_RATE);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 1024);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIODS, 4);
+	if (ioctl(pcm, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) || ioctl(pcm, SNDRV_PCM_IOCTL_PREPARE)) {
+		say("  audio: hw_params/prepare: %s\n", strerror(errno));
+		goto out;
+	}
+	if (ctl_enum(ctl, "Lineout_PGAL_GAIN", 18) || ctl_enum(ctl, "Lineout_PGAR_GAIN", 18) ||
+	    ctl_enum(ctl, "Speaker_Amp_Switch", 1))
+		goto off;
+	amp = 1;
+	if (ctl_enum(ctl, "Ext_Speaker_Amp_Switch", 1))
+		goto off;
+	amp = 2;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	while (written < total) {
+		struct snd_xferi x = { .buf = buf + written * 2, .frames = total - written };
+		struct pollfd p = { .fd = pcm, .events = POLLOUT };
+
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (now.tv_sec - t0.tv_sec > 3) {
+			say("  audio: write timed out at %ld of %ld frames\n", written, total);
+			break;
+		}
+		if (!ioctl(pcm, SNDRV_PCM_IOCTL_WRITEI_FRAMES, &x)) {
+			written += x.result;
+		} else if (errno == EPIPE) {
+			xruns++;
+			if (ioctl(pcm, SNDRV_PCM_IOCTL_PREPARE))
+				break;
+		} else if (errno == EAGAIN) {
+			if (poll(&p, 1, 200) <= 0) {
+				say("  audio: no room in the buffer for 200 ms at %ld frames\n", written);
+				break;
+			}
+		} else {
+			say("  audio: write: %s\n", strerror(errno));
+			break;
+		}
+	}
+	usleep(200000);	/* the 4 x 1024 frame buffer drains in 85 ms */
+	say("  audio: tone wrote %ld of %ld frames, %d underruns\n", written, total, xruns);
+off:
+	if (amp >= 2)
+		ctl_enum(ctl, "Ext_Speaker_Amp_Switch", 0);
+	if (amp >= 1)
+		ctl_enum(ctl, "Speaker_Amp_Switch", 0);
+	ctl_enum(ctl, "Lineout_PGAL_GAIN", 19);
+	ctl_enum(ctl, "Lineout_PGAR_GAIN", 19);
+	ioctl(pcm, SNDRV_PCM_IOCTL_DROP);
+out:
+	if (pcm >= 0)
+		close(pcm);
+	if (ctl >= 0)
+		close(ctl);
+}
+
 static int is_first(const char *name)
 {
 	size_t i;
@@ -209,17 +463,17 @@ static void load_modules(void)
 		return;
 	list[len] = '\0';
 	for (name = strtok_r(list, "\n", &save); name; name = strtok_r(NULL, "\n", &save)) {
-		if (is_first(name))
+		if (is_first(name) || is_audio(name))
 			continue;
 		if (load_one(name))
 			failed++;
 		else
 			loaded++;
 	}
-	say("modules loaded %d, failed %d\n", loaded, failed);
+	say("modules loaded %d, failed %d, audio deferred %d\n", loaded, failed, audio_count);
 }
 
-static pid_t children[7];
+static pid_t children[8];
 
 /* End the helpers and free the USB controller for the next init. */
 static void release(void)
@@ -1416,6 +1670,22 @@ static void report(void)
 			report_camera();	/* after the first report is out */
 			say("  audio: read-only check %d (kernel lines x652-audio)\n",
 			    put("/sys/module/x652_audio_probe/parameters/run", "1"));
+			if (audio_count) {
+				say("  audio: panic_on_oops=0 for the test: %d\n",
+				    put("/proc/sys/kernel/panic_on_oops", "0"));
+				children[7] = start(audio_test);
+			}
+		}
+		if (n > 2 && children[7] > 0) {
+			int status;
+
+			if (waitpid(children[7], &status, WNOHANG) == children[7]) {
+				say("  audio: test ended (status 0x%x), panic_on_oops=1: %d\n", status,
+				    put("/proc/sys/kernel/panic_on_oops", "1"));
+				children[7] = 0;
+			} else {
+				say("  audio: test still running\n");
+			}
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
 	} while (now.tv_sec - t0.tv_sec < limit);
