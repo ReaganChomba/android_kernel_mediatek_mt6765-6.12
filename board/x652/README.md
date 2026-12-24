@@ -394,6 +394,14 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
 - Device run 16: vsync 60.5 Hz (120 vblanks in 1982 ms, 60 flips with events in
   997 ms, 60 interrupts/s, no underflow). TWRP found the card, chose RGB565 and
   found `x652-backlight` by itself.
+- Device run 17: 30 back-to-back flips without events in 499 ms (one per vblank).
+  The stock TWRP 3.7.0_9 then crashes in its own DRM backend: it creates a 16-bit
+  RGB565 dumb buffer (pixel_bytes 2) but sets pixelflinger's format to BGRA_8888
+  (4 bytes), so it draws past its buffers. That TWRP only ever drew through 4.9
+  fbdev, which GKI 6.12 does not have. With a test-only TWRP whose format matches
+  (RGB_565, one instruction), TWRP ran on this driver: picture and touch correct,
+  `uname -a` in its terminal showed 6.12. A TWRP for 6.12 needs a matching DRM
+  pixel format (a TWRP build issue, not a kernel one).
 - Device run 15: took over from LK; RGB565 and the backlight seen working.
 - Not yet: panel sleep and resume, more layers.
 
