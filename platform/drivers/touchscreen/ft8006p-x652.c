@@ -468,7 +468,8 @@ static void fts_report(struct fts *ts, const u8 *buf)
 
 		if (id >= 10)
 			break;
-		if (id >= FTS_MAX_POINTS || (p[0] >> 6 != 1 && !n))
+		/* Stock fts_read_parse_touchdata: DOWN (0) or CONTACT (2) with no points. */
+		if (id >= FTS_MAX_POINTS || (((p[0] >> 6) | 2) == 2 && !n))
 			return;
 	}
 	for (i = 0, p = buf + 2; i < FTS_MAX_POINTS; i++, p += 6) {
@@ -476,7 +477,9 @@ static void fts_report(struct fts *ts, const u8 *buf)
 
 		if (id >= 10)
 			break;
-		if (p[0] >> 6 == 1)	/* lifted */
+		/* Stock fts_input_report_b: only DOWN (0) and CONTACT (2) hold a finger;
+		 * UP (1) and NO_EVENT (3) release it (4.9 IDA, touch_event_handler). */
+		if (((p[0] >> 6) | 2) != 2)
 			continue;
 		input_mt_slot(ts->input, id);
 		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, true);
