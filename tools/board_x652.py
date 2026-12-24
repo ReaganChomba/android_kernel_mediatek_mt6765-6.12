@@ -755,8 +755,10 @@ def gate_charger(merged):
     failures = []
     _, node = merged.label("mt6357_charger")
     _, adc = merged.label("pmic_auxadc")
-    if u32s(node.get("io-channels", b"")) != u32s(adc["phandle"]) + [0] or strings(node.get("io-channel-names", b"")) != ["vbat"]:
-        failures.append("charger does not read AUXADC_BATADC")
+    adc_ph = u32s(adc["phandle"])
+    if u32s(node.get("io-channels", b"")) != adc_ph + [0] + adc_ph + [1] or \
+            strings(node.get("io-channel-names", b"")) != ["vbat", "isense"]:
+        failures.append("charger does not read AUXADC_BATADC (vbat) and AUXADC_ISENSE (isense)")
     source = (SOURCE / "platform/drivers/charger/mt6357-charger-x652.c").read_text()
     zone = re.search(r'thermal_zone_get_zone_by_name\("([^"]+)"\)', source).group(1)
     policy = (SOURCE / "platform/drivers/charger/mt6357-charger-policy.h").read_text()

@@ -18,7 +18,18 @@
  * vertical blanking before the next frame, and page-flip events are sent there. If
  * that interrupt does not arrive at probe, changes are written at once as before.
  *
- * Not included yet: panel sleep and resume, more than one layer.
+ * Panel sleep: when the output is turned off the backlight goes off and the panel gets
+ * DCS display off (0x28) and sleep in (0x10); when it is turned on again, sleep out
+ * (0x11) and display on (0x29), with the waits of the 4.9 panel driver (20 and 120 ms
+ * after 0x28 and 0x10; 0x29 at least 120 ms after 0x11). The commands are short DCS
+ * packets sent in video mode through the DSI "VM command" registers, the way 4.9 sends
+ * its 0x29 after resume (ddp_dsi.c DSI_set_cmdq_V2 and DSI_EnableVM_CMD, waiting for
+ * VM_CMD_DONE as its cmdq variant does). Unlike 4.9 the video stream, the DSI clocks,
+ * the LCD bias and the panel/touch reset stay as they are, so the panel keeps its
+ * registers and the touch firmware stays loaded; 4.9 instead stops video, powers the
+ * panel down and resends its init table. panel_sleep=0 turns this off.
+ *
+ * Not included yet: full panel power-off, more than one layer.
  *
  * Offsets: 4.9 drivers/misc/mediatek/video/mt6765/dispsys (ddp_reg_ovl.h, ddp_reg_dma.h,
  * ddp_reg_mutex.h, ddp_reg_dsi.h, ddp_reg_pq.h) and m4u/mt6765/m4u_reg.h. RDMA
@@ -31,7 +42,9 @@
 #include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/interrupt.h>
+#include <linux/delay.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -81,6 +94,20 @@
 #define RDMA_FRAME_DONE		BIT(2)
 #define RDMA_ABNORMAL		BIT(3)
 #define RDMA_UNDERFLOW		BIT(4)
+/* DSI0 (4.9 ddp_reg_dsi.h; data IDs ddp_dsi.h) */
+#define DSI_START		0x000
+#define DSI_VM_CMD_START	BIT(16)
+#define DSI_INTSTA		0x00c
+#define DSI_VM_CMD_DONE		BIT(5)
+#define DSI_VM_CMD_CON		0x130
+#define VM_CMD_EN		BIT(0)
+#define VM_LONG_PKT		BIT(1)
+#define VM_TS_VFP_EN		BIT(5)
+#define VM_CM_DATA_ID		GENMASK(15, 8)
+#define VM_CM_DATA_0		GENMASK(23, 16)
+#define VM_CM_DATA_1		GENMASK(31, 24)
+#define DSI_DCS_SHORT_0		0x05
+#define DSI_DCS_SHORT_1		0x15
 /* display PWM */
 #define PWM_EN			0x000
 #define PWM_COMMIT		0x00c
@@ -126,6 +153,9 @@ static const struct probe_reg probe_regs[] = {
 	{ "mutex", 0x020, "MUTEX0_EN" },
 	{ "mutex", 0x02c, "MUTEX0_SOF" },
 	{ "mutex", 0x030, "MUTEX0_MOD0" },
+	{ "dsi0", 0x000, "START" },
+	{ "dsi0", 0x00c, "INTSTA" },
+	{ "dsi0", 0x130, "VM_CMD_CON" },
 	{ "dsi0", 0x010, "COM_CTRL" },
 	{ "dsi0", 0x014, "MODE_CTRL" },
 	{ "dsi0", 0x018, "TXRX_CTRL" },
@@ -151,7 +181,8 @@ struct x652 {
 	struct drm_crtc_funcs crtc_funcs;
 	struct backlight_device *bl;
 	void __iomem *regs[ARRAY_SIZE(blocks)];
-	void __iomem *ovl, *pwm, *rdma;
+	void __iomem *ovl, *pwm, *rdma, *dsi;
+	bool panel_on;		/* the panel as LK left it: on */
 	/* vsync */
 	spinlock_t irq_lock;	/* pending layer */
 	bool vsync, pending, crtc_ready;
@@ -315,6 +346,75 @@ static void x652_blank(struct x652 *d, bool blanked)
 	mutex_unlock(&d->lock);
 }
 
+/* -------------------------------------------------------------- panel sleep */
+
+static bool panel_sleep = true;
+module_param(panel_sleep, bool, 0644);
+MODULE_PARM_DESC(panel_sleep, "Put the panel to sleep (DCS 0x28/0x10) when the output is off");
+
+/*
+ * One short DCS packet in video mode, sent in the vertical front porch: 4.9
+ * DSI_set_cmdq_V2 (video-mode branch) and DSI_EnableVM_CMD with its cmdq-variant wait.
+ */
+static int x652_dcs(struct x652 *d, u8 cmd, int param)
+{
+	u32 con = readl(d->dsi + DSI_VM_CMD_CON), sta;
+	int ret;
+
+	con &= ~(VM_LONG_PKT | VM_CM_DATA_ID | VM_CM_DATA_0 | VM_CM_DATA_1);
+	con |= VM_CMD_EN | VM_TS_VFP_EN | FIELD_PREP(VM_CM_DATA_0, cmd);
+	if (param >= 0)
+		con |= FIELD_PREP(VM_CM_DATA_ID, DSI_DCS_SHORT_1) | FIELD_PREP(VM_CM_DATA_1, param);
+	else
+		con |= FIELD_PREP(VM_CM_DATA_ID, DSI_DCS_SHORT_0);
+
+	writel(~DSI_VM_CMD_DONE, d->dsi + DSI_INTSTA);		/* write 0 to clear */
+	writel(con, d->dsi + DSI_VM_CMD_CON);
+	writel(readl(d->dsi + DSI_START) & ~DSI_VM_CMD_START, d->dsi + DSI_START);
+	writel(readl(d->dsi + DSI_START) | DSI_VM_CMD_START, d->dsi + DSI_START);
+	/* 4.9 sets no timeout; three frames at 60 Hz here */
+	ret = readl_poll_timeout(d->dsi + DSI_INTSTA, sta, sta & DSI_VM_CMD_DONE, 200, 50000);
+	writel(~DSI_VM_CMD_DONE, d->dsi + DSI_INTSTA);
+	if (ret)
+		dev_err(d->drm.dev, "DCS 0x%02x not sent (VM_CMD_CON 0x%08x, INTSTA 0x%08x)\n",
+			cmd, con, readl(d->dsi + DSI_INTSTA));
+	return ret;
+}
+
+/* 4.9 lcm suspend_setting: 0x28, 20 ms, 0x10, 120 ms. */
+static void x652_panel_sleep(struct x652 *d)
+{
+	ktime_t t0 = ktime_get();
+
+	if (!panel_sleep || !d->panel_on)
+		return;
+	if (x652_dcs(d, 0x28, -1))
+		return;
+	msleep(20);
+	if (x652_dcs(d, 0x10, -1))
+		return;
+	msleep(120);
+	d->panel_on = false;
+	dev_info(d->drm.dev, "panel asleep (%lld ms)\n", ktime_ms_delta(ktime_get(), t0));
+}
+
+/* Sleep out, then display on at least 120 ms later (4.9 lcm_display_on), then 20 ms. */
+static void x652_panel_wake(struct x652 *d)
+{
+	ktime_t t0 = ktime_get();
+
+	if (d->panel_on)
+		return;
+	if (x652_dcs(d, 0x11, -1))
+		return;
+	msleep(120);
+	if (x652_dcs(d, 0x29, -1))
+		return;
+	msleep(20);
+	d->panel_on = true;
+	dev_info(d->drm.dev, "panel awake (%lld ms)\n", ktime_ms_delta(ktime_get(), t0));
+}
+
 /* ------------------------------------------------------------------- output */
 
 static const u32 x652_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888, DRM_FORMAT_RGB565 };
@@ -441,6 +541,7 @@ static void x652_enable(struct drm_simple_display_pipe *pipe, struct drm_crtc_st
 {
 	struct x652 *d = to_x652(pipe->crtc.dev);
 
+	x652_panel_wake(d);
 	if (plane->fb)
 		x652_show(d, plane->fb);
 	if (d->vsync)
@@ -456,6 +557,7 @@ static void x652_disable(struct drm_simple_display_pipe *pipe)
 	x652_blank(d, true);
 	if (d->vsync)
 		drm_crtc_vblank_off(&pipe->crtc);
+	x652_panel_sleep(d);
 }
 
 static void x652_update(struct drm_simple_display_pipe *pipe, struct drm_plane_state *old)
@@ -526,6 +628,7 @@ static int x652_map(struct x652 *d, struct platform_device *pdev)
 	}
 	d->ovl = d->regs[1];
 	d->rdma = d->regs[3];
+	d->dsi = d->regs[5];
 	d->pwm = d->regs[6];
 	return 0;
 }
@@ -608,6 +711,7 @@ static int x652_probe(struct platform_device *pdev)
 	vram.start = range[0];
 	vram.end = range[0] + range[1] - 1;
 	d->vram = vram.start;
+	d->panel_on = true;
 
 	refuse = x652_lk_state(d, dev, resource_size(&vram));
 	if (!refuse && !x652_lk_reserved(dev, &vram))

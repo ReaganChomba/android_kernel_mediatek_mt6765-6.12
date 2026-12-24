@@ -5,6 +5,6 @@
 #include <dt-bindings/iio/mt635x-auxadc.h>
 
 &mt6357_charger {
-	io-channels = <&pmic_auxadc AUXADC_BATADC>;
-	io-channel-names = "vbat";
+	io-channels = <&pmic_auxadc AUXADC_BATADC>, <&pmic_auxadc AUXADC_ISENSE>;
+	io-channel-names = "vbat", "isense";
 };

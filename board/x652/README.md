@@ -403,12 +403,31 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
   `uname -a` in its terminal showed 6.12. A TWRP for 6.12 needs a matching DRM
   pixel format (a TWRP build issue, not a kernel one).
 - Device run 15: took over from LK; RGB565 and the backlight seen working.
-- Not yet: panel sleep and resume, more layers.
+- Panel sleep: output off = backlight off, then DCS 0x28 (20 ms) and 0x10 (120 ms);
+  output on = 0x11, 120 ms, 0x29 (4.9 panel driver waits). Short DCS packets go
+  through the DSI VM-command registers in video mode, as 4.9 sends its 0x29
+  (`ddp_dsi.c` DSI_set_cmdq_V2, DSI_EnableVM_CMD; VM_CMD_DONE polled, 50 ms limit).
+  The video stream, DSI clocks, LCD bias and panel/touch reset stay on, so the
+  panel keeps its registers and the touch firmware stays loaded (4.9 instead
+  stops video, powers the panel down and resends its init table in command
+  mode). `panel_sleep=0` (module parameter) turns this off.
+- Not yet: full panel power-off, more layers.
 
 The gate `display` checks that each register block is at the address of its stock
 display node, that the video memory is LK's framebuffer reservation and that the
 display holds the same clocks as the first screen, and that its interrupt is the
 stock RDMA0 one.
+
+## Charging: full detection (as 4.9)
+
+The charger reads the charge current as (ISENSE - BATSNS) * 1000 / 56 mA (4.9
+`pmic_get_charging_current`, r_sense default 56: 25 mV at the 450 mA setting
+gives 446 mA, device run 14) and reports it as `current_now`. As 4.9
+`x652_linear_charging.c` with the stock DT values: above 4.2 V
+(`topoff_voltage`) the battery is in top-off; it is full after 6 readings in a
+row (10 s apart) at or below 200 mA (`chg_full_current`), or after 3 hours of
+top-off; charging starts again below 4.1 V (`recharge_offset` 100 mV). The
+stricter limits stay: full at once above 4.23 V, 5 to 45 degrees C, 12 hours.
 
 ## The boot loader's watchdog
 

@@ -39,7 +39,7 @@
 struct charger {
 	struct device *dev;
 	struct regmap *map;
-	struct iio_channel *vbat;
+	struct iio_channel *vbat, *isense;
 	struct power_supply *battery, *usb;
 	struct delayed_work work;
 	struct chg_policy policy;
@@ -116,8 +116,14 @@ static void charger_read(struct charger *chg, struct chg_input *in)
 	unsigned int top = 0, con2 = 0;
 
 	*in = (struct chg_input){ .now = ktime_get_boottime_seconds() };
+	int isense;
+
 	in->valid = !IS_ERR(zone) && !thermal_zone_get_temp(zone, &in->mcelsius) &&
 		    iio_read_channel_processed(chg->vbat, &in->mv) >= 0 && in->mv > 0;
+	in->have_ma = in->valid && chg->isense &&
+		      iio_read_channel_processed(chg->isense, &isense) >= 0 && isense > 0;
+	if (in->have_ma)
+		in->ma = chg_current_ma(isense, in->mv);
 	if (regmap_read(chg->map, MT6357_CHR_TOP_CON0, &top) ||
 	    regmap_read(chg->map, MT6357_CHR_CON2, &con2)) {
 		in->plugged = true;	/* unknown: a fault, not an empty socket */
@@ -149,8 +155,11 @@ static void charger_work(struct work_struct *work)
 		charger_off(chg);
 	}
 	if (old.state != chg->policy.state || old.reason != chg->policy.reason) {
-		dev_info(chg->dev, "%s%s, %d mV, %d mC\n", states[chg->policy.state],
-			 reasons[chg->policy.reason], in.mv, in.mcelsius);
+		dev_info(chg->dev, "%s%s, %d mV, %d mA, %d mC\n", states[chg->policy.state],
+			 reasons[chg->policy.reason], in.mv, in.have_ma ? in.ma : 0, in.mcelsius);
+	if (old.in_topoff != chg->policy.in_topoff && chg->policy.in_topoff)
+		dev_info(chg->dev, "top-off: above %d mV, full at %d mA or after %d s\n",
+			 CHG_TOPOFF_MV, CHG_FULL_MA, CHG_TOPOFF_SECONDS);
 		power_supply_changed(chg->battery);
 		power_supply_changed(chg->usb);
 	}
@@ -190,6 +199,9 @@ static int battery_get(struct power_supply *psy, enum power_supply_property prop
 	case POWER_SUPPLY_PROP_TEMP:
 		val->intval = in.mcelsius / 100;
 		return in.valid ? 0 : -ENODATA;
+	case POWER_SUPPLY_PROP_CURRENT_NOW:	/* charge current, positive into the battery */
+		val->intval = in.ma * 1000;
+		return in.have_ma ? 0 : -ENODATA;
 	default:
 		return -EINVAL;
 	}
@@ -209,6 +221,7 @@ static int usb_get(struct power_supply *psy, enum power_supply_property prop,
 static const enum power_supply_property battery_props[] = {
 	POWER_SUPPLY_PROP_STATUS, POWER_SUPPLY_PROP_HEALTH, POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_TECHNOLOGY, POWER_SUPPLY_PROP_VOLTAGE_NOW, POWER_SUPPLY_PROP_TEMP,
+	POWER_SUPPLY_PROP_CURRENT_NOW,
 };
 static const enum power_supply_property usb_props[] = { POWER_SUPPLY_PROP_ONLINE };
 
@@ -255,6 +268,13 @@ static int charger_probe(struct platform_device *pdev)
 	chg->vbat = devm_iio_channel_get(dev, "vbat");
 	if (IS_ERR(chg->vbat))
 		return dev_err_probe(dev, PTR_ERR(chg->vbat), "battery voltage\n");
+	chg->isense = devm_iio_channel_get(dev, "isense");
+	if (IS_ERR(chg->isense)) {
+		if (PTR_ERR(chg->isense) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		dev_warn(dev, "no ISENSE channel: top-off ends by time only\n");
+		chg->isense = NULL;
+	}
 
 	regmap_read(chg->map, MT6357_CHR_CON0, &con0);
 	regmap_read(chg->map, MT6357_CHR_CON1, &con1);

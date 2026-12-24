@@ -54,7 +54,7 @@
 #define CHAIN_INIT "/init.chain"
 #define REPORT_SECONDS 300
 #define REPORT_PERIOD 15
-#define SHELL_SECONDS 1800
+#define SHELL_SECONDS 14400	/* 4 h: long enough to charge to full in the test kernel */
 #define SHELL "/sbin/sh"
 #define CPUS_AT_SECONDS 20
 #define MAX_IRQS 512
@@ -675,9 +675,10 @@ static void report_power(void)
 	if (dir)
 		closedir(dir);
 	say("  battery mV:%s\n", *line ? line : " no PMIC ADC");
-	say("  charging: %s, health %s\n",
+	say("  charging: %s, health %s, current %s uA\n",
 	    get("/sys/class/power_supply/battery/status", type, sizeof(type)),
-	    get("/sys/class/power_supply/battery/health", value, sizeof(value)));
+	    get("/sys/class/power_supply/battery/health", value, sizeof(value)),
+	    get("/sys/class/power_supply/battery/current_now", line, sizeof(line)));
 }
 
 /* Character device node for a sysfs "dev" file; -1 if the device is absent. */
@@ -947,6 +948,26 @@ static void vsync_checks(struct screen *s)
 	say("  vsync: %d page flips without events in %ld ms\n", flips, ms_since(&t0));
 }
 
+/* Output off for 3 s (backlight off, panel asleep with the X652 driver), then on again. */
+static void sleep_check(struct screen *s)
+{
+	struct drm_mode_crtc off = { .crtc_id = s->crtc };
+	struct timespec t0;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	if (ioctl(s->fd, DRM_IOCTL_MODE_SETCRTC, &off)) {
+		say("  panel: off failed: %s\n", strerror(errno));
+		return;
+	}
+	say("  panel: off in %ld ms, on again in 3 s\n", ms_since(&t0));
+	sleep(3);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	if (show(s, s->fb))
+		say("  panel: on failed: %s\n", strerror(errno));
+	else
+		say("  panel: on in %ld ms\n", ms_since(&t0));
+}
+
 /* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */
 static void panel(void)
 {
@@ -974,6 +995,7 @@ static void panel(void)
 		say("  screen: %dx%d drawn\n", w, h);
 		display_checks(&s, bars);
 		vsync_checks(&s);
+		sleep_check(&s);
 	}
 	for (i = 0; (fd = open_input("mtk-tpd", "/dev/smoke-touch", O_RDONLY)) < 0 && i < 30; i++)
 		sleep(1);
