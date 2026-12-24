@@ -378,8 +378,16 @@ DSI timing, PWM). It takes over only if OVL0 does not use the IOMMU, its area is
 covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
 
 - Buffers: fixed 4.5 MiB slots in LK's video memory (3 of them), XRGB8888,
-  ARGB8888 or RGB565 (TWRP uses RGB565). Layer 3 is made opaque as in the donor
-  (alpha 255 and constant blending).
+  ARGB8888, XBGR8888, ABGR8888 or RGB565. Layer 3 is made opaque as in the donor
+  (alpha 255 and constant blending). XBGR/ABGR (bytes R,G,B,A) set the layer byte
+  swap, as the donor (`OVL_CON_CLRFMT_RGBA8888 | OVL_CON_BYTE_SWAP`) and 4.9
+  (`UFMT_RGBA8888`: format 2, byte swap). The smoke test shows one XBGR8888 frame,
+  bars in normal order, which must look the same as the first frame.
+- TWRP 9.0 (minuitwrp) for this driver: `TARGET_RECOVERY_PIXEL_FORMAT := "RGBX_8888"`
+  gives DRM XBGR8888 with pixelflinger RGBA_8888 (same byte order), and its fbdev
+  path ignores the setting, so a 4.9 TWRP is unchanged. `BGRA_8888` would swap red
+  and blue on both kernels (DRM ARGB8888 with pixelflinger RGBA_8888; on fbdev it adds
+  an R/B byte swap each frame). Unset gives the run 17 crash below.
 - Backlight: `/sys/class/backlight/x652-backlight`, 0 to 1023, starting at LK's
   level; 0 switches the PWM off.
 - Vsync: the RDMA0 "frame done" interrupt (SPI 218, active low through sysirq, as

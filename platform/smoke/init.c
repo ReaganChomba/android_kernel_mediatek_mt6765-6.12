@@ -838,9 +838,48 @@ static void set_backlight(const char *dir, int level)
 
 /*
  * With the X652 display driver: an RGB565 frame (the colour bars in reverse order) for
- * six seconds, then back; the backlight dimmed for three seconds, then back.
+ * six seconds, then an XBGR8888 frame (the bars in normal order, bytes R,G,B: what TWRP
+ * draws with TARGET_RECOVERY_PIXEL_FORMAT RGBX_8888) for four seconds, then back; the backlight dimmed for three seconds, then back.
  */
 #define BACKLIGHT "/sys/class/backlight/x652-backlight"
+static void xbgr_check(struct screen *s, const unsigned int *bars)
+{
+	struct drm_mode_create_dumb dumb = { .width = s->width, .height = s->height, .bpp = 32 };
+	struct drm_mode_fb_cmd2 fb = { .width = s->width, .height = s->height,
+				       .pixel_format = 'X' | 'B' << 8 | '2' << 16 | '4' << 24 };
+	struct drm_mode_map_dumb map = { };
+	unsigned int *p;
+	int x, y;
+
+	if (ioctl(s->fd, DRM_IOCTL_MODE_CREATE_DUMB, &dumb)) {
+		say("  screen: XBGR8888 buffer: %s\n", strerror(errno));
+		return;
+	}
+	fb.handles[0] = map.handle = dumb.handle;
+	fb.pitches[0] = dumb.pitch;
+	if (ioctl(s->fd, DRM_IOCTL_MODE_ADDFB2, &fb) || ioctl(s->fd, DRM_IOCTL_MODE_MAP_DUMB, &map)) {
+		say("  screen: XBGR8888 framebuffer: %s\n", strerror(errno));
+		return;
+	}
+	p = mmap(NULL, dumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, map.offset);
+	if (p == MAP_FAILED) {
+		say("  screen: XBGR8888 map: %s\n", strerror(errno));
+		return;
+	}
+	for (y = 0; y < (int)s->height; y++)
+		for (x = 0; x < (int)s->width; x++) {
+			unsigned int c = y < (int)s->height / 5 ? bars[x * 8 / s->width] : 0x404040;
+
+			p[(size_t)y * dumb.pitch / 4 + x] = (c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff);
+		}
+	if (show(s, fb.fb_id)) {
+		say("  screen: XBGR8888 not accepted: %s\n", strerror(errno));
+		return;
+	}
+	say("  screen: XBGR8888 shown, colour bars in normal order (should match the first frame)\n");
+	sleep(4);
+}
+
 static void display_checks(struct screen *s, const unsigned int *bars)
 {
 	struct drm_mode_create_dumb dumb = { .width = s->width, .height = s->height, .bpp = 16 };
@@ -883,6 +922,7 @@ static void display_checks(struct screen *s, const unsigned int *bars)
 	}
 	say("  screen: RGB565 shown, colour bars in reverse order\n");
 	sleep(6);
+	xbgr_check(s, bars);
 	say(show(s, s->fb) ? "  screen: XRGB8888 back failed\n" : "  screen: XRGB8888 back\n");
 
 	level = atoi(get(BACKLIGHT "/brightness", value, sizeof(value)));

@@ -35,6 +35,9 @@
  * ddp_reg_mutex.h, ddp_reg_dsi.h, ddp_reg_pq.h) and m4u/mt6765/m4u_reg.h. RDMA
  * interrupt bits and the write-~status acknowledge: 4.9 ddp_irq.c. Layer formats
  * and the opaque setting follow the donor mtk_disp_ovl.c (MT6765: RGB565 is CFMT 0).
+ * XBGR8888/ABGR8888 (bytes R,G,B,A) are CFMT 2 with the byte swap: donor
+ * OVL_CON_CLRFMT_RGBA8888 | OVL_CON_BYTE_SWAP, and 4.9 ddp_info.h UFMT_RGBA8888
+ * (format 2, byteswap 1) written to L_CON BTSW by ddp_ovl.c.
  */
 #include <linux/aperture.h>
 #include <linux/backlight.h>
@@ -417,7 +420,8 @@ static void x652_panel_wake(struct x652 *d)
 
 /* ------------------------------------------------------------------- output */
 
-static const u32 x652_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888, DRM_FORMAT_RGB565 };
+static const u32 x652_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888,
+				     DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_RGB565 };
 
 /* Size in mm: 4.9 lcm ft8006p_hdp_dsi_vdo_tm_tm_x652 physical_width/height. */
 static const struct drm_display_mode x652_mode = {
@@ -457,11 +461,15 @@ static void x652_write_layer(struct x652 *d, u32 con, u32 pitch, u32 addr)
  */
 static void x652_show(struct x652 *d, struct drm_framebuffer *fb)
 {
-	u32 cfmt = fb->format->format == DRM_FORMAT_RGB565 ? 0 : 2;
+	u32 format = fb->format->format;
+	u32 cfmt = format == DRM_FORMAT_RGB565 ? 0 : 2;
 	u32 con = FIELD_PREP(CON_ALPHA, 0xff) | CON_AEN | FIELD_PREP(CON_CFMT, cfmt);
 	u32 pitch = PITCH_CONST_BLD | fb->pitches[0];
 	u32 addr = to_bo(fb->obj[0])->paddr + fb->offsets[0];
 	unsigned long flags;
+
+	if (format == DRM_FORMAT_XBGR8888 || format == DRM_FORMAT_ABGR8888)
+		con |= CON_BTSW;
 
 	if (!d->vsync) {
 		x652_write_layer(d, con, pitch, addr);
