@@ -1078,6 +1078,83 @@ MODEM_WRITES = re.compile(r"\b(writel|writel_relaxed|writeb|writew|writeq|iowrit
                           r"devm_ioremap_resource|of_reserved_mem_device_init\w*|memremap)\b")
 
 
+# X652 GPU stage-1 inputs. Stock: mt6765-stock-reference.dts:2604-2618, scpsys@10001000 :379-381.
+GPU = "/mfg_doma@13000000"
+GPU_PROBE = SOURCE / "platform/drivers/gpu/x652-gpu-probe.c"
+# 4.9 gpufreq clocks (mt6765.dts:2620-2625): MFG_SEL 100, MFGPLL 38 (same ids in 4.9 and 6.12 mt6765-clk.h)
+GPU_CLOCKS = [("clk_mux", "topckgen", [100]), ("clk_main_parent", "topckgen", [38]), ("clk_sub_parent", "clk26m", [])]
+# Every register constant of x652-gpu-probe.c, as cited there (clk-mt6765-pg.c, mtk_mfgsys.c, rgx_cr_defs_km.h)
+GPU_PROBE_REGS = {
+    "SPM_BASE": 0x10006000, "SPM_PWR_STATUS": 0x180, "SPM_PWR_STATUS_2ND": 0x184,
+    "SPM_MFG_ASYNC_PWR_CON": 0x334, "SPM_MFG_PWR_CON": 0x338, "SPM_MFG_CORE0_PWR_CON": 0x34c,
+    "IFR_BASE": 0x10001000, "IFR_PROTECTEN": 0x220, "IFR_PROTECTEN_STA1": 0x228,
+    "IFR_PROTECTEN_SET": 0x2a0, "IFR_PROTECTEN_CLR": 0x2a4,
+    "MFG_CFG_OFFSET": 0xffe000, "MFG_CFG_SIZE": 0x1000, "RGX_BASE": 0x13000000,
+    "RGX_CR_CORE_ID": 0x18, "RGX_CR_CORE_ID__PBVNC": 0x20, "RGX_CR_CORE_REVISION": 0x20,
+}
+# MTKInitHWAPM, mtk_mfgsys.c:315-327, in order
+GPU_HWAPM = [(0x504, 0x01a80000), (0x508, 0x00080010), (0x50c, 0x00100008), (0x510, 0x00b800c8),
+             (0x514, 0x00b000c0), (0x518, 0x00c000c8), (0x51c, 0x00b000b8), (0x520, 0x00d000d0),
+             (0x524, 0x00d000d0), (0x528, 0x00d00000), (0x024, 0x9004001b), (0x024, 0x8004001b)]
+
+
+def gate_gpu(merged, stock):
+    """GE8320 node as stock (reg, interrupt); x652-gpu-probe inputs: the 4.9 gpufreq clocks, the
+    DVFSRC vcore (4.9 VCORE_OPP_0), MFG_CFG at RGX + 0xffe000, SPM and INFRACFG_AO at the 4.9
+    scpsys addresses; the probe's register constants and HWAPM table are the cited 4.9 ones and
+    it never writes an RGX register."""
+    failures = []
+    new, old = merged.nodes.get(GPU), stock.nodes.get(GPU)
+    if new is None or old is None:
+        return {"passed": False, "failures": ["mfg_doma node missing"]}
+    if strings(new.get("compatible", b"")) != ["mediatek,doma"]:
+        failures.append("compatible %s" % strings(new.get("compatible", b"")))
+    for key in ("reg", "interrupts"):
+        if u32s(new.get(key, b"")) != u32s(old[key]):
+            failures.append("%s %s, stock %s" % (key, u32s(new.get(key, b"")), u32s(old[key])))
+    if strings(new.get("clock-names", b"")) != [c[0] for c in GPU_CLOCKS]:
+        failures.append("clock-names %s" % strings(new.get("clock-names", b"")))
+    cells, got = u32s(new.get("clocks", b"")), []
+    while cells:
+        path = merged.by_phandle.get(cells[0])
+        n = u32s(merged.nodes.get(path, {}).get("#clock-cells", b"\0\0\0\0"))[0] if path else 0
+        got.append((path, cells[1:1 + n]))
+        cells = cells[1 + n:]
+    want = [(merged.symbols.get(label), args) for _, label, args in GPU_CLOCKS]
+    if got != want:
+        failures.append("clocks %s, want %s" % (got, want))
+    ph = u32s(new.get("dvfsrc-vcore-supply", b""))
+    vcore = merged.nodes.get(merged.by_phandle.get(ph[0])) if ph else None
+    if not vcore or strings(vcore.get("regulator-name", b"")) != ["dvfsrc-vcore"] \
+            or u32s(vcore.get("regulator-min-microvolt", b"")) != [650000] \
+            or u32s(vcore.get("regulator-max-microvolt", b"")) != [800000]:
+        failures.append("dvfsrc-vcore-supply is not the 650000..800000 uV dvfsrc-vcore regulator")
+    if "ged-supply" in new:
+        failures.append("ged-supply present (no GED driver in the closure)")
+    cfg = [p for p, n in merged.nodes.items() if "mediatek,mfgcfg" in strings(n.get("compatible", b""))]
+    if [u32s(merged.nodes[p]["reg"])[:4] for p in cfg] != [[0, 0x13ffe000, 0, 0x1000]]:
+        failures.append("mediatek,mfgcfg nodes %s: need exactly one at 0x13ffe000 (RGX + 0xffe000)" % cfg)
+    scp = [n for n in merged.nodes.values() if "mediatek,mt6765-scpsys" in strings(n.get("compatible", b""))]
+    ifr = merged.nodes.get(merged.by_phandle.get((u32s(scp[0].get("infracfg", b"")) or [0])[0])) if scp else None
+    if len(scp) != 1 or u32s(scp[0]["reg"])[:2] != [0, 0x10006000] or not ifr \
+            or u32s(ifr.get("reg", b""))[:2] != [0, 0x10001000]:
+        failures.append("scpsys reg 0 / infracfg are not SPM 0x10006000 / INFRACFG_AO 0x10001000")
+    sreg = u32s(stock.nodes["/scpsys@10001000"]["reg"])
+    if sreg[1] != 0x10001000 or sreg[5] != 0x10006000:
+        failures.append("stock scpsys reg 0/1 are not INFRACFG_AO/SPM")
+    src = GPU_PROBE.read_text()
+    defs = {k: int(v, 16) for k, v in re.findall(r"^#define\s+((?:SPM|IFR|RGX|MFG_CFG)_\w+)\s+(0x[0-9a-fA-F]+)\b",
+                                                 src, re.M)}
+    if defs != GPU_PROBE_REGS:
+        failures.append("probe register constants differ: %s" % sorted(set(defs.items()) ^ set(GPU_PROBE_REGS.items())))
+    table = [(int(o, 16), int(v, 16)) for o, v in re.findall(r"\{ (0x[0-9a-f]{3}), (0x[0-9a-f]{8}) \}", src)]
+    if table != GPU_HWAPM:
+        failures.append("probe HWAPM table differs from mtk_mfgsys.c:315-327")
+    if re.search(r"(?:writel|wr|pwr_con)\(\s*[^;]*p->rgx", src):
+        failures.append("probe writes an RGX register")
+    return {"passed": not failures, "failures": failures, "clocks": [c[0] for c in GPU_CLOCKS]}
+
+
 def gate_modem(merged, stock):
     """Stage 1 only reads: mddriver points at the stock INFRACFG_AO/TOPCKGEN/SPM/INFRACFG blocks and
     VMODEM; the probe source has no write, no IRQ, no SMC and no MD-side mapping; no MD1 genpd."""
@@ -1475,6 +1552,7 @@ def check(dm, out, cpp):
         "gauge": gate_gauge(merged, stock),
         "cpu_dvfs": gate_cpu_dvfs(merged, stock),
         "consys": gate_consys(merged, stock, "1b"),
+        "gpu": gate_gpu(merged, stock),
         "modem": gate_modem(merged, stock),
         "camera": gate_camera(merged),
         "sensors": gate_sensors(merged, stock),

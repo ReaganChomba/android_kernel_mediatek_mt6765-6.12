@@ -86,13 +86,13 @@
       "reason": "Own package. Stage-1 read-only audio evidence; the donor audio stack is not used yet."
     },
     {
-      "path": "kernel_device_modules-6.12/drivers/gpu/x652_rgx/BUILD.bazel",
+      "path": "kernel_device_modules-6.12/drivers/gpu/x652_gpu/BUILD.bazel",
       "create": true,
-      "append_file": "platform/ddk/drivers_gpu_rgx_probe.BUILD",
+      "append_file": "platform/ddk/drivers_gpu.BUILD",
       "copy_port": [
-        "platform/drivers/gpu/x652-rgx-probe.c"
+        "platform/drivers/gpu/x652-gpu-probe.c"
       ],
-      "reason": "Own package. Stage-1 GE8320 power/BVNC probe, idle until triggered; not a DDK substitute."
+      "reason": "Own package. Stage-1 GE8320 probe: 4.9 MTCMOS/HWAPM power-on, BVNC read, power-off, only on sysfs id_test; replaces x652-rgx-probe (same node); not a DDK substitute."
     },
     {
       "path": "kernel_device_modules-6.12/drivers/tee/x652/BUILD.bazel",
@@ -499,11 +499,11 @@
       ]
     },
     {
-      "label": "//kernel_device_modules-6.12/drivers/gpu/x652_rgx:x652-rgx-probe.mgk_64_k612.6.12.user",
-      "out": "x652-rgx-probe.ko",
+      "label": "//kernel_device_modules-6.12/drivers/gpu/x652_gpu:x652-gpu-probe.mgk_64_k612.6.12.user",
+      "out": "x652-gpu-probe.ko",
       "registration": "new_native_ddk",
       "source_files": [
-        "platform/drivers/gpu/x652-rgx-probe.c"
+        "platform/drivers/gpu/x652-gpu-probe.c"
       ]
     },
     {

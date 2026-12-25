@@ -504,11 +504,14 @@ changes CPU frequency or voltage, or writes the gauge beyond its latch bits.
   genpd would power CONN at bind with the donor's bus-protection table, which
   differs from 4.9. The chip-ID test (`chipid_test`) refuses until a later
   build restores the domain with the 4.9 table. Smoke lines `consys:`.
-- GPU (`platform/drivers/gpu/x652-rgx-probe.c`, layer `mt6765-x652-gpu.dtsi`):
-  idle at load. `echo 1 > /sys/module/x652_rgx_probe/parameters/run` (by hand)
-  powers MFG_ASYNC, MFG, MFG_CORE0 in the 4.9 order at 26 MHz, checks the SPM
-  status and bus protection, reads the BVNC (expected 22.87.104.18, DDK
-  1.10@5130912) and powers off. No GPU register write, interrupt or firmware.
+- GPU (`platform/drivers/gpu/x652-gpu-probe.c`, layer `mt6765-x652-gpu.dtsi`,
+  gate `gpu`; replaces the run-20 x652-rgx-probe): idle at load. `echo 1 >
+  id_test` (smoke report 3) runs the 4.9 first GPU power-on once: DVFSRC Vcore
+  request 0.8 V, mfg_sel on MFGPLL (26 MHz if the rate is outside the 4.9 OPP0),
+  MFG_ASYNC and MFG with the 4.9 clk-mt6765-pg.c sequence, the 4.9 HWAPM table
+  (`hwapm=0`: software core0 instead, the 4.9 PTPOD path), then reads the BVNC
+  (expected 22.87.104.18, DDK 1.10@5130912) and powers off in the 4.9 order.
+  No RGX register write, interrupt or firmware.
   The donor `ged-supply` is dropped (no GED driver in the closure).
 - TEE (`platform/drivers/tee/x652-teei-probe.c`): binds `microtrust,utos`, counts
   its two interrupts and checks the soter shared memory and the 0x70000000
@@ -596,6 +599,19 @@ the audio test after report 2; the CONNSYS chip-ID test last, after report 4.
   third-party MT6765 copy (kuroneko_r_mt6765), and the raw PMIC OP_EN writes
   (0x1a5a, 0x1b1e) come from the stock wmt_drv.ko report, not from source; the
   boot values are put back.
+
+Added after that build (stage 1, all read-only except the GPU test):
+
+- Modem (`platform/drivers/modem/x652-md-probe.c`, layer `mt6765-x652-modem.dtsi`,
+  gate `modem`): reads the LK modem hand-off, the ccci carve-outs and the MD1
+  power state against what LK's ccci-off leaves. LK loads no modem in recovery
+  (lk.bin 0x27fe8), so recovery should show "not loaded". Smoke report 1.
+- Sensors (`platform/drivers/sensors/x652-sensor-probe.c`, layer
+  `mt6765-x652-sensors.dtsi`, gate `sensors`): the sensors are SCP-hub only (chip
+  drivers in the SCP firmware, on the SCP's own I2C0). Reports the SCP state LK
+  leaves (disabled in recovery) and tries ID reads at the firmware's addresses on
+  AP i2c0/i2c1, to see whether the SCP I2C pads are shared. Smoke report 3.
+- GPU: see the GPU bullet above (x652-gpu-probe, smoke report 3).
 
 Not in this build: the GPU driver (the only DDK 1.10@5130912 kernel source is
 the 4.9 one; a 6.12 port is about 26k lines of OS glue), the modem (LK loads no

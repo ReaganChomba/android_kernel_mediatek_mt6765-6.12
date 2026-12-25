@@ -1744,6 +1744,45 @@ static void report_consys(void)
 }
 
 /*
+ * GPU stage 1: x652-gpu-probe snapshot (always-on SPM/INFRA registers only); with run, the
+ * once-per-boot id_test: 4.9 first GPU power-on, RGX BVNC read, 4.9 power-off.
+ */
+#define GPU_DEV "/sys/bus/platform/devices/13000000.mfg_doma"
+
+static void report_gpu(int run)
+{
+	char buf[1024], drv[256];
+	ssize_t n;
+	int fd;
+
+	n = readlink(GPU_DEV "/driver", drv, sizeof(drv) - 1);
+	if (n < 0) {
+		say("  gpu: no driver bound: %s\n", strerror(errno));
+		return;
+	}
+	drv[n] = 0;
+	say("  gpu: driver %s\n", strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv);
+	if (run) {
+		int ret = put(GPU_DEV "/id_test", "1");
+
+		say("  gpu: id_test: %s\n", ret ? strerror(-ret) : "ran");
+		say("  gpu: result: %s\n", get(GPU_DEV "/id_test", buf, sizeof(buf)));
+	}
+	fd = open(GPU_DEV "/snapshot", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		say("  gpu: snapshot: %s\n", strerror(errno));
+		return;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	buf[n] = 0;
+	for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n"))
+		say("  gpu: %s\n", line);
+}
+
+/*
  * Sensors stage 1: write 1 to "identify", every result line to the console. Report 3: it reads
  * SCP clock-control registers that LK left powered down in recovery, so it runs after the
  * report-2 tests and before the CONN test.
@@ -1920,6 +1959,7 @@ static void report(void)
 			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
 			report_consys();
 			report_modem();
+			report_gpu(0);
 			/* Raise-only: VSRAM then VPROC to the 4.9 voltage for LK's clocks. */
 			say("  cpu dvfs: raise to the 4.9 voltage: %d\n",
 			    put("/sys/bus/platform/devices/cpu-dvfs-monitor/raise", "1"));
@@ -1938,8 +1978,10 @@ static void report(void)
 				children[7] = start(audio_test);
 			}
 		}
-		if (n == 3)
+		if (n == 3) {
 			report_sensors();
+			report_gpu(1);
+		}
 		if (n == 4)	/* last: it powers the CONN domain */
 			report_consys_chipid();
 		if (n > 2 && children[7] > 0) {

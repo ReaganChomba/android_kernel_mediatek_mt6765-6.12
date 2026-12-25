@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * X652 GPU (GE8320) power inputs on the GPU node, for the stage-1 probe and the
- * later pvrsrvkm port. 4.9 kept them on its gpufreq node (mt6765.dts:2620-2625):
+ * X652 GPU (GE8320) power inputs on the GPU node, for the stage-1 probe
+ * (x652-gpu-probe) and the later pvrsrvkm port. 4.9 kept them on its gpufreq node
+ * (mt6765.dts:2620-2625):
  * clk_mux = TOP_MFG_SEL, main parent = TOP_MFGPLL, sub parent = clk26m, MTCMOS =
  * SCP_SYS_MFG_ASYNC / MFG / MFG_CORE0. 6.12 has those MTCMOS only as scpsys power
  * domains (clk-mt6765-pg.c:2936-2940 has them commented out); names as in the
@@ -18,9 +19,18 @@
 			<&scpsys MT6765_POWER_DOMAIN_MFG_CORE0>;
 	power-domain-names = "pd_mfg_async", "pd_mfg", "pd_mfg_core0";
 	/*
-	 * Donor property for its GED driver, which is not in the module closure; the
-	 * stage-1 probe takes no supply (no Vcore request). Without a driver for /ged the
-	 * closure's supplier check fails, so it goes until GED is ported.
+	 * 4.9 gpufreq has no separate VGPU (USE_STAND_ALONE_VGPU undefined): GPU power-on
+	 * raises Vcore to VCORE_OPP_0 = 0.8 V through PM_QOS_VCORE_OPP
+	 * (mtk_gpufreq_core.c:1350-1364, 1653-1684; helio-dvfsrc-opp-mt6765.c:94). In 6.12
+	 * that request is the DVFSRC vcore regulator, level 3 = 800000 uV
+	 * (mtk-dvfsrc-regulator.c:354-359), as on the donor gpufreq node (mt6765.dts:3506)
+	 * and mmc0. x652-gpu-probe requests it only during id_test.
+	 */
+	dvfsrc-vcore-supply = <&dvfsrc_vcore>;
+	/*
+	 * Donor property for its GED driver, which is not in the module closure. Without
+	 * a driver for /ged the closure's supplier check fails, so it goes until GED is
+	 * ported.
 	 */
 	/delete-property/ ged-supply;
 };
