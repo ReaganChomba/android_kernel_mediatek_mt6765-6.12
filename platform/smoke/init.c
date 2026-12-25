@@ -393,6 +393,7 @@ static void mic_test(int ctl)
 	static int16_t buf[MIC_FRAMES * 2];
 	long got = 0, peak[2] = { 0, 0 }, sum[2] = { 0, 0 }, abs_sum[2] = { 0, 0 }, n;
 	int card = -1, dev = find_pcm(&card, "MultiMedia1_Capture", "capture"), pcm, c;
+	int xruns = 0, wakeups = 0, timeouts = 0;
 	struct timespec t0, now;
 
 	if (dev < 0) {
@@ -419,15 +420,29 @@ static void mic_test(int ctl)
 			say("  mic: read timed out at %ld frames\n", got);
 			break;
 		}
-		if (!ioctl(pcm, SNDRV_PCM_IOCTL_READI_FRAMES, &x))
+		if (!ioctl(pcm, SNDRV_PCM_IOCTL_READI_FRAMES, &x)) {
 			got += x.result;
-		else if (errno == EAGAIN)
-			poll(&p, 1, 200);
-		else {
+		} else if (errno == EAGAIN) {
+			/*
+			 * Short timeout: run 22 overran after one full 4096-frame buffer with a
+			 * 200 ms poll, so period wake-ups may not arrive. Count both outcomes.
+			 */
+			if (poll(&p, 1, 10) > 0)
+				wakeups++;
+			else
+				timeouts++;
+		} else if (errno == EPIPE && xruns < 5) {
+			xruns++;
+			if (ioctl(pcm, SNDRV_PCM_IOCTL_PREPARE) || ioctl(pcm, SNDRV_PCM_IOCTL_START)) {
+				say("  mic: restart after overrun: %s\n", strerror(errno));
+				break;
+			}
+		} else {
 			say("  mic: read at %ld frames: %s\n", got, strerror(errno));
 			break;
 		}
 	}
+	say("  mic: overruns %d, poll wake-ups %d, poll timeouts %d\n", xruns, wakeups, timeouts);
 	for (n = MIC_SKIP; n < got; n++)
 		for (c = 0; c < 2; c++) {
 			long v = buf[n * 2 + c];
@@ -453,7 +468,7 @@ off:
 static void jack_report(void)
 {
 	unsigned long sw[(SW_MAX + 1 + 8 * sizeof(long) - 1) / (8 * sizeof(long))];
-	int fd = open_input("mt-snd-card Headset Jack", "/dev/input/jack", O_RDONLY);
+	int fd = open_input("mt-snd-card Headset Jack", "/dev/smoke-jack", O_RDONLY);
 
 	memset(sw, 0, sizeof(sw));
 	if (fd < 0 || ioctl(fd, EVIOCGSW(sizeof(sw)), sw) < 0) {
