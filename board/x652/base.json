@@ -41,7 +41,7 @@
     },
     {
       "item": "&mddriver { md-vmodem-supply; md-vmodem = <800000 800000>; }",
-      "reason": "Donor modem voltage setting without X652 evidence; CCCI/modem is a separate closure"
+      "reason": "Donor modem voltage without X652 evidence; stage 1 (mt6765-x652-modem.dtsi) adds only md-vmodem-supply, the voltage stays dropped"
     }
   ],
   "x652_layer": "mt6765-x652-soc.dtsi",
@@ -56,6 +56,7 @@
   "gpu_layer": "mt6765-x652-gpu.dtsi",
   "connectivity_layer": "mt6765-x652-connectivity.dtsi",
   "flashlight_layer": "mt6765-x652-flashlight.dtsi",
+  "modem_layer": "mt6765-x652-modem.dtsi",
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"

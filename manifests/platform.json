@@ -242,6 +242,15 @@
         "platform/drivers/flashlight/x652-flash-probe.c"
       ],
       "reason": "Own package. Stage-1 AW3644 HWEN + read-only reg 0x0c/0x01 on request; the donor flashlight core/AW3644 driver (no DDK target) is not used."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/eccci/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_modem.BUILD",
+      "copy_port": [
+        "platform/drivers/modem/x652-md-probe.c"
+      ],
+      "reason": "Own package below the donor eccci directory; no donor BUILD or Kconfig changes. Stage-1 read-only MD1/CCCI probe."
     }
   ],
   "modifications": [
@@ -830,6 +839,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/flashlight/x652-flash-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/eccci/x652:x652-md-probe.mgk_64_k612.6.12.user",
+      "out": "x652-md-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/modem/x652-md-probe.c"
       ]
     }
   ],

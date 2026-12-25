@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X652 MD1/CCCI layer (gate "modem"), stage 1 (read only).
+ *
+ * The donor mt6765.dts mddriver node (:2061-2085) already has what
+ * x652-md-probe reads: ccci-infracfg = <&infracfg_ao> (0x10001000),
+ * ccci-topckgen = <&topckgen> (0x10000000) and clocks = <&scpsys_clk
+ * SCP_SYS_MD1>, whose reg 1 is SPM 0x10006000 and reg 3 INFRACFG 0x1020e000
+ * (donor :1198-1204). The probe never maps the node's own reg (0x0d0cf000, an
+ * MD-side address) and requests none of its interrupts.
+ *
+ * Added here: the VMODEM supply only, so the probe can read the voltage and
+ * enable state. The probe never sets or enables it.
+ *  - 4.9 MD1 power-on sets VMODEM only: vmd1_pmic_setting_on() writes
+ *    RG_BUCK_VMODEM_VOSEL = 0x30 = 0.8 V (pmic/mt6357/v1/pmic.c:41-58,
+ *    md_sys1_platform.c:987-995); the preloader latches "VMODEM 800000 uV"
+ *    (pl_lk.txt:53).
+ *  - Regulator node: donor mt6357.dtsi:191 buck_vmodem, regulator-name "vmodem".
+ *  - The name is the donor's own (fsm/md_sys1_platform.c:61-67, "md-vmodem"), so
+ *    a later donor ccci_md_all finds the same supply. The donor tail's
+ *    md-vmodem = <800000 800000> (base.json dropped items) stays dropped: only
+ *    stage 2 sets a voltage.
+ */
+
+&mddriver {
+	md-vmodem-supply = <&mt_pmic_vmodem_buck_reg>;
+};

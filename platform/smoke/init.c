@@ -1755,6 +1755,40 @@ static void report_consys_chipid(void)
 }
 
 /*
+ * MD1/CCCI stage 1: x652-md-probe's read-only snapshot (LK hand-off, ccci carve-outs, MD1
+ * MTCMOS/bus protection/srcclkena/clock mode, VMODEM). Nothing is powered.
+ * The node has reg 0x0d0cf000, so the platform device is "d0cf000.mddriver".
+ */
+#define MD_DEV "/sys/bus/platform/devices/d0cf000.mddriver"
+
+static void report_modem(void)
+{
+	char buf[4096], drv[256];
+	ssize_t n;
+	int fd;
+
+	n = readlink(MD_DEV "/driver", drv, sizeof(drv) - 1);
+	if (n < 0) {
+		say("  modem: no driver bound: %s\n", strerror(errno));
+		return;
+	}
+	drv[n] = 0;
+	say("  modem: driver %s\n", strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv);
+	fd = open(MD_DEV "/snapshot", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		say("  modem: snapshot: %s\n", strerror(errno));
+		return;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	buf[n] = 0;
+	for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n"))
+		say("  modem: %s\n", line);
+}
+
+/*
  * Camera stage 1: x652-camera powers each sensor with its 4.9 sequence, reads its ID and
  * powers it off again, when 1 is written to "scan". One console line per slot.
  */
@@ -1862,6 +1896,7 @@ static void report(void)
 		if (n == 1) {
 			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
 			report_consys();
+			report_modem();
 			/* Raise-only: VSRAM then VPROC to the 4.9 voltage for LK's clocks. */
 			say("  cpu dvfs: raise to the 4.9 voltage: %d\n",
 			    put("/sys/bus/platform/devices/cpu-dvfs-monitor/raise", "1"));

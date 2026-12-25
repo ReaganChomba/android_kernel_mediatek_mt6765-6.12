@@ -226,7 +226,8 @@ def generate_base(dm):
     layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
                                                                 "panel_layer", "keys_layer", "charger_layer", "display_layer",
                                                                 "gauge_layer", "cpufreq_layer", "gpu_layer",
-                                                                "connectivity_layer", "flashlight_layer"))
+                                                                "connectivity_layer", "flashlight_layer",
+                                                                "modem_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -1063,6 +1064,61 @@ def gate_consys(merged, stock, stage="1a"):
             "reg_entries": len(nreg) // 4, "pinctrl_names": names}
 
 
+# x652-md-probe stage 1: shared AP blocks it maps (donor mt6765.dts mddriver :2061-2085), by
+# (property, reg index, base, highest offset read, stock node with the same base)
+MODEM_BLOCKS = (("ccci-infracfg", 0, 0x10001000, 0xf0c, "/infracfg_ao@10001000"),
+                ("ccci-topckgen", 0, 0x10000000, 0x000, "/topckgen@10000000"),
+                ("clocks", 1, 0x10006000, 0x398, "/sleep@10006000"),
+                ("clocks", 3, 0x1020e000, 0x304, "/infracfg@1020e000"))
+MODEM_WRITES = re.compile(r"\b(writel|writel_relaxed|writeb|writew|writeq|iowrite\w*|memset_io|memcpy_toio|"
+                          r"regmap_write|regmap_update_bits|regmap_write_bits|regulator_set_voltage|"
+                          r"regulator_enable|regulator_disable|clk_prepare|clk_enable|clk_prepare_enable|"
+                          r"clk_set_rate|pm_runtime_get\w*|pm_runtime_resume_and_get|\w*request_\w*irq|"
+                          r"platform_get_irq\w*|arm_smccc_\w+|devm_platform_ioremap_resource\w*|"
+                          r"devm_ioremap_resource|of_reserved_mem_device_init\w*|memremap)\b")
+
+
+def gate_modem(merged, stock):
+    """Stage 1 only reads: mddriver points at the stock INFRACFG_AO/TOPCKGEN/SPM/INFRACFG blocks and
+    VMODEM; the probe source has no write, no IRQ, no SMC and no MD-side mapping; no MD1 genpd."""
+    failures = []
+    try:
+        path, node = merged.label("mddriver")
+    except KeyError:
+        return {"passed": False, "failures": ["mddriver label missing"]}
+    if strings(node.get("compatible", b"")) != ["mediatek,mddriver"]:
+        failures.append("compatible %s" % strings(node.get("compatible", b"")))
+    others = [p for p, v in merged.nodes.items() if p != path and "mediatek,mddriver" in strings(v.get("compatible", b""))]
+    if others:
+        failures.append("other mediatek,mddriver nodes: %s" % others)
+    for prop, idx, base, last, spath in MODEM_BLOCKS:
+        ph = u32s(node.get(prop, b""))
+        target = merged.nodes.get(merged.by_phandle.get(ph[0])) if ph else None
+        reg = u32s(target.get("reg", b"")) if target else []
+        cell = reg[4 * idx:4 * idx + 4]
+        sreg = u32s(stock.nodes.get(spath, {}).get("reg", b""))
+        if len(cell) != 4 or cell[:2] != [0, base] or cell[3] <= last + 3:
+            failures.append("%s reg %d is %s, not %#x covering %#x" % (prop, idx, cell, base, last))
+        if sreg[:2] != [0, base]:
+            failures.append("stock %s is not at %#x: %s" % (spath, base, sreg[:2]))
+    ph = u32s(node.get("md-vmodem-supply", b""))
+    target = merged.nodes.get(merged.by_phandle.get(ph[0])) if ph else None
+    if not target or strings(target.get("regulator-name", b"")) != ["vmodem"]:
+        failures.append("md-vmodem-supply does not point at regulator vmodem")
+    if "md-vmodem" in node:
+        failures.append("md-vmodem voltage present: stage 1 sets no voltage")
+    if "power-domains" in node:
+        failures.append("power-domains must be absent (genpd would power MD1 at bind)")
+    source = (SOURCE / "platform/drivers/modem/x652-md-probe.c").read_text()
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
+    failures += ["probe source calls %s" % w for w in sorted(set(MODEM_WRITES.findall(code)))]
+    if re.search(r"0x(0d|2[0-9a-f])[0-9a-f]{6}\b", code, re.I):
+        failures.append("probe source names an MD-side address")
+    if "platform_get_resource" in code or "of_iomap(m->dev->of_node" in code or "of_iomap(dev->of_node" in code:
+        failures.append("probe maps the mddriver node's own reg (MD L2SRAM)")
+    return {"passed": not failures, "failures": failures, "node": path}
+
+
 # Stock pins per state: x652-h627-stock-reference.dtso:738-1060 (pinmux = pin << 8 | mode).
 CAMERA_PINS = {
     "cam0_mclk_on": (100, 1, None), "cam0_mclk_off": (100, 0, None), "cam1_mclk_on": (99, 1, None),
@@ -1374,6 +1430,7 @@ def check(dm, out, cpp):
         "gauge": gate_gauge(merged, stock),
         "cpu_dvfs": gate_cpu_dvfs(merged, stock),
         "consys": gate_consys(merged, stock, "1b"),
+        "modem": gate_modem(merged, stock),
         "camera": gate_camera(merged),
         "audio": gate_audio(merged, stock),
         "i2c": gate_i2c(merged, stock),
