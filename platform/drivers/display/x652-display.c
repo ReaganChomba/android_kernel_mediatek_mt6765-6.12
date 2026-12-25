@@ -6,9 +6,14 @@
  * mode and scans out OVL0 layer 3 from its video memory, which it also reserves for
  * the kernel (reserved-memory "mblock-*-framebuffer", 0x7ef40000, 0xfb0000). This
  * driver keeps all of that and changes only layer 3: address, format and pitch, so it
- * can offer RGB565 as well as XRGB8888 (TWRP needs RGB565). Buffers are fixed slots in
- * the same video memory, so they are contiguous and below 4 GiB. The backlight is the
- * display PWM, written the way LK writes it.
+ * can offer RGB565 as well as XRGB8888 (TWRP needs RGB565). Buffers come from the DMA
+ * API (CMA), so they are physically contiguous and below 4 GiB (32-bit mask; OVL0 reads
+ * physical addresses because LK leaves the display IOMMU off). Any size and 8/16/24/32
+ * bpp: Android's gralloc (minigbm dumb backend) probes 64x64 at each depth, pads widths
+ * to 64 and allocates blobs as width x 1 at 8 bpp. They are shared between processes as
+ * dma-bufs through the DRM core's PRIME export and self-import (minigbm requires both).
+ * The scanout plane needs a buffer of at least 720x1600, read from its top left. The
+ * backlight is the display PWM, written the way LK writes it.
  *
  * First it logs the registers it builds on, and it takes over only if they show the
  * state described above and LK's reservation of its video memory (no-map, exactly the
@@ -49,6 +54,8 @@
 #include <linux/completion.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
+#include <linux/sizes.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/io.h>
@@ -71,6 +78,7 @@
 #include <drm/drm_gem.h>
 #include <drm/drm_gem_framebuffer_helper.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_print.h>
 #include <drm/drm_managed.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_probe_helper.h>
@@ -227,18 +235,15 @@ struct x652 {
 	unsigned long frames, underflows, abnormal;
 	struct completion first_frame;
 	phys_addr_t vram;
-	void *vram_map;
-	size_t slot_size;
-	unsigned int slots;
-	unsigned long used;
-	struct mutex lock;	/* slots, backlight */
+	atomic_long_t allocated;	/* bytes in buffers */
+	struct mutex lock;	/* backlight */
 	bool blanked;
 };
 
 struct x652_bo {
 	struct drm_gem_object base;
-	unsigned int slot;
-	phys_addr_t paddr;
+	void *vaddr;
+	dma_addr_t paddr;	/* physical: the device has no IOMMU (probe checks) */
 };
 
 static struct x652 *to_x652(struct drm_device *drm)
@@ -258,9 +263,10 @@ static void x652_bo_free(struct drm_gem_object *obj)
 	struct x652 *d = to_x652(obj->dev);
 	struct x652_bo *bo = to_bo(obj);
 
-	mutex_lock(&d->lock);
-	clear_bit(bo->slot, &d->used);
-	mutex_unlock(&d->lock);
+	if (bo->vaddr) {
+		dma_free_wc(obj->dev->dev, obj->size, bo->vaddr, bo->paddr);
+		atomic_long_sub(obj->size, &d->allocated);
+	}
 	drm_gem_object_release(obj);
 	kfree(bo);
 }
@@ -268,15 +274,11 @@ static void x652_bo_free(struct drm_gem_object *obj)
 static int x652_bo_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
 {
 	struct x652_bo *bo = to_bo(obj);
-	unsigned long first = vma->vm_pgoff - drm_vma_node_start(&obj->vma_node);
-	unsigned long size = vma->vm_end - vma->vm_start;
 
-	if ((first << PAGE_SHIFT) + size > obj->size)
-		return -EINVAL;
-	vm_flags_set(vma, VM_PFNMAP | VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
-	vma->vm_page_prot = pgprot_writecombine(vm_get_page_prot(vma->vm_flags));
-	return remap_pfn_range(vma, vma->vm_start, (bo->paddr >> PAGE_SHIFT) + first, size,
-			       vma->vm_page_prot);
+	/* As drm_gem_dma_mmap(): the DRM file and the dma-buf both pass the fake offset. */
+	vma->vm_pgoff -= drm_vma_node_start(&obj->vma_node);
+	vm_flags_mod(vma, VM_DONTEXPAND | VM_DONTDUMP, VM_PFNMAP);
+	return dma_mmap_wc(obj->dev->dev, vma, bo->vaddr, bo->paddr, obj->size);
 }
 
 static const struct vm_operations_struct x652_bo_vm_ops = {
@@ -290,43 +292,41 @@ static const struct drm_gem_object_funcs x652_bo_funcs = {
 	.vm_ops = &x652_bo_vm_ops,
 };
 
+#define X652_BO_MAX	SZ_64M	/* one buffer; larger than any Android use on this panel */
+
 static int x652_dumb_create(struct drm_file *file, struct drm_device *drm,
 			    struct drm_mode_create_dumb *args)
 {
 	struct x652 *d = to_x652(drm);
-	unsigned int cpp = DIV_ROUND_UP(args->bpp, 8), slot;
+	unsigned int cpp = DIV_ROUND_UP(args->bpp, 8);
 	struct x652_bo *bo;
-	size_t size;
+	u64 pitch, size;
 	int ret;
 
-	if ((cpp != 2 && cpp != 4) || !args->width || args->width > WIDTH ||
-	    !args->height || args->height > HEIGHT)
+	if (!cpp || cpp > 4 || !args->width || !args->height)
 		return -EINVAL;
-	args->pitch = ALIGN(args->width * cpp, 32);
-	size = PAGE_ALIGN((size_t)args->pitch * args->height);
-	if (size > d->slot_size)
+	pitch = ALIGN((u64)args->width * cpp, 32);
+	size = PAGE_ALIGN(pitch * args->height);
+	if (pitch > U32_MAX || size > X652_BO_MAX)
 		return -EINVAL;
-
-	mutex_lock(&d->lock);
-	slot = find_first_zero_bit(&d->used, d->slots);
-	if (slot < d->slots)
-		set_bit(slot, &d->used);
-	mutex_unlock(&d->lock);
-	if (slot >= d->slots)
-		return -ENOMEM;
 
 	bo = kzalloc(sizeof(*bo), GFP_KERNEL);
-	if (!bo) {
-		clear_bit(slot, &d->used);
+	if (!bo)
 		return -ENOMEM;
-	}
-	bo->slot = slot;
-	bo->paddr = d->vram + (phys_addr_t)slot * d->slot_size;
 	bo->base.funcs = &x652_bo_funcs;
 	drm_gem_private_object_init(drm, &bo->base, size);
+	/* Zeroed memory (dma_alloc_* always clears it). */
+	bo->vaddr = dma_alloc_wc(drm->dev, size, &bo->paddr, GFP_KERNEL | __GFP_NOWARN);
+	if (!bo->vaddr) {
+		drm_dbg_kms(drm, "no %llu bytes for %ux%u@%u (%ld in use)\n", size, args->width,
+			    args->height, args->bpp, atomic_long_read(&d->allocated));
+		drm_gem_object_put(&bo->base);
+		return -ENOMEM;
+	}
+	atomic_long_add(size, &d->allocated);
 	ret = drm_gem_create_mmap_offset(&bo->base);
 	if (!ret) {
-		memset(d->vram_map + (size_t)slot * d->slot_size, 0, size);
+		args->pitch = pitch;
 		args->size = size;
 		ret = drm_gem_handle_create(file, &bo->base, &args->handle);
 	}
@@ -690,9 +690,26 @@ static void x652_power_probe(struct x652 *d, struct device *dev)
 static const u32 x652_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888,
 				     DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_RGB565 };
 
-/* Size in mm: 4.9 lcm ft8006p_hdp_dsi_vdo_tm_tm_x652 physical_width/height. */
+/*
+ * Timings: 4.9 lcm ft8006p_hdp_dsi_vdo_tm_tm_x652 (HFP 85, HSA 14, HBP 95; VFP 130,
+ * VSA 8, VBP 120), size in mm from its physical_width/height. LK programs the real
+ * clocks and this driver never changes them; the clock here only gives the mode its
+ * measured refresh rate, 60.5 Hz (device run 16: 120 vblanks in 1982 ms), which
+ * Android takes as the display's vsync period: 914 x 1858 x 60.54 Hz = 102808 kHz.
+ */
 static const struct drm_display_mode x652_mode = {
-	DRM_SIMPLE_MODE(WIDTH, HEIGHT, 68, 151),
+	.type = DRM_MODE_TYPE_DRIVER,
+	.clock = 102808,
+	.hdisplay = WIDTH,
+	.hsync_start = WIDTH + 85,
+	.hsync_end = WIDTH + 85 + 14,
+	.htotal = WIDTH + 85 + 14 + 95,
+	.vdisplay = HEIGHT,
+	.vsync_start = HEIGHT + 130,
+	.vsync_end = HEIGHT + 130 + 8,
+	.vtotal = HEIGHT + 130 + 8 + 120,
+	.width_mm = 68,
+	.height_mm = 151,
 };
 
 static int x652_get_modes(struct drm_connector *connector)
@@ -786,7 +803,7 @@ static int x652_check(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 
 	if (!fb)
 		return 0;
-	if (fb->width != WIDTH || fb->height != HEIGHT || plane->src_x || plane->src_y ||
+	if (fb->width < WIDTH || fb->height < HEIGHT || plane->src_x || plane->src_y ||
 	    fb->pitches[0] > PITCH_SRC || fb->offsets[0] + (size_t)fb->pitches[0] * HEIGHT >
 	    fb->obj[0]->size)
 		return -EINVAL;
@@ -1002,11 +1019,12 @@ static int x652_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "clocks\n");
 
-	d->vram_map = devm_memremap(dev, vram.start, resource_size(&vram), MEMREMAP_WC);
-	if (IS_ERR(d->vram_map))
-		return PTR_ERR(d->vram_map);
-	d->slot_size = PAGE_ALIGN((size_t)WIDTH * 4 * HEIGHT);
-	d->slots = min_t(size_t, resource_size(&vram) / d->slot_size, BITS_PER_LONG);
+	/* OVL0 takes 32-bit physical addresses: no IOMMU between, nothing above 4 GiB. */
+	if (device_iommu_mapped(dev))
+		return dev_err_probe(dev, -EINVAL, "an IOMMU is attached; OVL0 reads physical addresses\n");
+	ret = dma_coerce_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		return dev_err_probe(dev, ret, "32-bit DMA mask\n");
 
 	/*
 	 * Vsync: frame done, abnormal and underflow (LK enables these and frame start).
@@ -1038,8 +1056,11 @@ static int x652_probe(struct platform_device *pdev)
 	ret = drmm_mode_config_init(&d->drm);
 	if (ret)
 		return ret;
-	d->drm.mode_config.min_width = d->drm.mode_config.max_width = WIDTH;
-	d->drm.mode_config.min_height = d->drm.mode_config.max_height = HEIGHT;
+	/* Framebuffers may be larger than the panel (padded widths); the plane check limits scanout. */
+	d->drm.mode_config.min_width = 1;
+	d->drm.mode_config.min_height = 1;
+	d->drm.mode_config.max_width = 8192;
+	d->drm.mode_config.max_height = 8192;
 	d->drm.mode_config.preferred_depth = 24;
 	d->drm.mode_config.funcs = &x652_mode_config_funcs;
 
@@ -1062,8 +1083,9 @@ static int x652_probe(struct platform_device *pdev)
 	ret = drm_dev_register(&d->drm, 0);
 	if (ret)
 		return ret;
-	dev_info(dev, "took over from LK: %u buffers of %zu KiB, backlight %d of %d, %lu frames so far\n",
-		 d->slots, d->slot_size >> 10, props.brightness, PWM_MAX, d->frames);
+	dev_info(dev, "took over from LK: DMA buffers, mode %dx%d@%d, backlight %d of %d, %lu frames so far\n",
+		 WIDTH, HEIGHT, drm_mode_vrefresh(&x652_mode),
+		 props.brightness, PWM_MAX, d->frames);
 	return 0;
 }
 
