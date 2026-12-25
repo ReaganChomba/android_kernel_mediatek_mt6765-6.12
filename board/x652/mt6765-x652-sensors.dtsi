@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X652 sensors layer (gate "sensors"), stage 1: one node for x652-sensor-probe.
+ *
+ * The sensors (MC3416, STK3337, MMC5603) belong to the SCP on stock 4.9: no AP DT node
+ * describes them or the SCP's own I2C controller, so nothing here describes them either.
+ * The scp@10500000 node of the donor base is left as it is: LK looks it up and sets its
+ * status (board/loader-dt-contract.json; lk.img 0x4801bcd6-0x4801bd12), and the probe
+ * reads that status and the node's reg entries. No reserved-memory node is changed.
+ *
+ * - clocks: the clock 4.9 scp_dvfs uses as "clk_mux" (stock scp_dvfs clocks[0] =
+ *   <&topckgen 0x63>, 0x63 = CLK_TOP_SCP_SEL in 4.9 and 6.12 mt6765-clk.h). The probe
+ *   holds it on only while it reads the SCP clock-control registers, as 4.9 scp_init()
+ *   holds it in every boot mode.
+ * - x652,ap-i2c-buses: stock i2c0 (cap_touch@62 only) and i2c1 (no AP client), stock
+ *   overlay fragment@29/@30, both 400 kHz like the SCP firmware's sensor bus. The probe
+ *   only reads there (register pointer byte, then one data byte).
+ */
+/ {
+	x652_sensor_probe: x652-sensor-probe {
+		compatible = "x652,sensor-probe";
+		clocks = <&topckgen CLK_TOP_SCP_SEL>;
+		clock-names = "scp_sel";
+		x652,ap-i2c-buses = <&i2c0>, <&i2c1>;
+	};
+};

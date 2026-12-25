@@ -72,6 +72,7 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/input/fingerprint/x652:x652-fp-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/flashlight/x652:x652-flash-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/eccci/x652:x652-md-probe.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/misc/mediatek/sensor/x652:x652-sensor-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/nvmem:nvmem-mt635x-efuse.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/media/platform/x652:x652-camera.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652:x652-consys-probe.mgk_64_k612.6.12.user',

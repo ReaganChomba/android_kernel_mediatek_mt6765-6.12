@@ -227,7 +227,7 @@ def generate_base(dm):
                                                                 "panel_layer", "keys_layer", "charger_layer", "display_layer",
                                                                 "gauge_layer", "cpufreq_layer", "gpu_layer",
                                                                 "connectivity_layer", "flashlight_layer",
-                                                                "modem_layer"))
+                                                                "modem_layer", "sensors_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -1341,6 +1341,51 @@ def gate_otg_vbus(merged):
 DSI_TE_PINMUX = (44 << 8) | 1  # PINMUX_GPIO44__FUNC_DSI_TE (pinctrl-mtk-mt6765.h: GPIO44 function 1)
 
 
+SENSOR_PROBE_SRC = "platform/drivers/sensors/x652-sensor-probe.c"
+# The stage-1 sensor probe may only read: no MMIO write, no clock rate/parent change, no
+# regulator, no I2C transfer other than the SMBus byte-data read.
+SENSOR_PROBE_FORBIDDEN = (r"\b(write[bwlq](_relaxed)?|iowrite\d+|memset_io|memcpy_toio|regmap_\w*write\w*|"
+                          r"regmap_update_bits\w*|clk_set_\w+|regulator_\w+|i2c_transfer|i2c_master_\w+|"
+                          r"i2c_smbus_write_\w+|I2C_SMBUS_WRITE|of_reserved_mem_device_init\w*|memremap|"
+                          r"devm_ioremap_resource|devm_platform_ioremap\w*|request_mem_region|scp_ipi_send)\b")
+
+
+def gate_sensors(merged, stock):
+    """Sensors stage 1: the probe node reads scp_sel (4.9 scp_dvfs clk_mux, topckgen 0x63) and the
+    stock i2c0/i2c1 adapters only, the mediatek,scp node LK edits is the stock one, and the probe
+    source only reads."""
+    failures = []
+    path = by_compatible(merged, "x652,sensor-probe")
+    node = merged.nodes[path]
+    if strings(node.get("clock-names", b"")) != ["scp_sel"]:
+        failures.append("clock-names %s, want scp_sel" % strings(node.get("clock-names", b"")))
+    stock_dvfs = stock.nodes[by_compatible(stock, "mediatek,scp_dvfs")]
+    want = _clock_refs(stock, stock_dvfs)[:1]
+    if strings(stock_dvfs.get("clock-names", b""))[:1] != ["clk_mux"] or _clock_refs(merged, node) != want:
+        failures.append("scp_sel is %s, stock scp_dvfs clk_mux %s" % (_clock_refs(merged, node), want))
+    buses = [merged.by_phandle.get(p) for p in u32s(node.get("x652,ap-i2c-buses", b""))]
+    if buses != [merged.symbols.get("i2c0"), merged.symbols.get("i2c1")]:
+        failures.append("x652,ap-i2c-buses %s, want i2c0 and i2c1" % buses)
+    for bus in buses:
+        for child, props in merged.children(bus or "/nonexistent").items():
+            reg = u32s(props.get("reg", b""))
+            if reg and reg[0] in (0x4c, 0x6c, 0x47, 0x30):
+                failures.append("%s/%s sits at a sensor-probe address" % (bus, child))
+    new, old = by_compatible(merged, "mediatek,scp"), by_compatible(stock, "mediatek,scp")
+    for key in ("compatible", "reg", "core_1", "scp_sramSize"):
+        if merged.nodes[new].get(key) != stock.nodes[old].get(key):
+            failures.append("scp node %s differs from stock" % key)
+    if strings(merged.nodes[new].get("status", b"okay")) not in ([], ["okay"]):
+        failures.append("scp node not okay before LK (LK sets the status itself)")
+    if "mediatek,scp" in strings(node.get("compatible", b"")) or "reg" in node:
+        failures.append("probe node must not claim the scp registers")
+    text = (SOURCE / SENSOR_PROBE_SRC).read_text()
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    for hit in sorted(set(m.group(0) for m in re.finditer(SENSOR_PROBE_FORBIDDEN, code))):
+        failures.append("%s uses %s" % (SENSOR_PROBE_SRC, hit))
+    return {"passed": not failures, "failures": failures, "node": path, "buses": buses, "scp": new}
+
+
 def provider_packages():
     """Bazel package directories (relative to DM) of every X652 platform provider."""
     labels = [p["label"] for p in json.loads((SOURCE / "manifests/platform.json").read_text())["providers"]
@@ -1432,6 +1477,7 @@ def check(dm, out, cpp):
         "consys": gate_consys(merged, stock, "1b"),
         "modem": gate_modem(merged, stock),
         "camera": gate_camera(merged),
+        "sensors": gate_sensors(merged, stock),
         "audio": gate_audio(merged, stock),
         "i2c": gate_i2c(merged, stock),
         "sd_detect": gate_sd_detect(merged, stock),

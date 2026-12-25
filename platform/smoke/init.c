@@ -1743,6 +1743,29 @@ static void report_consys(void)
 	/* Stage 1b runs from report(), last (report 4): see report_consys_chipid(). */
 }
 
+/*
+ * Sensors stage 1: write 1 to "identify", every result line to the console. Report 3: it reads
+ * SCP clock-control registers that LK left powered down in recovery, so it runs after the
+ * report-2 tests and before the CONN test.
+ */
+#define SENSOR_DEV "/sys/bus/platform/drivers/x652-sensor-probe/x652-sensor-probe"
+static void report_sensors(void)
+{
+	char line[256];
+	FILE *f;
+	int ret = put(SENSOR_DEV "/identify", "1");
+
+	if (ret) {
+		say("  sensors: no device or identify failed: %s\n", strerror(-ret));
+		return;
+	}
+	f = fopen(SENSOR_DEV "/result", "re");
+	while (f && fgets(line, sizeof(line), f))
+		say("  sensors: %s", line);
+	if (f)
+		fclose(f);
+}
+
 /* Stage 1b: once per boot; 4.9 CONN power-on to the chip-ID read, CPU reset held, all off again. */
 static void report_consys_chipid(void)
 {
@@ -1915,6 +1938,8 @@ static void report(void)
 				children[7] = start(audio_test);
 			}
 		}
+		if (n == 3)
+			report_sensors();
 		if (n == 4)	/* last: it powers the CONN domain */
 			report_consys_chipid();
 		if (n > 2 && children[7] > 0) {

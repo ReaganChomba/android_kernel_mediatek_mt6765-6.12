@@ -251,6 +251,15 @@
         "platform/drivers/modem/x652-md-probe.c"
       ],
       "reason": "Own package below the donor eccci directory; no donor BUILD or Kconfig changes. Stage-1 read-only MD1/CCCI probe."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/sensor/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_sensors.BUILD",
+      "copy_port": [
+        "platform/drivers/sensors/x652-sensor-probe.c"
+      ],
+      "reason": "Own package. Stage-1 read-only sensors report on request: SCP DT/clkctrl state and AP i2c0/i2c1 chip-ID reads at the SCP firmware's sensor addresses; the donor scp/cm4 and sensor 1.0 hub modules are not used."
     }
   ],
   "modifications": [
@@ -847,6 +856,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/modem/x652-md-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/sensor/x652:x652-sensor-probe.mgk_64_k612.6.12.user",
+      "out": "x652-sensor-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/sensors/x652-sensor-probe.c"
       ]
     }
   ],
