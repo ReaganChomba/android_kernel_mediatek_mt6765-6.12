@@ -346,6 +346,17 @@ static const struct drm_driver x652_driver = {
 	.major = 1,
 };
 
+/*
+ * Android's minigbm (the Cuttlefish build we ship) picks its buffer backend by DRM driver
+ * name and has no fallback for unknown names.  "vkms" is one of its dumb-buffer backends
+ * (dumb buffers + PRIME, which this driver provides), so the Android boot loads this module
+ * with drm_name=vkms.  Only the reported name changes; the default keeps the real one.
+ */
+static char *drm_name = "x652-display";
+module_param(drm_name, charp, 0444);
+MODULE_PARM_DESC(drm_name, "DRM driver name reported to userspace: x652-display (default) or vkms");
+static struct drm_driver x652_driver_named;
+
 /* ---------------------------------------------------------------- backlight */
 
 /* LK's order (its log): duty, enable, then commit 1 and 0. */
@@ -989,7 +1000,12 @@ static int x652_probe(struct platform_device *pdev)
 	struct x652 *d;
 	int ret;
 
-	d = devm_drm_dev_alloc(dev, &x652_driver, struct x652, drm);
+	x652_driver_named = x652_driver;
+	if (!strcmp(drm_name, "vkms"))
+		x652_driver_named.name = "vkms";
+	else if (strcmp(drm_name, x652_driver.name))
+		dev_warn(dev, "drm_name \"%s\" not known, using %s\n", drm_name, x652_driver.name);
+	d = devm_drm_dev_alloc(dev, &x652_driver_named, struct x652, drm);
 	if (IS_ERR(d))
 		return PTR_ERR(d);
 	mutex_init(&d->lock);
