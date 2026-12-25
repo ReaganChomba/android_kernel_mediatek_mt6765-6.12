@@ -789,6 +789,14 @@
       "source_files": [
         "drivers/nvmem/mt635x-efuse.c"
       ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/leds:regulator-vibrator.mgk_64_k612.6.12.user",
+      "out": "regulator-vibrator.ko",
+      "registration": "existing_native_ddk_or_factory",
+      "source_files": [
+        "drivers/leds/regulator-vibrator.c"
+      ]
     }
   ],
   "required_config": {
@@ -823,7 +831,8 @@
     "CONFIG_SND_SOC_MT6357_ACCDET": "m",
     "CONFIG_SND_SOC_MTK_BTCVSD": "m",
     "CONFIG_MT635X_EFUSE": "m",
-    "CONFIG_SND_SOC_RT5509": "n"
+    "CONFIG_SND_SOC_RT5509": "n",
+    "CONFIG_LEDS_REGULATOR_VIBRATOR": "m"
   },
   "source_repairs": [
     {

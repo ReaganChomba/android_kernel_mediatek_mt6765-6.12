@@ -68,6 +68,7 @@ filegroup(
         '//kernel_device_modules-6.12/sound/soc/mediatek/x652:mtk-soc-codec-dummy.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/sound/soc/codecs:mt6357-accdet.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/sound/soc/mediatek/common:mtk-btcvsd.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/leds:regulator-vibrator.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/nvmem:nvmem-mt635x-efuse.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/media/platform/x652:x652-camera.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652:x652-consys-probe.mgk_64_k612.6.12.user',

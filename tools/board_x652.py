@@ -514,6 +514,48 @@ def gate_pinconf(merged, pins):
     return {"passed": not failures, "failures": failures, "pin_states_checked": checked}
 
 
+def gate_sd_detect(merged, stock):
+    """SD card detect on the stock pin and level: stock msdc1 cd-gpios <&pio N 0> with cd_level 1
+    (present when high) becomes cd-gpios <&pio N GPIO_ACTIVE_HIGH>; 0 would be active low."""
+    _, old = stock.label("msdc1")
+    _, new = merged.label("mmc1")
+    want_pin = u32s(old.get("cd-gpios", b""))[1:2]
+    level = list(old.get("cd_level", b""))
+    got = u32s(new.get("cd-gpios", b""))
+    pio = merged.symbols.get("pio")
+    failures = []
+    if len(got) != 3 or merged.by_phandle.get(got[0]) != pio:
+        failures.append("mmc1 cd-gpios %s is not on &pio" % got)
+    elif got[1:2] != want_pin or level != [1] or got[2] != 0:
+        failures.append("mmc1 cd-gpios %s, stock pin %s cd_level %s" % (got, want_pin, level))
+    return {"passed": not failures, "failures": failures, "cd": got}
+
+
+# 4.9 RG_VIBR_VOSEL codes (drivers/misc/mediatek/vibrator/mt6765/vibrator.c:55-66), in uV.
+VIBR_VOSEL_UV = {0x0: 1200000, 0x1: 1300000, 0x2: 1500000, 0x4: 1800000, 0x5: 2000000,
+                 0x9: 2800000, 0xb: 3000000, 0xd: 3300000}
+
+
+def gate_vibrator(merged):
+    """The regulator vibrator runs the MT6357 VIBR LDO at exactly the stock vib_vol voltage
+    (the stock vibrator@0 node is still in the board overlay)."""
+    failures = []
+    old = [n for n in merged.nodes.values() if "mediatek,vibrator" in strings(n.get("compatible", b""))]
+    want = VIBR_VOSEL_UV.get((u32s(old[0].get("vib_vol", b"")) or [None])[0]) if len(old) == 1 else None
+    path, node = merged.label("regulator_vibrator")
+    supply = merged.by_phandle.get((u32s(node.get("vib-supply", b"")) or [0])[0])
+    got = (u32s(node.get("min-volt", b"")), u32s(node.get("max-volt", b"")))
+    if not want:
+        failures.append("stock vibrator vib_vol not found or not in the 4.9 table")
+    elif got != ([want], [want]):
+        failures.append("vibrator min/max %s, stock %d uV" % (got, want))
+    if supply != merged.symbols.get("mt_pmic_vibr_ldo_reg"):
+        failures.append("vib-supply is %s, not the VIBR LDO" % supply)
+    if strings(node.get("status", b"okay")) not in ([], ["okay"]):
+        failures.append("vibrator node disabled")
+    return {"passed": not failures, "failures": failures, "uv": want, "node": path}
+
+
 def gate_msdc0(merged):
     """X652 4.9 eMMC electrical values (base.json msdc0_electrical) must survive."""
     spec = load("base.json")["msdc0_electrical"]
@@ -1327,6 +1369,8 @@ def check(dm, out, cpp):
         "camera": gate_camera(merged),
         "audio": gate_audio(merged, stock),
         "i2c": gate_i2c(merged, stock),
+        "sd_detect": gate_sd_detect(merged, stock),
+        "vibrator": gate_vibrator(merged),
         "display": gate_display(merged),
         "panel_power": gate_panel_power(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),

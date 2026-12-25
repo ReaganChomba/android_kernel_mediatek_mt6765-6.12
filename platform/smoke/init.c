@@ -1765,6 +1765,31 @@ static void report_camera(void)
 		fclose(f);
 }
 
+/* Vibrator stage 1: donor regulator-vibrator (LED class "vibrator", VIBR LDO at the stock 3.0 V). */
+static void report_vibrator(void)
+{
+	int on = put("/sys/class/leds/vibrator/brightness", "255"), off;
+
+	usleep(200000);
+	off = put("/sys/class/leds/vibrator/brightness", "0");
+	say("  vibrator: 200 ms buzz, on %d off %d\n", on, off);
+}
+
+/* SD card: mmc1 with the stock detect pin (GPIO0, high = card). A card shows up as mmc1:NNNN. */
+static void report_sd(void)
+{
+	DIR *dir = opendir("/sys/class/mmc_host/mmc1");
+	struct dirent *e;
+	char card[64] = "";
+
+	while (dir && (e = readdir(dir)))
+		if (!strncmp(e->d_name, "mmc1:", 5))
+			snprintf(card, sizeof(card), "%.60s", e->d_name);
+	if (dir)
+		closedir(dir);
+	say("  sd: %s\n", !dir ? "no mmc1 host" : *card ? card : "no card detected");
+}
+
 static void report(void)
 {
 	char online[32], udc[32] = "", path[96];
@@ -1809,6 +1834,8 @@ static void report(void)
 		}
 		if (n == 2) {
 			report_camera();	/* after the first report is out */
+			report_vibrator();
+			report_sd();
 			say("  audio: read-only check %d (kernel lines x652-audio)\n",
 			    put("/sys/module/x652_audio_probe/parameters/run", "1"));
 			if (audio_count) {

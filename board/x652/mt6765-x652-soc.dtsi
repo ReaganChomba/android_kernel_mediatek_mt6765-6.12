@@ -244,3 +244,22 @@
 	ch-offset-i2c = <0x100>;
 	x652,boot-shadow-mode;
 };
+
+/*
+ * SD card detect as stock msdc1: cd-gpios = <&pio 0 0> with cd_level = [01] (card present when
+ * GPIO0 reads high; 4.9 msdc_tune.c compares the pin with cd_level). The donor default is GPIO1
+ * active low (cust_mt6765_msdc.dtsi). Flags 0 = GPIO_ACTIVE_HIGH.
+ */
+&mmc1 {
+	cd-gpios = <&pio 0 0>;
+};
+
+/*
+ * Vibrator: stock vibrator@0 vib_vol = <0x0b>, 3.0 V in the 4.9 RG_VIBR_VOSEL table
+ * (drivers/misc/mediatek/vibrator/mt6765/vibrator.c:55-66) on the MT6357 VIBR LDO. The donor
+ * regulator-vibrator node allows 2.3-3.2 V; pin it to the stock 3.0 V.
+ */
+&regulator_vibrator {
+	min-volt = <3000000>;
+	max-volt = <3000000>;
+};
