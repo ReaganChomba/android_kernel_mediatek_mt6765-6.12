@@ -321,11 +321,13 @@ static int dl1_pcm(int *card)
 #define TONE_GAP (TONE_RATE / 10)
 #define TONE_AMPLITUDE 1036.0
 
+static int open_class(const char *sys, const char *path, int flags);
+
 static void audio_test(void)
 {
 	static int16_t buf[(TONE_GAP * 2 + TONE_FRAMES) * 2];
 	struct snd_pcm_hw_params hw;
-	char path[64];
+	char path[64], sys[96];
 	double s0 = 0, s1 = 0.13052619222005157, k = 2 * 0.99144486137381038;	/* sin, 2cos of 2pi/48 */
 	int card = -1, dev = -1, ctl = -1, pcm = -1, i, tries, xruns = 0, amp = 0;
 	long total = sizeof(buf) / sizeof(buf[0]) / 2, written = 0;
@@ -356,10 +358,14 @@ static void audio_test(void)
 		s1 = s2;
 	}
 
+	/* No devtmpfs here: make the nodes from sysfs, like the display and input. */
+	mkdir("/dev/snd", 0755);
+	snprintf(sys, sizeof(sys), "/sys/class/sound/controlC%d/dev", card);
 	snprintf(path, sizeof(path), "/dev/snd/controlC%d", card);
-	ctl = open(path, O_RDWR | O_CLOEXEC);
+	ctl = open_class(sys, path, O_RDWR);
+	snprintf(sys, sizeof(sys), "/sys/class/sound/pcmC%dD%dp/dev", card, dev);
 	snprintf(path, sizeof(path), "/dev/snd/pcmC%dD%dp", card, dev);
-	pcm = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	pcm = open_class(sys, path, O_RDWR | O_NONBLOCK);
 	if (ctl < 0 || pcm < 0) {
 		say("  audio: open control %d pcm %d: %s\n", ctl, pcm, strerror(errno));
 		goto out;
