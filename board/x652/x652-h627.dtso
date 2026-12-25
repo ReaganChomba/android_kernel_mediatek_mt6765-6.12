@@ -1135,6 +1135,18 @@
 		};
 	};
 
+	fragment@26 {
+		target = <&flashlights_aw3644>;
+
+		__overlay__ {
+			pinctrl-names = "aw3644default\0hwen_high\0hwen_low";
+			pinctrl-0 = <&flashlights_aw3644_pins_default>;
+			pinctrl-1 = <&flashlights_aw3644_pins_hwen_high>;
+			pinctrl-2 = <&flashlights_aw3644_pins_hwen_low>;
+			status = "okay";
+		};
+	};
+
 	fragment@27 {
 		target = <&auxadc>;
 

@@ -1765,6 +1765,29 @@ static void report_camera(void)
 		fclose(f);
 }
 
+/* Fingerprint / rear flash stage 1: write 1 to "identify", one console line each. */
+#define FP_DEV "/sys/bus/spi/drivers/x652-fp-probe/spi0.0"
+#define FLASH_DEV "/sys/bus/i2c/drivers/x652-flash-probe/5-0063"
+static void report_identify(const char *what, const char *dev)
+{
+	char path[128], line[128];
+	FILE *f;
+	int ret;
+
+	snprintf(path, sizeof(path), "%s/identify", dev);
+	ret = put(path, "1");
+	if (ret) {
+		say("  %s: no device or identify failed: %s\n", what, strerror(-ret));
+		return;
+	}
+	snprintf(path, sizeof(path), "%s/result", dev);
+	f = fopen(path, "re");
+	if (f && fgets(line, sizeof(line), f))
+		say("  %s: %s", what, line);
+	if (f)
+		fclose(f);
+}
+
 /* Vibrator stage 1: donor regulator-vibrator (LED class "vibrator", VIBR LDO at the stock 3.0 V). */
 static void report_vibrator(void)
 {
@@ -1835,6 +1858,8 @@ static void report(void)
 		if (n == 2) {
 			report_camera();	/* after the first report is out */
 			report_vibrator();
+			report_identify("fingerprint", FP_DEV);
+			report_identify("flash", FLASH_DEV);
 			report_sd();
 			say("  audio: read-only check %d (kernel lines x652-audio)\n",
 			    put("/sys/module/x652_audio_probe/parameters/run", "1"));

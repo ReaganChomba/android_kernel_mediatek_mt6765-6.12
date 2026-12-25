@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X652 rear flash (AW3644). The stock base DT has a node "flashlights_aw3644" that owns the
+ * HWEN pinctrl states (mt6765-stock-reference.dts:3112-3116); the stock overlay fragment@26
+ * adds pinctrl-names "aw3644default", "hwen_high", "hwen_low" and status to it
+ * (x652-h627-stock-reference.dtso:1141-1151). The 6.12 donor base has no such node, so the
+ * fragment was deferred; this is the stock node, and with it the stock fragment applies
+ * unchanged. The I2C part (strobe_main@63 on i2c5) is already in the overlay.
+ */
+/ {
+	flashlights_aw3644: flashlights_aw3644 {
+		compatible = "mediatek,flashlights_aw3644";
+	};
+};

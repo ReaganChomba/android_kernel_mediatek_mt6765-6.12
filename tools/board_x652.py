@@ -226,7 +226,7 @@ def generate_base(dm):
     layer = "".join((BOARD / spec[k]).read_text() for k in ("x652_layer", "irq_layer", "thermal_layer",
                                                                 "panel_layer", "keys_layer", "charger_layer", "display_layer",
                                                                 "gauge_layer", "cpufreq_layer", "gpu_layer",
-                                                                "connectivity_layer"))
+                                                                "connectivity_layer", "flashlight_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 

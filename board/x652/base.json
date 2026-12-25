@@ -55,6 +55,7 @@
   "cpufreq_layer": "mt6765-x652-cpufreq.dtsi",
   "gpu_layer": "mt6765-x652-gpu.dtsi",
   "connectivity_layer": "mt6765-x652-connectivity.dtsi",
+  "flashlight_layer": "mt6765-x652-flashlight.dtsi",
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"
@@ -68,8 +69,7 @@
     }
   },
   "deferred_overlay_targets": {
-    "bat_gm30": "The pinned 6.12 gauge reads none of the bat_gm30 properties (EMBEDDED_SEL etc.); battery/gauge closure",
-    "flashlights_aw3644": "Kconfig entry exists but the pinned 6.12 tree has no AW3644 driver source; camera/flash closure"
+    "bat_gm30": "The pinned 6.12 gauge reads none of the bat_gm30 properties (EMBEDDED_SEL etc.); battery/gauge closure"
   },
   "open_items": [
     {

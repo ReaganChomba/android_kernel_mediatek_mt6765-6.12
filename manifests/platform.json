@@ -224,6 +224,24 @@
         "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.h"
       ],
       "reason": "Own package: a BUILD file in common_int/, mt6765/ or codec/ would hide their Kconfig from the root mgk_configs glob. Flat copy of the donor MT6765/MT6357 legacy audio stack (kernel/kleaf/mgk_64.bzl:4143,4146-4173), after source_repairs."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/input/fingerprint/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_fingerprint.BUILD",
+      "copy_port": [
+        "platform/drivers/fingerprint/x652-fp-probe.c"
+      ],
+      "reason": "Own package. Stage-1 Sunwave reset + first 4.9 identify transfer on request; normal world only, no TEE."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/flashlight/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_flashlight.BUILD",
+      "copy_port": [
+        "platform/drivers/flashlight/x652-flash-probe.c"
+      ],
+      "reason": "Own package. Stage-1 AW3644 HWEN + read-only reg 0x0c/0x01 on request; the donor flashlight core/AW3644 driver (no DDK target) is not used."
     }
   ],
   "modifications": [
@@ -796,6 +814,22 @@
       "registration": "existing_native_ddk_or_factory",
       "source_files": [
         "drivers/leds/regulator-vibrator.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/input/fingerprint/x652:x652-fp-probe.mgk_64_k612.6.12.user",
+      "out": "x652-fp-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/fingerprint/x652-fp-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/flashlight/x652:x652-flash-probe.mgk_64_k612.6.12.user",
+      "out": "x652-flash-probe.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/flashlight/x652-flash-probe.c"
       ]
     }
   ],
