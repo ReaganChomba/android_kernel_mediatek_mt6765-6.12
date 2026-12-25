@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * X652 CONNSYS layer, stage 1a (gate "consys"). The stage-1b interface pin states
- * (GPIO113..121 CONN functions) and power-domains come with the chip-ID test build.
+ * X652 CONNSYS layer (gate "consys"), stages 1a and 1b.
  *
  * Donor mt6765.dts consys@18002000 already has: the 10 stock reg entries
  * (indices 0-9, identical to stock 4.9) plus 2 empty ones and INFRACFG_REG
  * 0x1020e000 at index 12; interrupts SPI 267/269/270 (moved to sysirq by the
  * irq layer); pmic = <&main_pmic>; memory-region = <&consys_mem>;
  * power-domains = <&scpsys MT6765_POWER_DOMAIN_CONN>.
+ *
+ * Stage 1b (chipid_test) needs nothing more in DT: x652-consys-probe switches
+ * the CONN MTCMOS itself with the 4.9 clk-mt6765-pg.c sequence through reg 3
+ * (SPM) and reg 2 (INFRACFG_AO), and sets the GPIO113..121 mode as 4.9
+ * consys_set_if_pinmux() (mt6765.c:461-490) through the pio "gpio" bank. No
+ * pinctrl states: the stock DT has none for these pins (stock overlay
+ * consys_pins_default is empty), and the board overlay fragment@12 replaces
+ * pinctrl-names after this layer, so names added here would be lost.
  */
 
 &consys {
@@ -22,12 +29,13 @@
 	vcn33_wifi-supply = <&mt_pmic_vcn33_wifi_ldo_reg>;
 
 	/*
-	 * STAGE 1a ONLY. With power-domains present, platform_probe() attaches
-	 * the genpd with power-on before any driver code runs, i.e. CONN MTCMOS
-	 * on while the CONNSYS CPU reset is in its boot state and with the donor
-	 * bus-protect table (which differs from 4.9). Remove this line in stage 1b,
-	 * after the scpsys CONN table fix and after stage 1a has shown the RGU
-	 * SWSYSRST bit 12 state at boot.
+	 * Kept off in stage 1b too. With power-domains present, platform_probe()
+	 * attaches the genpd with power-on before any driver code runs, i.e. CONN
+	 * MTCMOS on while the CONNSYS CPU reset is in its boot state, and with the
+	 * donor bus-protect table (mtk-scpsys-mt6765.c:89-97: PROTECTEN bits 13/14,
+	 * PROTECTEN_1 bits 18/21), which differs from 4.9 (clk-mt6765-pg.c:229-236:
+	 * PROTECTEN 13, 14|16, PROTECTEN_1 18). The probe refuses chipid_test if a
+	 * PM domain is attached.
 	 */
 	/delete-property/ power-domains;
 };

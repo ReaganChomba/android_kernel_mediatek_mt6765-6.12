@@ -553,3 +553,51 @@ changes CPU frequency or voltage, or writes the gauge beyond its latch bits.
   1 kHz at -30 dBFS through line-out at -10 dB and the external amplifier, then
   turns everything off and the gains to -40 dB. The parent sets `panic_on_oops=1`
   again when the child ends. Listen for one short quiet beep.
+
+## Combined stage-2 build (after device run 21)
+
+One build that takes every remaining block one step further. Order in the smoke
+test: CPU voltage after report 1; vibrator, SD, fingerprint, flash, cameras and
+the audio test after report 2; the CONNSYS chip-ID test last, after report 4.
+
+- CPU voltage (`cpu-dvfs-monitor/raise`, gate `cpu_dvfs`): LK leaves the L
+  cluster at 1499.5 MHz and the CCI at 599.75 MHz on VPROC 800 mV; the 4.9
+  C62LY table needs 812.5 mV there. Raise only: VSRAM_PROC first (VPROC +
+  100 mV, 850..1120 mV), then VPROC, with the 4.9 settle time
+  (cpufreq_v1 mtk_cpufreq_platform.h:35-40, mtk_cpufreq_main.c:426-476). No
+  clock is changed. The gate allows exactly these two regulator writes.
+- Cameras (gate `i2c`): stock sets `ch_offset_default = <0x100>` on i2c2/3/4/6
+  and 4.9 i2c-mtk.c adds it to every access; without it every camera ID read
+  timed out. `ch-offset-i2c = <0x100>` plus `x652,boot-shadow-mode`, a source
+  repair in the vendor i2c-mt65xx that skips the direct SHADOW_REG_MODE (0x8c)
+  and SCP-channel writes 4.9 never makes at boot (4.9 sets shadow mode only on
+  resume, through ATF at 0xf8c).
+- Audio stage 2: after the tone, the Headset Jack switches and 1 s from
+  MultiMedia1_Capture with the stock `builtin_Mic_SingleMic` mixer path
+  (vendor audio_device.xml), printed as peak / mean |x| / DC per channel.
+- SD card detect (gate `sd_detect`): stock GPIO0 active high (cd_level 1)
+  instead of the donor GPIO1 active low.
+- Vibrator (gate `vibrator`): donor regulator-vibrator on the MT6357 VIBR LDO
+  at the stock 3.0 V (vib_vol 0x0b); one 200 ms buzz.
+- Fingerprint (`platform/drivers/fingerprint/x652-fp-probe.c`): Sunwave reset
+  and the first 4.9 identify transfer (a0 5f, "SunW" expected); normal world
+  only, no TEE.
+- Flash (`platform/drivers/flashlight/x652-flash-probe.c`, layer
+  `mt6765-x652-flashlight.dtsi`): AW3644 HWEN high, read registers 0x0c and
+  0x01, HWEN low; no chip register is written.
+- Connectivity stage 1b (`chipid_test`, gate `consys` stage 1b): once per boot
+  and only if CONN was off at boot, the 4.9 WMT power-on order with co-clock:
+  VCN18, VCN33_BT, GPIO113..121 to CONN (the 4.9 mode-register writes), VCN28
+  (HW mode off), CONNSYS CPU reset asserted, CONN MTCMOS with the 4.9
+  clk-mt6765-pg.c sequence and masks (not genpd: the donor table differs).
+  Reads the chip ID (expected 0x10020300), HW and FW version, then powers
+  everything off in the 4.9 order. Every poll is bounded to 10 ms. No firmware
+  or ROM patch; the CPU reset is never released. The WMT platform source is a
+  third-party MT6765 copy (kuroneko_r_mt6765), and the raw PMIC OP_EN writes
+  (0x1a5a, 0x1b1e) come from the stock wmt_drv.ko report, not from source; the
+  boot values are put back.
+
+Not in this build: the GPU driver (the only DDK 1.10@5130912 kernel source is
+the 4.9 one; a 6.12 port is about 26k lines of OS glue), the modem (LK loads no
+modem in recovery), the SCP sensor hub (accelerometer, light/proximity,
+magnetometer) and Android 16.

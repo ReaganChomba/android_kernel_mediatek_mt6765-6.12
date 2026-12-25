@@ -1740,7 +1740,18 @@ static void report_consys(void)
 	buf[n] = 0;
 	for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n"))
 		say("  consys: %s\n", line);
-	/* Stage 1b is never run from here: only by hand, echo 1 > CONSYS_DEV/chipid_test. */
+	/* Stage 1b runs from report(), last (report 4): see report_consys_chipid(). */
+}
+
+/* Stage 1b: once per boot; 4.9 CONN power-on to the chip-ID read, CPU reset held, all off again. */
+static void report_consys_chipid(void)
+{
+	char line[256];
+	int ret = put(CONSYS_DEV "/chipid_test", "1");
+
+	say("  consys: chipid_test: %s\n", ret ? strerror(-ret) : "ran");
+	say("  consys: chipid: %s\n", get(CONSYS_DEV "/chipid", line, sizeof(line)));
+	say("  consys: after: %s\n", get(CONSYS_DEV "/snapshot", line, sizeof(line)));
 }
 
 /*
@@ -1869,6 +1880,8 @@ static void report(void)
 				children[7] = start(audio_test);
 			}
 		}
+		if (n == 4)	/* last: it powers the CONN domain */
+			report_consys_chipid();
 		if (n > 2 && children[7] > 0) {
 			int status;
 

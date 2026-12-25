@@ -1043,14 +1043,22 @@ def gate_consys(merged, stock, stage="1a"):
     names = strings(new.get("pinctrl-names", b""))
     if names[:4] != STOCK_PINCTRL:
         failures.append("pinctrl-names %s do not start with the stock four" % names)
-    has_pd = "power-domains" in new
-    if stage == "1a" and has_pd:
-        failures.append("stage 1a: power-domains must be absent (genpd would power CONN at bind)")
+    # Both stages: x652-consys-probe switches CONN MTCMOS itself (4.9 clk-mt6765-pg.c order and
+    # masks); a genpd attached at bind would power CONN with the donor bus-protect table.
+    if "power-domains" in new:
+        failures.append("power-domains must be absent (genpd would power CONN at bind)")
     if stage == "1b":
-        if not has_pd:
-            failures.append("stage 1b: power-domains missing")
-        if names[4:6] != ["conn_if_on", "conn_if_off"]:
-            failures.append("stage 1b: conn_if_on/conn_if_off pinctrl states missing")
+        # chipid_test sets the GPIO113..121 mode through the pio "gpio" bank (4.9 mt6765.c:461-490);
+        # no pinctrl states: the board overlay fragment@12 rewrites pinctrl-names after the layer.
+        try:
+            _, pio = merged.label("pio")
+        except KeyError:
+            pio = {}
+        cells = u32s(pio.get("reg", b""))
+        regs = {n: tuple(cells[4 * i:4 * i + 4]) for i, n in enumerate(strings(pio.get("reg-names", b"")))}
+        if regs.get("gpio") != (0, 0x10005000, 0, 0x1000):
+            failures.append("stage 1b: pio reg \"gpio\" is %s, chipid_test needs 0x10005000/0x1000"
+                            % (regs.get("gpio"),))
     return {"passed": not failures, "failures": failures, "stage": stage,
             "reg_entries": len(nreg) // 4, "pinctrl_names": names}
 
@@ -1365,7 +1373,7 @@ def check(dm, out, cpp):
         "charger": gate_charger(merged),
         "gauge": gate_gauge(merged, stock),
         "cpu_dvfs": gate_cpu_dvfs(merged, stock),
-        "consys": gate_consys(merged, stock),
+        "consys": gate_consys(merged, stock, "1b"),
         "camera": gate_camera(merged),
         "audio": gate_audio(merged, stock),
         "i2c": gate_i2c(merged, stock),
