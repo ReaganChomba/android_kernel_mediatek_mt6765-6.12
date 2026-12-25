@@ -1704,6 +1704,54 @@
       "after": "/* X652: 6.12 .remove returns void; keep the vendor body, drop its int. */\nstatic void x652_mt_soc_snd_remove(struct platform_device *pdev)\n{\n\tmt_soc_snd_remove(pdev);\n}\n\nstatic struct platform_driver mt_audio_driver = {\n\t.driver = {\n\n\t\t\t.name = \"mtk-audio\",\n\t\t\t.owner = THIS_MODULE,\n#if IS_ENABLED(CONFIG_OF)\n\t\t\t.of_match_table = mt_audio_driver_dt_match,\n#endif\n\t\t},\n\t.probe = mt_soc_snd_probe,\n\t.remove = x652_mt_soc_snd_remove,\n",
       "reason": "Type the mt_soc_snd_remove remove callback as 6.12 expects; without this kCFI traps on unbind/cleanup and the DDK build fails with -Werror=incompatible-pointer-types.",
       "evidence": "ACK f9211ef4 include/linux/platform_device.h:252-255 (void remove), include/sound/soc-component.h:79 (void remove), :140-143 (copy takes struct iov_iter *); scripts/Makefile.extrawarn:95 -Werror=incompatible-pointer-types; resolved config CONFIG_CFI_CLANG=y, CFI_PERMISSIVE not set"
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/i2c/busses/i2c-mt65xx.c",
+      "source_text_sha256_lf": "e8ab343c51fb2cf3fb039ef06e6ccfc8e542753c884e4233162ef435c942c887",
+      "before": "\tbool ctrl_rs_stop;\n\tbool master_code_sended;\n",
+      "after": "\tbool ctrl_rs_stop;\n\tbool x652_boot_shadow;\n\tbool master_code_sended;\n",
+      "reason": "X652 multi-channel buses (stock 4.9 ch_offset_default = <0x100> on i2c2/3/4/6) run on the AP channel. At boot 4.9 i2c-mtk.c writes neither SHADOW_REG_MODE (only in mt_i2c_resume_noirq, through ATF at V2_OFFSET_MULTI_DMA 0xf8c, i2c-mtk.c:1896-1912) nor any SCP/CCU channel register; it writes I2C_MCU_INTR_EN on the AP channel (i2c-mtk.c:1064-1066). With the DT flag x652,boot-shadow-mode this driver keeps that boot state: it skips its direct OFFSET_MULTI_DMA (0x8c) write and its SCP-channel writes, and still writes MCU_INTR_EN on the AP channel. Without the flag nothing changes.",
+      "x652_reference_paths": [
+        "drivers/i2c/busses/i2c-mtk.c",
+        "drivers/i2c/busses/i2c-mtk.h",
+        "board/reference/mt6765-stock-reference.dts"
+      ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/i2c/busses/i2c-mt65xx.c",
+      "source_text_sha256_lf": "ed0cba55124bfe0a0795117da0aec58abf20edde84e0e17596f9f0335bcfd2c6",
+      "before": "\ti2c->ctrl_rs_stop = of_property_read_bool(np, \"mediatek,control-rs-stop\");\n",
+      "after": "\ti2c->ctrl_rs_stop = of_property_read_bool(np, \"mediatek,control-rs-stop\");\n\t/* X652: shadow mode and the SCP channel stay as the boot chain left them (4.9). */\n\ti2c->x652_boot_shadow = of_property_read_bool(np, \"x652,boot-shadow-mode\");\n",
+      "reason": "X652 multi-channel buses (stock 4.9 ch_offset_default = <0x100> on i2c2/3/4/6) run on the AP channel. At boot 4.9 i2c-mtk.c writes neither SHADOW_REG_MODE (only in mt_i2c_resume_noirq, through ATF at V2_OFFSET_MULTI_DMA 0xf8c, i2c-mtk.c:1896-1912) nor any SCP/CCU channel register; it writes I2C_MCU_INTR_EN on the AP channel (i2c-mtk.c:1064-1066). With the DT flag x652,boot-shadow-mode this driver keeps that boot state: it skips its direct OFFSET_MULTI_DMA (0x8c) write and its SCP-channel writes, and still writes MCU_INTR_EN on the AP channel. Without the flag nothing changes.",
+      "x652_reference_paths": [
+        "drivers/i2c/busses/i2c-mtk.c",
+        "drivers/i2c/busses/i2c-mtk.h",
+        "board/reference/mt6765-stock-reference.dts"
+      ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/i2c/busses/i2c-mt65xx.c",
+      "source_text_sha256_lf": "f08f0a7c4218b57498b7a9776c206f84db028b66e8b0c16a45f1548968d25c7f",
+      "before": "static void mtk_i2c_write_shadow(struct mtk_i2c *i2c, u32 val,\n\t\t\t\tenum I2C_REGS_OFFSET reg)\n{\n",
+      "after": "static void mtk_i2c_write_shadow(struct mtk_i2c *i2c, u32 val,\n\t\t\t\tenum I2C_REGS_OFFSET reg)\n{\n\tif (i2c->x652_boot_shadow && reg == OFFSET_MULTI_DMA)\n\t\treturn;\n",
+      "reason": "X652 multi-channel buses (stock 4.9 ch_offset_default = <0x100> on i2c2/3/4/6) run on the AP channel. At boot 4.9 i2c-mtk.c writes neither SHADOW_REG_MODE (only in mt_i2c_resume_noirq, through ATF at V2_OFFSET_MULTI_DMA 0xf8c, i2c-mtk.c:1896-1912) nor any SCP/CCU channel register; it writes I2C_MCU_INTR_EN on the AP channel (i2c-mtk.c:1064-1066). With the DT flag x652,boot-shadow-mode this driver keeps that boot state: it skips its direct OFFSET_MULTI_DMA (0x8c) write and its SCP-channel writes, and still writes MCU_INTR_EN on the AP channel. Without the flag nothing changes.",
+      "x652_reference_paths": [
+        "drivers/i2c/busses/i2c-mtk.c",
+        "drivers/i2c/busses/i2c-mtk.h",
+        "board/reference/mt6765-stock-reference.dts"
+      ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/i2c/busses/i2c-mt65xx.c",
+      "source_text_sha256_lf": "b18135018fd3bce8c406d44f0a63aad7194165ad75e0716992f7b2742115e9b7",
+      "before": "static void mtk_i2c_write_scp(struct mtk_i2c *i2c, u32 val,\n\t\t\t\tenum I2C_REGS_OFFSET reg)\n{\n",
+      "after": "static void mtk_i2c_write_scp(struct mtk_i2c *i2c, u32 val,\n\t\t\t\tenum I2C_REGS_OFFSET reg)\n{\n\tif (i2c->x652_boot_shadow)\n\t\treturn;\n",
+      "reason": "X652 multi-channel buses (stock 4.9 ch_offset_default = <0x100> on i2c2/3/4/6) run on the AP channel. At boot 4.9 i2c-mtk.c writes neither SHADOW_REG_MODE (only in mt_i2c_resume_noirq, through ATF at V2_OFFSET_MULTI_DMA 0xf8c, i2c-mtk.c:1896-1912) nor any SCP/CCU channel register; it writes I2C_MCU_INTR_EN on the AP channel (i2c-mtk.c:1064-1066). With the DT flag x652,boot-shadow-mode this driver keeps that boot state: it skips its direct OFFSET_MULTI_DMA (0x8c) write and its SCP-channel writes, and still writes MCU_INTR_EN on the AP channel. Without the flag nothing changes.",
+      "x652_reference_paths": [
+        "drivers/i2c/busses/i2c-mtk.c",
+        "drivers/i2c/busses/i2c-mtk.h",
+        "board/reference/mt6765-stock-reference.dts"
+      ]
     }
   ]
 }

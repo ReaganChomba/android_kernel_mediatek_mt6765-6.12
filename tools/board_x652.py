@@ -772,13 +772,20 @@ def gate_charger(merged):
     return {"passed": not failures, "failures": failures, "zone": zone, "trips": trips}
 
 
-def gate_i2c(merged):
-    """Bus numbers and speed as on 4.9, and the LCD bias chip on bus 5."""
+def gate_i2c(merged, stock):
+    """Bus numbers and speed as on 4.9, the 4.9 multi-channel offset, and the LCD bias chip on bus 5."""
     failures, buses = [], {}
     aliases = merged.nodes["/aliases"]
     for n in range(7):
         path, node = merged.label("i2c%d" % n)
         buses[n] = path
+        # 4.9 i2c-mtk.c adds ch_offset_default to every access; the 6.12 driver reads ch-offset-i2c.
+        want = u32s(stock.label("i2c%d" % n)[1].get("ch_offset_default", b""))
+        if u32s(node.get("ch-offset-i2c", b"")) != want:
+            failures.append("i2c%d ch-offset-i2c %s, stock ch_offset_default %s" % (
+                n, u32s(node.get("ch-offset-i2c", b"")), want))
+        if bool(want) != ("x652,boot-shadow-mode" in node):
+            failures.append("i2c%d x652,boot-shadow-mode must be set exactly on multi-channel buses" % n)
         if strings(aliases.get("i2c%d" % n, b"")) != [path]:
             failures.append("i2c%d is not bus %d" % (n, n))
         if u32s(node.get("clock-frequency", b"")) != [400000]:
@@ -1319,7 +1326,7 @@ def check(dm, out, cpp):
         "consys": gate_consys(merged, stock),
         "camera": gate_camera(merged),
         "audio": gate_audio(merged, stock),
-        "i2c": gate_i2c(merged),
+        "i2c": gate_i2c(merged, stock),
         "display": gate_display(merged),
         "panel_power": gate_panel_power(merged),
         "dsi_te_unconsumed": gate_dsi_te(dm, merged),

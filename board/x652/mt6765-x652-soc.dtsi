@@ -216,3 +216,31 @@
 		};
 	};
 };
+
+/*
+ * Multi-channel I2C (cameras on i2c2/i2c4/i2c6; i2c3 has no 6.12 client yet). Stock 4.9 sets
+ * ch_offset_default = <0x100> on these four buses (stock base DT), and i2c-mtk.c adds it to
+ * every register access: the kernel runs the AP channel. Without it every camera ID read timed
+ * out (run 20/21: CONTROL and TIMING read back 0). x652,boot-shadow-mode keeps the shadow mode
+ * and the SCP channel as the boot chain left them, as 4.9 does at boot (source repair in
+ * i2c-mt65xx.c). mediatek,hs_only is not carried over: 4.9 uses it only above 400 kHz.
+ */
+&i2c2 {
+	ch-offset-i2c = <0x100>;
+	x652,boot-shadow-mode;
+};
+
+&i2c3 {
+	ch-offset-i2c = <0x100>;
+	x652,boot-shadow-mode;
+};
+
+&i2c4 {
+	ch-offset-i2c = <0x100>;
+	x652,boot-shadow-mode;
+};
+
+&i2c6 {
+	ch-offset-i2c = <0x100>;
+	x652,boot-shadow-mode;
+};

@@ -827,16 +827,26 @@ class I2cTests(unittest.TestCase):
         import types
         u32 = lambda *v: struct.pack(">%dI" % len(v), *v)
 
-        def gate(div=1, speed=400000, bias_bus=5, address=0x3e, swap=False):
+        multi = (2, 3, 4, 6)    # stock ch_offset_default = <0x100>
+
+        def gate(div=1, speed=400000, bias_bus=5, address=0x3e, swap=False, offset=0x100, flag=True, extra=None):
             nodes = {"i2c%d" % n: ("/i2c@%d" % n, {"clock-div": u32(div), "clock-frequency": u32(speed)}) for n in range(7)}
+            for n in multi + ((extra,) if extra is not None else ()):
+                if offset:
+                    nodes["i2c%d" % n][1]["ch-offset-i2c"] = u32(offset)
+                if flag:
+                    nodes["i2c%d" % n][1]["x652,boot-shadow-mode"] = b""
             nodes["i2c_lcd_bias_mtk"] = ("/i2c@%d/bias" % bias_bus, {"reg": u32(address)})
             order = [1, 0, 2, 3, 4, 5, 6] if swap else range(7)
             aliases = {"i2c%d" % n: b"/i2c@%d\0" % m for n, m in enumerate(order)}
-            return board_x652.gate_i2c(types.SimpleNamespace(label=nodes.__getitem__, nodes={"/aliases": aliases}))
+            stock = {"i2c%d" % n: ("/s%d" % n, {"ch_offset_default": u32(0x100)} if n in multi else {}) for n in range(7)}
+            return board_x652.gate_i2c(types.SimpleNamespace(label=nodes.__getitem__, nodes={"/aliases": aliases}),
+                                       types.SimpleNamespace(label=stock.__getitem__))
 
         good = gate()
         self.assertTrue(good["passed"], good["failures"])
-        for change in ({"div": 5}, {"speed": 100000}, {"bias_bus": 4}, {"address": 0x3f}, {"swap": True}):
+        for change in ({"div": 5}, {"speed": 100000}, {"bias_bus": 4}, {"address": 0x3f}, {"swap": True},
+                       {"offset": 0}, {"offset": 0x200}, {"flag": False}, {"extra": 5}):
             self.assertFalse(gate(**change)["passed"], change)
 
 
