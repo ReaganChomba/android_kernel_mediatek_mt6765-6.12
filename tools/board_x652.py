@@ -916,7 +916,7 @@ CPU_DVFS_WRITES = re.compile(r"\b(regmap_write|regmap_update_bits|regmap_write_b
 
 def gate_cpu_dvfs(merged, stock):
     """Stage 1 only reads: the monitor points at the stock PLL/MCUCFG blocks, VPROC/VSRAM_PROC and
-    the 4.9 segment cells, its source writes nothing, and no CPU node can be scaled with donor OPPs."""
+    the 4.9 segment cells, its source writes only the raise-only VSRAM/VPROC pair, and no CPU node can be scaled with donor OPPs."""
     failures = []
     _, node = merged.label("cpu_dvfs_monitor")
 
@@ -939,7 +939,18 @@ def gate_cpu_dvfs(merged, stock):
     if dict(zip(strings(node.get("nvmem-cell-names", b"")), cells)) != {"segment": [0x78, 4], "ly": [0x210, 4]}:
         failures.append("segment cells %s" % cells)
     source = (SOURCE / "platform/drivers/cpufreq/x652-cpu-dvfs-monitor.c").read_text()
-    failures += ["monitor source calls %s" % w for w in sorted(set(CPU_DVFS_WRITES.findall(source)))]
+    # Stage 2: the only writes are the two raise-only regulator_set_voltage() calls in mon_raise().
+    raise_fn = re.search(r"\nstatic int mon_raise\(struct mon \*m\)\n\{\n(.*?)\n\}\n", source, re.S)
+    body = raise_fn.group(1) if raise_fn else ""
+    rest = source.replace(body, "") if body else source
+    failures += ["monitor source calls %s" % w for w in sorted(set(CPU_DVFS_WRITES.findall(rest)))]
+    calls = re.findall(r"regulator_set_voltage\(m->(vsram|vproc), (\w+), (\w+)\)", body)
+    if calls != [("vsram", "vsram", "X652_VSRAM_MAX_UV"), ("vproc", "need", "X652_VPROC_MAX_UV")]:
+        failures.append("mon_raise sets %s, not VSRAM then VPROC" % calls)
+    if "if (s.vproc >= (int)need)\n\t\treturn 0;" not in body:
+        failures.append("mon_raise has no raise-only guard")
+    if [w for w in CPU_DVFS_WRITES.findall(body) if w != "regulator_set_voltage"]:
+        failures.append("mon_raise writes more than the two voltages")
     for path, cpu in merged.children("/cpus").items():
         if path.startswith("cpu@") and any(k in cpu for k in ("clocks", "cpu-supply", "proc-supply")):
             failures.append("/cpus/%s can be scaled" % path)

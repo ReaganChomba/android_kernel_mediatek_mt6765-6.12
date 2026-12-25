@@ -296,15 +296,40 @@ static void hw_int(struct snd_pcm_hw_params *p, int n, unsigned int value)
 	i->integer = 1;
 }
 
-/* "CC-DD: id : name : playback N" line of the DL1 stream; -1 if absent. */
-static int dl1_pcm(int *card)
+/* Set an enumerated mixer control by item name (looked up, not assumed). */
+static int ctl_set(int fd, const char *name, const char *item)
+{
+	struct snd_ctl_elem_info info;
+	unsigned int i, items;
+
+	memset(&info, 0, sizeof(info));
+	info.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+	snprintf((char *)info.id.name, sizeof(info.id.name), "%s", name);
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info) || info.type != SNDRV_CTL_ELEM_TYPE_ENUMERATED) {
+		say("  audio: %s: %s\n", name, errno ? strerror(errno) : "not an enum");
+		return -1;
+	}
+	items = info.value.enumerated.items;
+	for (i = 0; i < items; i++) {
+		info.value.enumerated.item = i;
+		if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info))
+			break;
+		if (!strcmp(info.value.enumerated.name, item))
+			return ctl_enum(fd, name, i);
+	}
+	say("  audio: %s has no item %s\n", name, item);
+	return -1;
+}
+
+/* "CC-DD: id : name : playback N" line of a stream; -1 if absent. */
+static int find_pcm(int *card, const char *stream, const char *dir)
 {
 	char line[256];
 	int c, d, found = -1;
 	FILE *f = fopen("/proc/asound/pcm", "re");
 
 	while (f && fgets(line, sizeof(line), f))
-		if (strstr(line, "MultiMedia1_PLayback") && strstr(line, "playback") &&
+		if (strstr(line, stream) && strstr(line, dir) &&
 		    sscanf(line, "%d-%d:", &c, &d) == 2) {
 			*card = c;
 			found = d;
@@ -322,20 +347,137 @@ static int dl1_pcm(int *card)
 #define TONE_AMPLITUDE 1036.0
 
 static int open_class(const char *sys, const char *path, int flags);
+static int open_input(const char *name, const char *node, int flags);
+
+static int pcm_open(int card, int dev, char dir, int channels)
+{
+	struct snd_pcm_hw_params hw;
+	char path[64], sys[96];
+	int fd;
+
+	snprintf(sys, sizeof(sys), "/sys/class/sound/pcmC%dD%d%c/dev", card, dev, dir);
+	snprintf(path, sizeof(path), "/dev/snd/pcmC%dD%d%c", card, dev, dir);
+	fd = open_class(sys, path, O_RDWR | O_NONBLOCK);
+	if (fd < 0) {
+		say("  audio: open %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	hw_any(&hw);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S16_LE);
+	hw_mask(&hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, 16);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, 16 * channels);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_CHANNELS, channels);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_RATE, TONE_RATE);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 1024);
+	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIODS, 4);
+	if (ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) || ioctl(fd, SNDRV_PCM_IOCTL_PREPARE)) {
+		say("  audio: %s hw_params/prepare: %s\n", path, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+#define MIC_FRAMES TONE_RATE		/* 1 s */
+#define MIC_SKIP (TONE_RATE / 10)	/* the first 100 ms: ADC start-up */
+
+/*
+ * Stock vendor/etc/audio_device.xml "builtin_Mic_SingleMic" (AudioParamOptions.xml:
+ * one mic): MicSource1 ADC1, ADC_1 on, Preamp1/2 IN_ADC1; off: Preamp1/2 OPEN, ADC_1 off.
+ * Records 1 s from MultiMedia1_Capture (UL1) and prints level per channel.
+ */
+static void mic_test(int ctl)
+{
+	static int16_t buf[MIC_FRAMES * 2];
+	long got = 0, peak[2] = { 0, 0 }, sum[2] = { 0, 0 }, abs_sum[2] = { 0, 0 }, n;
+	int card = -1, dev = find_pcm(&card, "MultiMedia1_Capture", "capture"), pcm, c;
+	struct timespec t0, now;
+
+	if (dev < 0) {
+		say("  mic: no MultiMedia1_Capture PCM\n");
+		return;
+	}
+	pcm = pcm_open(card, dev, 'c', 2);
+	if (pcm < 0)
+		return;
+	if (ctl_set(ctl, "Audio_MicSource1_Setting", "ADC1") || ctl_set(ctl, "Audio_ADC_1_Switch", "On") ||
+	    ctl_set(ctl, "Audio_Preamp1_Switch", "IN_ADC1") || ctl_set(ctl, "Audio_Preamp2_Switch", "IN_ADC1"))
+		goto off;
+	if (ioctl(pcm, SNDRV_PCM_IOCTL_START)) {
+		say("  mic: start: %s\n", strerror(errno));
+		goto off;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	while (got < MIC_FRAMES) {
+		struct snd_xferi x = { .buf = buf + got * 2, .frames = MIC_FRAMES - got };
+		struct pollfd p = { .fd = pcm, .events = POLLIN };
+
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (now.tv_sec - t0.tv_sec > 3) {
+			say("  mic: read timed out at %ld frames\n", got);
+			break;
+		}
+		if (!ioctl(pcm, SNDRV_PCM_IOCTL_READI_FRAMES, &x))
+			got += x.result;
+		else if (errno == EAGAIN)
+			poll(&p, 1, 200);
+		else {
+			say("  mic: read at %ld frames: %s\n", got, strerror(errno));
+			break;
+		}
+	}
+	for (n = MIC_SKIP; n < got; n++)
+		for (c = 0; c < 2; c++) {
+			long v = buf[n * 2 + c];
+
+			sum[c] += v;
+			abs_sum[c] += v < 0 ? -v : v;
+			if ((v < 0 ? -v : v) > peak[c])
+				peak[c] = v < 0 ? -v : v;
+		}
+	n = got > MIC_SKIP ? got - MIC_SKIP : 1;
+	say("  mic: %ld frames; L peak %ld mean|x| %ld dc %ld; R peak %ld mean|x| %ld dc %ld\n", got,
+	    peak[0], abs_sum[0] / n, sum[0] / n, peak[1], abs_sum[1] / n, sum[1] / n);
+off:
+	/* Always: a partly applied path is undone too. */
+	ctl_set(ctl, "Audio_Preamp1_Switch", "OPEN");
+	ctl_set(ctl, "Audio_Preamp2_Switch", "OPEN");
+	ctl_set(ctl, "Audio_ADC_1_Switch", "Off");
+	ioctl(pcm, SNDRV_PCM_IOCTL_DROP);
+	close(pcm);
+}
+
+/* The machine driver's jack (snd_soc_card_jack_new "Headset Jack"): SW_HEADPHONE_INSERT, SW_MICROPHONE_INSERT. */
+static void jack_report(void)
+{
+	unsigned long sw[(SW_MAX + 1 + 8 * sizeof(long) - 1) / (8 * sizeof(long))];
+	int fd = open_input("mt-snd-card Headset Jack", "/dev/input/jack", O_RDONLY);
+
+	memset(sw, 0, sizeof(sw));
+	if (fd < 0 || ioctl(fd, EVIOCGSW(sizeof(sw)), sw) < 0) {
+		say("  audio: headset jack: %s\n", strerror(errno));
+	} else {
+		say("  audio: headset jack: headphone %d, microphone %d\n",
+		    !!(sw[0] & (1UL << SW_HEADPHONE_INSERT)), !!(sw[0] & (1UL << SW_MICROPHONE_INSERT)));
+	}
+	if (fd >= 0)
+		close(fd);
+}
 
 static void audio_test(void)
 {
 	static int16_t buf[(TONE_GAP * 2 + TONE_FRAMES) * 2];
-	struct snd_pcm_hw_params hw;
 	char path[64], sys[96];
 	double s0 = 0, s1 = 0.13052619222005157, k = 2 * 0.99144486137381038;	/* sin, 2cos of 2pi/48 */
 	int card = -1, dev = -1, ctl = -1, pcm = -1, i, tries, xruns = 0, amp = 0;
 	long total = sizeof(buf) / sizeof(buf[0]) / 2, written = 0;
 	struct timespec t0, now;
 
-	alarm(20);
+	alarm(25);
 	audio_load();
-	for (tries = 0; tries < 50 && (dev = dl1_pcm(&card)) < 0; tries++)
+	for (tries = 0; tries < 50 && (dev = find_pcm(&card, "MultiMedia1_PLayback", "playback")) < 0; tries++)
 		usleep(100000);
 	if (dev < 0) {
 		say("  audio: no MultiMedia1_PLayback PCM after 5 s\n");
@@ -363,27 +505,13 @@ static void audio_test(void)
 	snprintf(sys, sizeof(sys), "/sys/class/sound/controlC%d/dev", card);
 	snprintf(path, sizeof(path), "/dev/snd/controlC%d", card);
 	ctl = open_class(sys, path, O_RDWR);
-	snprintf(sys, sizeof(sys), "/sys/class/sound/pcmC%dD%dp/dev", card, dev);
-	snprintf(path, sizeof(path), "/dev/snd/pcmC%dD%dp", card, dev);
-	pcm = open_class(sys, path, O_RDWR | O_NONBLOCK);
-	if (ctl < 0 || pcm < 0) {
-		say("  audio: open control %d pcm %d: %s\n", ctl, pcm, strerror(errno));
+	if (ctl < 0) {
+		say("  audio: open %s: %s\n", path, strerror(errno));
 		goto out;
 	}
-	hw_any(&hw);
-	hw_mask(&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-	hw_mask(&hw, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S16_LE);
-	hw_mask(&hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
-	hw_int(&hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, 16);
-	hw_int(&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, 32);
-	hw_int(&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2);
-	hw_int(&hw, SNDRV_PCM_HW_PARAM_RATE, TONE_RATE);
-	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 1024);
-	hw_int(&hw, SNDRV_PCM_HW_PARAM_PERIODS, 4);
-	if (ioctl(pcm, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) || ioctl(pcm, SNDRV_PCM_IOCTL_PREPARE)) {
-		say("  audio: hw_params/prepare: %s\n", strerror(errno));
+	pcm = pcm_open(card, dev, 'p', 2);
+	if (pcm < 0)
 		goto out;
-	}
 	if (ctl_enum(ctl, "Lineout_PGAL_GAIN", 18) || ctl_enum(ctl, "Lineout_PGAR_GAIN", 18) ||
 	    ctl_enum(ctl, "Speaker_Amp_Switch", 1))
 		goto off;
@@ -427,6 +555,10 @@ off:
 	ctl_enum(ctl, "Lineout_PGAL_GAIN", 19);
 	ctl_enum(ctl, "Lineout_PGAR_GAIN", 19);
 	ioctl(pcm, SNDRV_PCM_IOCTL_DROP);
+	close(pcm);
+	pcm = -1;
+	jack_report();
+	mic_test(ctl);
 out:
 	if (pcm >= 0)
 		close(pcm);
@@ -1671,6 +1803,9 @@ static void report(void)
 		if (n == 1) {
 			dump("/proc/interrupts", NULL);	/* once: the log buffer is small */
 			report_consys();
+			/* Raise-only: VSRAM then VPROC to the 4.9 voltage for LK's clocks. */
+			say("  cpu dvfs: raise to the 4.9 voltage: %d\n",
+			    put("/sys/bus/platform/devices/cpu-dvfs-monitor/raise", "1"));
 		}
 		if (n == 2) {
 			report_camera();	/* after the first report is out */

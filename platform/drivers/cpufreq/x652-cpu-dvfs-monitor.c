@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * X652 stage-1 CPU DVFS monitor: READ-ONLY.
+ * X652 CPU DVFS monitor.
  *
  * 6.12 has no CPU frequency driver for this SoC, so the CPUs run at whatever the boot
- * chain left. This module only reports that state and checks it against the voltages
- * the working 4.9 kernel used for the same frequency (C62LY table, see the header). It
- * writes no register, sets no voltage and enables or disables nothing.
+ * chain left. This module reports that state and checks it against the voltages the
+ * working 4.9 kernel used for the same frequency (C62LY table, see the header). It
+ * writes no register and changes no clock. Stage 2: writing 1 to "raise" brings
+ * VSRAM_PROC and then VPROC up to the 4.9 voltage for the clocks found (LK leaves
+ * 1.5 GHz on 800 mV, where 4.9 needs 812.5 mV). It only ever raises, through the
+ * MT6357 regulator driver, with the 4.9 order, limits and settle time (mon_raise()).
  *
  * Sources (X652 4.9 root of truth, drivers/misc/mediatek/base/power/cpufreq_v1/):
  *   PLL CON1 0x210/0x220/0x230, CKDIV1 0x7a4/0x7a0/0x7c0: mach/mt6765/mtk_cpufreq_platform.c:39-45
@@ -16,9 +19,11 @@
  *   VPROC/VSRAM_PROC read through the MT6357 regulator driver (get_voltage_sel reads the
  *   DA_ "actual" select register, mt6357-regulator.c:430-445).
  */
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -50,6 +55,19 @@ struct mon {
 	int level;
 	struct snap boot;
 };
+
+/*
+ * 4.9 buck rules, drivers/misc/mediatek/base/power/cpufreq_v1/src/mach/mt6765/
+ * mtk_cpufreq_platform.h:35-40 (in 10 uV there): VSRAM = VPROC + 100 mV, VSRAM within
+ * 850..1120 mV, VPROC at most 1120 mV, VSRAM - VPROC at most 350 mV.
+ */
+#define X652_VSRAM_DIFF_UV	100000U	/* NORMAL_DIFF_VRSAM_VPROC */
+#define X652_VSRAM_MIN_UV	850000U	/* MIN_VSRAM_VOLT */
+#define X652_VSRAM_MAX_UV	1120000U	/* MAX_VSRAM_VOLT */
+#define X652_VPROC_MAX_UV	1120000U	/* MAX_VPROC_VOLT */
+#define X652_MAX_DIFF_UV	350000U	/* MAX_DIFF_VSRAM_VPROC */
+
+static DEFINE_MUTEX(mon_lock);
 
 static void mon_read(struct mon *m, struct snap *s)
 {
@@ -93,6 +111,86 @@ static ssize_t mon_format(struct mon *m, const struct snap *s, char *buf, size_t
 	return n;
 }
 
+/* Highest 4.9 voltage any cluster needs at its current clock; 0 if one is above the table. */
+static unsigned int mon_need(const struct snap *s)
+{
+	unsigned int need = 0, uv;
+	int i;
+
+	for (i = 0; i < NR; i++) {
+		uv = x652_opp_min_uv(tables[i], x652_cpu_khz(s->con1[i], s->ckdiv1[i]));
+		if (!uv)
+			return 0;
+		need = max(need, uv);
+	}
+	return need;
+}
+
+/* 4.9 mt6357_vproc/vsram_settletime(), mtk_cpufreq_platform.c:47-49, 117-157:
+ * 8.33 mV/us up, plus PMIC_CMD_DELAY_TIME 5 us. */
+static unsigned int mon_settle_us(int old_uv, int new_uv)
+{
+	return new_uv > old_uv ? DIV_ROUND_UP(new_uv - old_uv, 8330) + 5 : 5;
+}
+
+/*
+ * Raise only. 4.9 _cpufreq_set_locked_volt() "UP" path, mtk_cpufreq_main.c:426-476:
+ * VSRAM first (target VPROC + 100 mV, clamped), then VPROC, then the settle time.
+ * One step is enough while VSRAM - VPROC stays within 350 mV.
+ */
+static int mon_raise(struct mon *m)
+{
+	unsigned int need, vsram;
+	struct snap s;
+	int ret;
+
+	mon_read(m, &s);
+	need = mon_need(&s);
+	if (m->level != X652_CPU_LEVEL || !m->vproc || !m->vsram || s.vproc <= 0 || s.vsram <= 0)
+		return -ENODEV;
+	if (!need || need > X652_VPROC_MAX_UV)
+		return -ERANGE;
+	if (s.vproc >= (int)need)
+		return 0;
+	vsram = clamp(need + X652_VSRAM_DIFF_UV, X652_VSRAM_MIN_UV, X652_VSRAM_MAX_UV);
+	if (vsram < (unsigned int)s.vsram)
+		vsram = s.vsram;
+	if (vsram - need > X652_MAX_DIFF_UV)
+		return -ERANGE;
+	if (vsram > (unsigned int)s.vsram) {
+		ret = regulator_set_voltage(m->vsram, vsram, X652_VSRAM_MAX_UV);
+		if (ret)
+			return ret;
+	}
+	ret = regulator_set_voltage(m->vproc, need, X652_VPROC_MAX_UV);
+	udelay(max(mon_settle_us(s.vproc, need), mon_settle_us(s.vsram, vsram)));
+	return ret;
+}
+
+static ssize_t raise_store(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
+{
+	struct mon *m = dev_get_drvdata(dev);
+	struct snap s;
+	char *line;
+	int ret;
+
+	if (!sysfs_streq(buf, "1"))
+		return -EINVAL;
+	mutex_lock(&mon_lock);
+	ret = mon_raise(m);
+	mutex_unlock(&mon_lock);
+	line = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (line) {
+		mon_read(m, &s);
+		mon_format(m, &s, line, PAGE_SIZE);
+		dev_info(dev, "raise %d: %s", ret, line);
+		kfree(line);
+	}
+	return ret ?: count;
+}
+static DEVICE_ATTR_WO(raise);
+
 static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct mon *m = dev_get_drvdata(dev);
@@ -103,7 +201,7 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr, cha
 }
 static DEVICE_ATTR_RO(state);
 
-static struct attribute *mon_attrs[] = { &dev_attr_state.attr, NULL };
+static struct attribute *mon_attrs[] = { &dev_attr_state.attr, &dev_attr_raise.attr, NULL };
 ATTRIBUTE_GROUPS(mon);
 
 static int mon_cell(struct device *dev, const char *name, u32 *val)
@@ -169,7 +267,7 @@ static int mon_probe(struct platform_device *pdev)
 	ret = devm_add_action_or_reset(dev, mon_unmap, (void __force *)m->mcucfg);
 	if (ret)
 		return ret;
-	/* Consumer handles only for regulator_get_voltage(); never enabled or set. */
+	/* Consumer handles: read, and raised only by mon_raise(); never enabled or disabled. */
 	m->vproc = devm_regulator_get_optional(dev, "vproc");
 	m->vsram = devm_regulator_get_optional(dev, "vsram-proc");
 	if (IS_ERR(m->vproc) || IS_ERR(m->vsram)) {
@@ -209,5 +307,5 @@ static struct platform_driver mon_driver = {
 };
 module_platform_driver(mon_driver);
 
-MODULE_DESCRIPTION("X652 read-only CPU clock and voltage report");
+MODULE_DESCRIPTION("X652 CPU clock and voltage report, raise to the 4.9 voltage");
 MODULE_LICENSE("GPL");
