@@ -137,6 +137,42 @@ static ssize_t x652_gauge_show(struct device *dev, struct device_attribute *attr
 }
 static DEVICE_ATTR_RO(x652_gauge);
 
+static int gauge_psy_get(struct power_supply *psy, enum power_supply_property prop,
+			 union power_supply_propval *val)
+{
+	struct x652_gauge *g = power_supply_get_drvdata(psy);
+	struct gauge_reading r;
+	int ret = gauge_read(g, &r);
+
+	if (ret)
+		return ret;
+	if (!r.have_mv || r.soc < 0)
+		return -ENODATA;
+	switch (prop) {
+	case POWER_SUPPLY_PROP_CAPACITY:
+		val->intval = clamp((r.soc + 50) / 100, 0, 100);
+		return 0;
+	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
+		val->intval = r.ocv * 100;	/* 0.1 mV -> uV */
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+static const enum power_supply_property gauge_props[] = {
+	POWER_SUPPLY_PROP_CAPACITY, POWER_SUPPLY_PROP_VOLTAGE_OCV,
+};
+
+static const struct power_supply_desc gauge_desc = {
+	.name = "x652-gauge",
+	.type = POWER_SUPPLY_TYPE_UNKNOWN,	/* healthd skips it; "battery" is the charger's */
+	.properties = gauge_props,
+	.num_properties = ARRAY_SIZE(gauge_props),
+	.get_property = gauge_psy_get,
+	.no_thermal = true,
+};
+
 static int read_tables(struct x652_gauge *g, struct device_node *np)
 {
 	struct x652_fg_cust *c = &g->cust;
@@ -218,42 +254,6 @@ static int x652_gauge_probe(struct platform_device *pdev)
 	}
 	return 0;
 }
-
-static int gauge_psy_get(struct power_supply *psy, enum power_supply_property prop,
-			 union power_supply_propval *val)
-{
-	struct x652_gauge *g = power_supply_get_drvdata(psy);
-	struct gauge_reading r;
-	int ret = gauge_read(g, &r);
-
-	if (ret)
-		return ret;
-	if (!r.have_mv || r.soc < 0)
-		return -ENODATA;
-	switch (prop) {
-	case POWER_SUPPLY_PROP_CAPACITY:
-		val->intval = clamp((r.soc + 50) / 100, 0, 100);
-		return 0;
-	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
-		val->intval = r.ocv * 100;	/* 0.1 mV -> uV */
-		return 0;
-	default:
-		return -EINVAL;
-	}
-}
-
-static const enum power_supply_property gauge_props[] = {
-	POWER_SUPPLY_PROP_CAPACITY, POWER_SUPPLY_PROP_VOLTAGE_OCV,
-};
-
-static const struct power_supply_desc gauge_desc = {
-	.name = "x652-gauge",
-	.type = POWER_SUPPLY_TYPE_UNKNOWN,	/* healthd skips it; "battery" is the charger's */
-	.properties = gauge_props,
-	.num_properties = ARRAY_SIZE(gauge_props),
-	.get_property = gauge_psy_get,
-	.no_thermal = true,
-};
 
 static struct attribute *x652_gauge_attrs[] = { &dev_attr_x652_gauge.attr, NULL };
 ATTRIBUTE_GROUPS(x652_gauge);	/* created after probe succeeds */
