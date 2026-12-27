@@ -75,6 +75,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "kernel_compatibility.h"
 #endif
 
+/*
+ * X652 6.12: the stock MT6765 build defines CACHEFLUSH_NO_KMRBF_USING_UMVA
+ * (config_kernel_user_mt6765.h), which compiles out CacheOpValidateVAOffset's
+ * user-VA path (access_ok(VERIFY_READ, ..), mmap_sem, find_vma and a manual
+ * pgd/p4d/pud/pmd/pte walk). That path is not ported to 6.12 (access_ok lost
+ * VERIFY_* in 5.0, mmap_sem became mmap_lock in 5.8, pte_offset_map needs a
+ * matching pte_unmap), so refuse to build it.
+ */
+#if defined(LINUX) && !defined(CACHEFLUSH_NO_KMRBF_USING_UMVA) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+#error "X652 6.12: the cache_km.c user-VA cache maintenance path is not ported; define CACHEFLUSH_NO_KMRBF_USING_UMVA"
+#endif
+
 /* Top-level file-local build definitions */
 #if defined(PVRSRV_ENABLE_CACHEOP_STATS) && defined(LINUX)
 #define CACHEOP_DEBUG

@@ -54,6 +54,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/slab.h>
 #include <linux/dma-buf.h>
 #include <linux/scatterlist.h>
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+#include <linux/iosys-map.h>
+#endif
+#include <linux/module.h>
 
 #include "img_types.h"
 #include "pvr_debug.h"
@@ -78,6 +82,81 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "kernel_compatibility.h"
 
 /*
+ * X652 6.12 dma-buf notes (pinned ACK f9211ef4):
+ *  - the importer API is exported in the DMA_BUF symbol namespace
+ *    (EXPORT_SYMBOL_NS_GPL(..., DMA_BUF), drivers/dma-buf/dma-buf.c:1415-2383),
+ *    so the module must import it (MODULE_IMPORT_NS, include/linux/module.h:302).
+ *  - dma_buf_map_attachment/unmap_attachment/vmap/vunmap assert that the
+ *    caller holds dmabuf->resv (dma-buf.c:1833, 1936, 2291); this file never
+ *    holds it, so it uses the *_unlocked variants (dma-buf.h:786-797).
+ *  - dma_buf_kmap/kunmap are gone (5.6); the zero/poison loops map the whole
+ *    buffer once with dma_buf_vmap_unlocked instead of page by page.
+ *  - dma_buf_vmap fills a struct iosys_map (include/linux/iosys-map.h:109-115);
+ *    I/O memory mappings are refused because the DDK expects a plain pointer.
+ *  - dma_buf_ops lost map/map_atomic (kmap) and .attach lost the device
+ *    argument (dma-buf.h:78); dma_buf_export still needs map_dma_buf,
+ *    unmap_dma_buf and release (dma-buf.c:1336-1340).
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0))
+MODULE_IMPORT_NS(DMA_BUF);
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+#define pvr_dma_buf_map_attachment(a, d) dma_buf_map_attachment_unlocked(a, d)
+#define pvr_dma_buf_unmap_attachment(a, t, d) dma_buf_unmap_attachment_unlocked(a, t, d)
+#else
+#define pvr_dma_buf_map_attachment(a, d) dma_buf_map_attachment(a, d)
+#define pvr_dma_buf_unmap_attachment(a, t, d) dma_buf_unmap_attachment(a, t, d)
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 18, 0))
+#error "X652: dma_buf_vmap with struct dma_buf_map (5.11-5.17) is not handled; only 4.9 and >= 5.18 are"
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+/* X652 6.12: whole-buffer kernel mapping; NULL on failure or I/O memory */
+static void *pvr_dma_buf_vmap(struct dma_buf *psDmaBuf)
+{
+	struct iosys_map sMap;
+	int err;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+	err = dma_buf_vmap_unlocked(psDmaBuf, &sMap);
+#else
+	err = dma_buf_vmap(psDmaBuf, &sMap);
+#endif
+	if (err)
+	{
+		return NULL;
+	}
+	if (sMap.is_iomem)
+	{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+		dma_buf_vunmap_unlocked(psDmaBuf, &sMap);
+#else
+		dma_buf_vunmap(psDmaBuf, &sMap);
+#endif
+		return NULL;
+	}
+	return sMap.vaddr;
+}
+
+static void pvr_dma_buf_vunmap(struct dma_buf *psDmaBuf, void *pvKernAddr)
+{
+	struct iosys_map sMap = IOSYS_MAP_INIT_VADDR(pvKernAddr);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+	dma_buf_vunmap_unlocked(psDmaBuf, &sMap);
+#else
+	dma_buf_vunmap(psDmaBuf, &sMap);
+#endif
+}
+#else
+#define pvr_dma_buf_vmap(b) dma_buf_vmap(b)
+#define pvr_dma_buf_vunmap(b, a) dma_buf_vunmap(b, a)
+#endif
+
+/*
  * dma_buf_ops
  *
  * These are all returning errors if used.
@@ -85,8 +164,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * and using our dmabuf.
  */
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
+static int PVRDmaBufOpsAttach(struct dma_buf *psDmaBuf,
+                           struct dma_buf_attachment *psAttachment)
+#else
 static int PVRDmaBufOpsAttach(struct dma_buf *psDmaBuf, struct device *psDev,
                            struct dma_buf_attachment *psAttachment)
+#endif
 {
 	return -ENOSYS;
 }
@@ -111,10 +195,12 @@ static void PVRDmaBufOpsRelease(struct dma_buf *psDmaBuf)
 	PMRUnrefPMR(psPMR);
 }
 
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0))
 static void *PVRDmaBufOpsKMap(struct dma_buf *psDmaBuf, unsigned long uiPageNum)
 {
 	return ERR_PTR(-ENOSYS);
 }
+#endif
 
 static int PVRDmaBufOpsMMap(struct dma_buf *psDmaBuf, struct vm_area_struct *psVMA)
 {
@@ -127,7 +213,9 @@ static const struct dma_buf_ops sPVRDmaBufOps =
 	.map_dma_buf   = PVRDmaBufOpsMap,
 	.unmap_dma_buf = PVRDmaBufOpsUnmap,
 	.release       = PVRDmaBufOpsRelease,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+	/* X652 6.12: no kmap ops any more; vmap is left unset (fails, as kmap did) */
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0))
 	.map_atomic    = PVRDmaBufOpsKMap,
 	.map           = PVRDmaBufOpsKMap,
 #else
@@ -232,13 +320,16 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 	if (!psSgTable)
 		goto exit;
 
-	dma_buf_unmap_attachment(psAttachment, psSgTable, DMA_BIDIRECTIONAL);
+	pvr_dma_buf_unmap_attachment(psAttachment, psSgTable, DMA_BIDIRECTIONAL);
 
 
 	if (psPrivData->bPoisonOnFree)
 	{
 		void *pvKernAddr;
-		int i, err;
+		int err;
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0))
+		int i;
+#endif
 
 		err = dma_buf_begin_cpu_access(psDmaBuf, DMA_FROM_DEVICE);
 		if (err)
@@ -250,6 +341,22 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 			goto exit;
 		}
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+		/* X652 6.12: one whole-buffer vmap instead of per-page dma_buf_kmap */
+		pvKernAddr = pvr_dma_buf_vmap(psDmaBuf);
+		if (!pvKernAddr)
+		{
+			PVR_DPF((PVR_DBG_ERROR,
+					 "%s: Failed to poison allocation before free (no vmap)",
+					 __func__));
+			PVR_ASSERT(IMG_FALSE);
+			goto exit_end_access;
+		}
+
+		memset(pvKernAddr, PVRSRV_POISON_ON_FREE_VALUE, psDmaBuf->size);
+
+		pvr_dma_buf_vunmap(psDmaBuf, pvKernAddr);
+#else
 		for (i = 0; i < psDmaBuf->size / PAGE_SIZE; i++)
 		{
 			pvKernAddr = dma_buf_kmap(psDmaBuf, i);
@@ -266,6 +373,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 
 			dma_buf_kunmap(psDmaBuf, i, pvKernAddr);
 		}
+#endif
 
 exit_end_access:
 		do {
@@ -366,7 +474,7 @@ PMRAcquireKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 		goto fail;
 	}
 
-	pvKernAddr = dma_buf_vmap(psDmaBuf);
+	pvKernAddr = pvr_dma_buf_vmap(psDmaBuf);
 	if (IS_ERR_OR_NULL(pvKernAddr))
 	{
 		eError = PVRSRV_ERROR_PMR_NO_KERNEL_MAPPING;
@@ -396,7 +504,7 @@ static void PMRReleaseKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 	void *pvKernAddr = hHandle;
 	int err;
 
-	dma_buf_vunmap(psDmaBuf, pvKernAddr);
+	pvr_dma_buf_vunmap(psDmaBuf, pvKernAddr);
 
 	do {
 		err = dma_buf_end_cpu_access(psDmaBuf, DMA_BIDIRECTIONAL);
@@ -517,7 +625,10 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 	if (bZeroOnAlloc || bPoisonOnAlloc)
 	{
 		void *pvKernAddr;
-		int i, err;
+		int err;
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0))
+		int i;
+#endif
 
 		err = dma_buf_begin_cpu_access(psDmaBuf, DMA_FROM_DEVICE);
 		if (err)
@@ -526,6 +637,28 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			goto errFreePhysAddr;
 		}
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+		/* X652 6.12: one whole-buffer vmap instead of per-page dma_buf_kmap */
+		pvKernAddr = pvr_dma_buf_vmap(psDmaBuf);
+		if (!pvKernAddr)
+		{
+			PVR_DPF((PVR_DBG_ERROR,
+					 "%s: Failed to map buffer for %s (no vmap)",
+					 __func__, bZeroOnAlloc ? "zeroing" : "poisoning"));
+			eError = PVRSRV_ERROR_PMR_NO_KERNEL_MAPPING;
+
+			do {
+				err = dma_buf_end_cpu_access(psDmaBuf, DMA_TO_DEVICE);
+			} while (err == -EAGAIN || err == -EINTR);
+
+			goto errFreePhysAddr;
+		}
+
+		memset(pvKernAddr, bZeroOnAlloc ? 0 : PVRSRV_POISON_ON_ALLOC_VALUE,
+		       psDmaBuf->size);
+
+		pvr_dma_buf_vunmap(psDmaBuf, pvKernAddr);
+#else
 		for (i = 0; i < psDmaBuf->size / PAGE_SIZE; i++)
 		{
 			pvKernAddr = dma_buf_kmap(psDmaBuf, i);
@@ -555,13 +688,14 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 
 			dma_buf_kunmap(psDmaBuf, i, pvKernAddr);
 		}
+#endif
 
 		do {
 			err = dma_buf_end_cpu_access(psDmaBuf, DMA_TO_DEVICE);
 		} while (err == -EAGAIN || err == -EINTR);
 	}
 
-	table = dma_buf_map_attachment(psAttachment, DMA_BIDIRECTIONAL);
+	table = pvr_dma_buf_map_attachment(psAttachment, DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(table))
 	{
 		eError = PVRSRV_ERROR_INVALID_PARAMS;
@@ -694,7 +828,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 	return PVRSRV_OK;
 
 errUnmap:
-	dma_buf_unmap_attachment(psAttachment, table, DMA_BIDIRECTIONAL);
+	pvr_dma_buf_unmap_attachment(psAttachment, table, DMA_BIDIRECTIONAL);
 errFreePhysAddr:
 	OSFreeMem(psPrivData->pasDevPhysAddr);
 errFreePrivData:

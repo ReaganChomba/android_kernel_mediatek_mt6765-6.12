@@ -110,6 +110,25 @@ static IMG_UINT32 g_uiMaxOrder;
 #define PVR_LINUX_PHYSMEM_MAX_KMAP_PAGES 1024 /* 4 MB */
 
 /*
+ * X652 6.12: since 5.8 vm_map_ram() takes no pgprot and always maps
+ * PAGE_KERNEL (include/linux/vmalloc.h:137). The 64-bit 4.9 paths used it
+ * with uncached/write-combine protections, so on 6.12 they use vmap() with
+ * the same pgprot instead (vmalloc.h:202, mm/vmalloc.c:3463-3503, exported).
+ * VM_MAP is the vmap area flag (vmalloc.h:25); the 4.9 code passed VM_READ /
+ * VM_WRITE, which are VMA flags, not vm_struct flags.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+#define PVR_OSMEM_VMAP_PROT(pages, count, prot) vmap(pages, count, VM_MAP, prot)
+#define PVR_OSMEM_VUNMAP_PROT(addr, count) vunmap(addr)
+#elif !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#define PVR_OSMEM_VMAP_PROT(pages, count, prot) vmap(pages, count, VM_READ | VM_WRITE, prot)
+#define PVR_OSMEM_VUNMAP_PROT(addr, count) vunmap(addr)
+#else
+#define PVR_OSMEM_VMAP_PROT(pages, count, prot) vm_map_ram(pages, count, -1, prot)
+#define PVR_OSMEM_VUNMAP_PROT(addr, count) vm_unmap_ram(addr, count)
+#endif
+
+/*
 	These are used to get/set/mask lower-order bits in a dma_addr_t
 	to provide side-band information associated with that address.
 	These includes whether the address was obtained via alloc_page
@@ -422,7 +441,19 @@ _GetPoolListHead(IMG_UINT32 ui32CPUCacheFlags,
 	return IMG_TRUE;
 }
 
+/*
+ * X652 6.12: since 6.7 shrinkers are allocated by the core
+ * (shrinker_alloc/shrinker_register/shrinker_free, include/linux/shrinker.h:136-138,
+ * mm/shrinker.c:698-831, EXPORT_SYMBOL_GPL); register_shrinker() of a static
+ * struct shrinker is gone.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0))
+static struct shrinker *g_psShrinker;
+#define PVR_SHRINKER_PTR g_psShrinker
+#else
 static struct shrinker g_sShrinker;
+#define PVR_SHRINKER_PTR (&g_sShrinker)
+#endif
 
 /* Returning the number of pages that still reside in the page pool. */
 static unsigned long
@@ -438,7 +469,7 @@ _CountObjectsInPagePool(struct shrinker *psShrinker, struct shrink_control *psSh
 {
 	int remain;
 
-	PVR_ASSERT(psShrinker == &g_sShrinker);
+	PVR_ASSERT(psShrinker == PVR_SHRINKER_PTR);
 	(void)psShrinker;
 	(void)psShrinkControl;
 
@@ -460,7 +491,7 @@ _ScanObjectsInPagePool(struct shrinker *psShrinker, struct shrink_control *psShr
 	LinuxUnpinEntry *psUnpinEntry, *psTempUnpinEntry;
 	IMG_UINT32 uiPagesFreed;
 
-	PVR_ASSERT(psShrinker == &g_sShrinker);
+	PVR_ASSERT(psShrinker == PVR_SHRINKER_PTR);
 	(void)psShrinker;
 
 	/* In order to avoid possible deadlock use mutex_trylock in place of mutex_lock */
@@ -565,7 +596,7 @@ static struct shrinker g_sShrinker =
 	.shrink = _ShrinkPagePool,
 	.seeks = DEFAULT_SEEKS
 };
-#else
+#elif (LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0))
 static struct shrinker g_sShrinker =
 {
 	.count_objects = _CountObjectsInPagePool,
@@ -584,7 +615,23 @@ void LinuxInitPhysmem(void)
 	if (g_psLinuxPagePoolCache)
 	{
 		/* Only create the shrinker if we created the cache OK */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0))
+		g_psShrinker = shrinker_alloc(0, "pvr-pp");
+		if (g_psShrinker)
+		{
+			g_psShrinker->count_objects = _CountObjectsInPagePool;
+			g_psShrinker->scan_objects = _ScanObjectsInPagePool;
+			g_psShrinker->seeks = DEFAULT_SEEKS;
+			shrinker_register(g_psShrinker);
+		}
+		else
+		{
+			PVR_DPF((PVR_DBG_WARNING, "%s: shrinker_alloc failed, page pool is not shrinkable",
+					 __func__));
+		}
+#else
 		register_shrinker(&g_sShrinker);
+#endif
 	}
 	_PagePoolUnlock();
 
@@ -615,7 +662,12 @@ void LinuxDeinitPhysmem(void)
 	/* Free the page cache */
 	kmem_cache_destroy(g_psLinuxPagePoolCache);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0))
+	shrinker_free(g_psShrinker);	/* NULL is allowed (mm/shrinker.c:789) */
+	g_psShrinker = NULL;
+#else
 	unregister_shrinker(&g_sShrinker);
+#endif
 	_PagePoolUnlock();
 
 	kmem_cache_destroy(g_psLinuxPageArray);
@@ -944,11 +996,7 @@ _ZeroPageArray(IMG_UINT32 uiNumToClean,
 		                        uiMaxPagesToMap :
 		                        uiNumToClean;
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
-		pvAddr = vmap(ppsCleanArray, uiToClean, VM_WRITE, pgprot);
-#else
-		pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1, pgprot);
-#endif
+		pvAddr = PVR_OSMEM_VMAP_PROT(ppsCleanArray, uiToClean, pgprot);
 		if (!pvAddr)
 		{
 			if (uiMaxPagesToMap <= 1)
@@ -969,11 +1017,7 @@ _ZeroPageArray(IMG_UINT32 uiNumToClean,
 
 		OSDeviceMemSet(pvAddr, 0, PAGE_SIZE * uiToClean);
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
-		vunmap(pvAddr);
-#else
-		vm_unmap_ram(pvAddr, uiToClean);
-#endif
+		PVR_OSMEM_VUNMAP_PROT(pvAddr, uiToClean);
 
 		ppsCleanArray = &(ppsCleanArray[uiToClean]);
 		uiNumToClean -= uiToClean;
@@ -1485,7 +1529,13 @@ _ApplyCacheMaintenance(PVRSRV_DEVICE_NODE *psDevNode,
 				IMG_CPU_PHYADDR sUnused =
 					{ IMG_CAST_TO_CPUPHYADDR_UINT(0xCAFEF00DDEADBEEFULL) };
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+				/* X652 6.12: vm_map_ram has no pgprot; it maps PAGE_KERNEL, as requested here */
+				(void) pgprot;
+				pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1);
+#else
 				pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1, pgprot);
+#endif
 				if (!pvAddr)
 				{
 					PVR_DPF((PVR_DBG_ERROR,
@@ -3141,11 +3191,7 @@ PMRAcquireKernelMappingDataOSMem(PMR_IMPL_PRIVDATA pvPriv,
 		goto e1;
 	}
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
-	pvAddress = vmap(pagearray, uiMapPageCount, VM_READ | VM_WRITE, prot);
-#else
-	pvAddress = vm_map_ram(pagearray, uiMapPageCount, -1, prot);
-#endif
+	pvAddress = PVR_OSMEM_VMAP_PROT(pagearray, uiMapPageCount, prot);
 	if (pvAddress == NULL)
 	{
 		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
@@ -3185,11 +3231,7 @@ static void PMRReleaseKernelMappingDataOSMem(PMR_IMPL_PRIVDATA pvPriv,
 	PMR_OSPAGEARRAY_KERNMAP_DATA *psData = hHandle;
 	PVR_UNREFERENCED_PARAMETER(pvPriv);
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
-	vunmap(psData->pvBase);
-#else
-	vm_unmap_ram(psData->pvBase, psData->ui32PageCount);
-#endif
+	PVR_OSMEM_VUNMAP_PROT(psData->pvBase, psData->ui32PageCount);
 	OSFreeMem(psData);
 }
 

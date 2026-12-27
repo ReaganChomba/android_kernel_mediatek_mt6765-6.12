@@ -94,6 +94,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define PMR_OS_USE_VM_INSERT_PAGE 1
 #endif
 
+/*
+ * X652 6.12: vm_area_struct.vm_flags is const since 6.3; it is changed with
+ * vm_flags_set() (include/linux/mm.h:996), which needs the mmap write lock that
+ * the .mmap file operation holds.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0))
+#define PMR_OS_VMA_SET_FLAGS(vma, flags) vm_flags_set(vma, flags)
+#else
+#define PMR_OS_VMA_SET_FLAGS(vma, flags) ((vma)->vm_flags |= (flags))
+#endif
+
 static void MMapPMROpen(struct vm_area_struct *ps_vma)
 {
 	PMR *psPMR = ps_vma->vm_private_data;
@@ -256,12 +267,23 @@ static INLINE int _OSMMapPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			 * This path is just for debugging. It should be
 			 * equivalent to the remap_pfn_range() path.
 			 */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
+			/*
+			 * X652 6.12: vm_insert_mixed() is gone; vmf_insert_mixed()
+			 * returns VM_FAULT_NOPAGE on success (mm/memory.c:2574-2626).
+			 */
+			vm_fault_t vmf = vmf_insert_mixed(ps_vma,
+									  ps_vma->vm_start + uiOffset,
+									  sPFN);
+			iStatus = (vmf == VM_FAULT_NOPAGE) ? 0 : -EFAULT;
+#else
 			iStatus = vm_insert_mixed(ps_vma,
 									  ps_vma->vm_start + uiOffset,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
 									  sPFN);
 #else
 									  uiPFN);
+#endif
 #endif
 		}
 		else
@@ -402,19 +424,19 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 	}
 	ps_vma->vm_page_prot = sPageProt;
 
-	ps_vma->vm_flags |= VM_IO;
+	PMR_OS_VMA_SET_FLAGS(ps_vma, VM_IO);
 
 	/* Don't include the mapping in core dumps */
-	ps_vma->vm_flags |= VM_DONTDUMP;
+	PMR_OS_VMA_SET_FLAGS(ps_vma, VM_DONTDUMP);
 
 	/*
 	 * Disable mremap because our nopage handler assumes all
 	 * page requests have already been validated.
 	 */
-	ps_vma->vm_flags |= VM_DONTEXPAND;
+	PMR_OS_VMA_SET_FLAGS(ps_vma, VM_DONTEXPAND);
 
 	/* Don't allow mapping to be inherited across a process fork */
-	ps_vma->vm_flags |= VM_DONTCOPY;
+	PMR_OS_VMA_SET_FLAGS(ps_vma, VM_DONTCOPY);
 
 	uiLength = ps_vma->vm_end - ps_vma->vm_start;
 
@@ -504,12 +526,12 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 
 		if (bUseMixedMap)
 		{
-			ps_vma->vm_flags |= VM_MIXEDMAP;
+			PMR_OS_VMA_SET_FLAGS(ps_vma, VM_MIXEDMAP);
 		}
 	}
 	else
 	{
-		ps_vma->vm_flags |= VM_PFNMAP;
+		PMR_OS_VMA_SET_FLAGS(ps_vma, VM_PFNMAP);
 	}
 
 	/* For each PMR page-size contiguous bytes, map page(s) into user VMA */

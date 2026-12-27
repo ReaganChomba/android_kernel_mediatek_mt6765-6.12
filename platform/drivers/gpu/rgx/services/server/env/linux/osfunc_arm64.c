@@ -50,6 +50,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "osfunc.h"
 #include "pvr_debug.h"
 
+/*
+ * X652 6.12: the 4.9 code calls get_dma_ops(dev)->sync_single_* directly. On
+ * 6.12 arm64 a device without an IOMMU uses dma-direct and get_dma_ops() returns
+ * NULL (include/linux/dma-map-ops.h:82-93), so that would dereference NULL.
+ * The arm64 dcache_*_poc helpers are not exported to modules
+ * (arch/arm64/mm/cache.S:103-168, no EXPORT_SYMBOL). Use the exported DMA API
+ * instead: dma_sync_single_for_{device,cpu} (include/linux/dma-mapping.h:378-390,
+ * __dma_sync_single_for_* EXPORT_SYMBOL in kernel/dma/mapping.c:363-392). For a
+ * non-coherent dma-direct device this ends in arch_sync_dma_for_device/cpu on
+ * dma_to_phys(addr) (kernel/dma/direct.h:56-80): clean for DMA_TO_DEVICE,
+ * invalidate for DMA_FROM_DEVICE, the same operations the 4.9 dma ops did.
+ * The address passed is the CPU physical address, as in 4.9; that equals the
+ * DMA address only while the GPU device has no dma-ranges offset (open question
+ * in PORTING.md).
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+#define X652_USE_DMA_SYNC_API 1
+#endif
+
 #if defined(CONFIG_OUTER_CACHE)
   /* If you encounter a 64-bit ARM system with an outer cache, you'll need
    * to add the necessary code to manage that cache. See osfunc_arm.c
@@ -227,7 +246,9 @@ void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 							IMG_CPU_PHYADDR sCPUPhysEnd)
 {
 	struct device *dev;
+#if !defined(X652_USE_DMA_SYNC_API)
 	const struct dma_map_ops *dma_ops;
+#endif
 
 	if (pvVirtStart)
 	{
@@ -237,9 +258,14 @@ void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 
 	dev = psDevNode->psDevConfig->pvOSDevice;
 
+#if defined(X652_USE_DMA_SYNC_API)
+	dma_sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
+	dma_sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
+#else
 	dma_ops = get_dma_ops(dev);
 	dma_ops->sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
 	dma_ops->sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
+#endif
 }
 
 void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
@@ -249,7 +275,9 @@ void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 							IMG_CPU_PHYADDR sCPUPhysEnd)
 {
 	struct device *dev;
+#if !defined(X652_USE_DMA_SYNC_API)
 	const struct dma_map_ops *dma_ops;
+#endif
 
 	if (pvVirtStart)
 	{
@@ -259,8 +287,12 @@ void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 
 	dev = psDevNode->psDevConfig->pvOSDevice;
 
+#if defined(X652_USE_DMA_SYNC_API)
+	dma_sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
+#else
 	dma_ops = get_dma_ops(psDevNode->psDevConfig->pvOSDevice);
 	dma_ops->sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
+#endif
 }
 
 void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
@@ -270,7 +302,9 @@ void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 								 IMG_CPU_PHYADDR sCPUPhysEnd)
 {
 	struct device *dev;
+#if !defined(X652_USE_DMA_SYNC_API)
 	const struct dma_map_ops *dma_ops;
+#endif
 
 	if (pvVirtStart)
 	{
@@ -280,8 +314,12 @@ void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 
 	dev = psDevNode->psDevConfig->pvOSDevice;
 
+#if defined(X652_USE_DMA_SYNC_API)
+	dma_sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
+#else
 	dma_ops = get_dma_ops(psDevNode->psDevConfig->pvOSDevice);
 	dma_ops->sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
+#endif
 }
 
 PVRSRV_CACHE_OP_ADDR_TYPE OSCPUCacheOpAddressType(void)
