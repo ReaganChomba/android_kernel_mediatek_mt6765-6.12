@@ -47,7 +47,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define __PVR_DRV_H__
 
 #include <linux/version.h>
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0))
+/* X652 6.12: drmP.h is gone (5.5) */
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#else
 #include <drm/drmP.h>
+#endif
 #include <linux/pm.h>
 
 struct file;

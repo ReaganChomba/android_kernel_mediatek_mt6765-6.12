@@ -43,8 +43,19 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 
+#include <linux/version.h>
 #include <drm/drm.h>
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0))
+/* X652 6.12: drmP.h is gone (5.5); include what this file uses */
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_ioctl.h>
+#include <drm/drm_mode_config.h>
+#include <drm/drm_print.h>
+#else
 #include <drm/drmP.h> /* include before drm_crtc.h for kernels older than 3.9 */
+#endif
 #include <drm/drm_crtc.h>
 #include <linux/device.h>
 #include <linux/kernel.h>
@@ -150,9 +161,22 @@ int pvr_drm_load(struct drm_device *ddev, unsigned long flags)
 		goto err_device_destroy;
 	}
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+	/* X652 6.12: drm_mode_config_init() wraps the managed
+	 * drmm_mode_config_init(), which can fail (drm_mode_config.h:959-974) */
+	err = drm_mode_config_init(ddev);
+	if (err)
+		goto err_common_deinit;
+#else
 	drm_mode_config_init(ddev);
+#endif
 
 	return 0;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+err_common_deinit:
+	PVRSRVCommonDeviceDeinit(priv->dev_node);
+#endif
 
 err_device_destroy:
 	PVRSRVDeviceDestroy(priv->dev_node);
@@ -223,6 +247,16 @@ static void pvr_drm_release(struct drm_device *ddev, struct drm_file *dfile)
 	module_put(THIS_MODULE);
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+/*
+ * X652 6.12: DRM_UNLOCKED is gone from enum drm_ioctl_flags (drm_ioctl.h:77-122);
+ * driver ioctls never take the DRM global lock there, as 4.9 did with the flag.
+ */
+#define PVR_DRM_UNLOCKED 0
+#else
+#define PVR_DRM_UNLOCKED DRM_UNLOCKED
+#endif
+
 /*
  * The DRM global lock is taken for ioctls unless the DRM_UNLOCKED flag is set.
  * If you revise one of the driver specific ioctls, or add a new one, that has
@@ -230,9 +264,9 @@ static void pvr_drm_release(struct drm_device *ddev, struct drm_file *dfile)
  * taken.
  */
 static struct drm_ioctl_desc pvr_drm_ioctls[] = {
-	DRM_IOCTL_DEF_DRV(PVR_SRVKM_CMD, PVRSRV_BridgeDispatchKM, DRM_RENDER_ALLOW | DRM_UNLOCKED),
+	DRM_IOCTL_DEF_DRV(PVR_SRVKM_CMD, PVRSRV_BridgeDispatchKM, DRM_RENDER_ALLOW | PVR_DRM_UNLOCKED),
 #if defined(PDUMP)
-	DRM_IOCTL_DEF_DRV(PVR_DBGDRV_CMD, dbgdrv_ioctl, DRM_RENDER_ALLOW | DRM_AUTH | DRM_UNLOCKED),
+	DRM_IOCTL_DEF_DRV(PVR_DBGDRV_CMD, dbgdrv_ioctl, DRM_RENDER_ALLOW | DRM_AUTH | PVR_DRM_UNLOCKED),
 #endif
 };
 

@@ -43,10 +43,16 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 
+#include <linux/version.h>
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0))
+/* X652 6.12: drmP.h is gone (5.5); include what this file uses */
+#include <drm/drm_drv.h>
+#include <drm/drm_print.h>
+#else
 #include <drm/drmP.h>
+#endif
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <linux/version.h>
 
 #include "module_common.h"
 #include "pvr_drv.h"
@@ -197,7 +203,11 @@ static int pvr_probe(struct platform_device *pdev)
 err_drm_dev_unload:
 	pvr_drm_unload(ddev);
 err_drm_dev_unref:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
+	drm_dev_put(ddev);	/* X652 6.12: drm_dev_unref removed */
+#else
 	drm_dev_unref(ddev);
+#endif
 	return	ret;
 #else
 	DRM_DEBUG_DRIVER("device %p\n", &pdev->dev);
@@ -206,7 +216,12 @@ err_drm_dev_unref:
 #endif
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0))
+/* X652 6.12: platform_driver.remove returns void (platform_device.h:253) */
+static void pvr_remove(struct platform_device *pdev)
+#else
 static int pvr_remove(struct platform_device *pdev)
+#endif
 {
 	struct drm_device *ddev = platform_get_drvdata(pdev);
 
@@ -221,11 +236,17 @@ static int pvr_remove(struct platform_device *pdev)
 	BUG_ON(pvr_drm_platform_driver.unload != NULL);
 	pvr_drm_unload(ddev);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
+	drm_dev_put(ddev);
+#else
 	drm_dev_unref(ddev);
+#endif
 #else
 	drm_put_dev(ddev);
 #endif
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0))
 	return 0;
+#endif
 }
 
 static void pvr_shutdown(struct platform_device *pdev)
