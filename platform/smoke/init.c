@@ -24,6 +24,11 @@
  *
  * It mounts no block device and never writes to one, and marks all of them
  * read-only, which also holds for the shell and the chained init.
+ *
+ * Exception, for a local Android boot image only: with ANDROID_DIAG in the ramdisk it
+ * loads the modules (with lib/modules/modules.options), starts the USB kernel log and
+ * hands over to CHAIN_INIT (Android first-stage init) at once. The log keeps running
+ * under Android, nothing is marked read-only and no test runs.
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -53,6 +58,7 @@
 
 #define SETTLE_SECONDS 8
 #define CHAIN_INIT "/init.chain"
+#define ANDROID_DIAG "/x652.android-diag"
 #define REPORT_SECONDS 300
 #define REPORT_PERIOD 15
 #define SHELL_SECONDS 14400	/* 4 h: long enough to charge to full in the test kernel */
@@ -152,9 +158,46 @@ static void dump(const char *path, const char *filter)
 	fclose(f);
 }
 
+/*
+ * Parameters for name from lib/modules/modules.options ("options <module> <params>",
+ * module names with '-' or '_'), as Android's first-stage modprobe applies them.
+ */
+static const char *module_options(const char *name)
+{
+	static char line[512], want[128];
+	FILE *f = fopen("/lib/modules/modules.options", "re");
+	size_t i;
+
+	snprintf(want, sizeof(want), "%s", name);
+	for (i = 0; want[i]; i++)
+		if (want[i] == '-')
+			want[i] = '_';
+	if (i > 3 && !strcmp(want + i - 3, ".ko"))
+		want[i - 3] = '\0';
+	while (f && fgets(line, sizeof(line), f)) {
+		char mod[128];
+		int at = 0;
+
+		line[strcspn(line, "\n")] = '\0';
+		if (sscanf(line, "options %127s %n", mod, &at) != 1 || !at)
+			continue;
+		for (i = 0; mod[i]; i++)
+			if (mod[i] == '-')
+				mod[i] = '_';
+		if (!strcmp(mod, want)) {
+			fclose(f);
+			return line + at;
+		}
+	}
+	if (f)
+		fclose(f);
+	return "";
+}
+
 static int load_one(const char *name)
 {
 	char path[256];
+	const char *opts = module_options(name);
 	int mod;
 	long ret;
 
@@ -164,13 +207,16 @@ static int load_one(const char *name)
 		say("open %s: %s\n", name, strerror(errno));
 		return -1;
 	}
-	ret = syscall(SYS_finit_module, mod, "", 0);
+	ret = syscall(SYS_finit_module, mod, opts, 0);
 	close(mod);
 	if (ret && errno != EEXIST) {
 		say("load %s: %s\n", name, strerror(errno));
 		return -1;
 	}
-	note("load %s: ok\n", name);
+	if (opts[0])
+		say("load %s (%s): ok\n", name, opts);
+	else
+		note("load %s: ok\n", name);
 	return 0;
 }
 
@@ -640,15 +686,16 @@ static void release(void)
 	sleep(1);
 }
 
-static void chain(void)
+static void chain(int keep_log)
 {
 	char *const argv[] = { "/init", NULL };
 	struct stat st;
 
 	if (stat(CHAIN_INIT, &st) || !S_ISREG(st.st_mode))
 		return;
-	say("handing over to %s as /init\n", CHAIN_INIT);
-	release();
+	say("handing over to %s as /init%s\n", CHAIN_INIT, keep_log ? ", USB log kept" : "");
+	if (!keep_log)
+		release();
 	umount2("/sys/kernel/config", MNT_DETACH);
 	umount2("/sys/kernel/debug", MNT_DETACH);
 	umount2("/sys", MNT_DETACH);
@@ -2265,13 +2312,21 @@ int main(void)
 	dump("/proc/modules", NULL);
 	dump("/sys/kernel/debug/pinctrl/1000b000.pinctrl/pinmux-pins", "mmc");
 	dump("/sys/kernel/debug/mmc0/ios", NULL);
+	if (!access(ANDROID_DIAG, F_OK)) {
+		say("Android diagnostic boot: USB log, no read-only lock, no tests\n");
+		children[1] = start(usb_log);
+		sleep(2);	/* let the gadget bind before init takes over */
+		chain(1);
+		say("Android handover failed, restarting\n");
+		reboot(RB_AUTOBOOT);
+	}
 	set_read_only();
 	modem_evidence("");
 	if (access(SHELL, X_OK))
-		chain();
+		chain(0);
 	report();
 	if (!access("/chain.now", F_OK))
-		chain();
+		chain(0);
 	say("restarting\n");
 	reboot(RB_AUTOBOOT);
 	for (;;)
