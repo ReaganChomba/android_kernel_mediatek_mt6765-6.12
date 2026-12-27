@@ -166,8 +166,11 @@ static void plat_resume_handler(struct work_struct *work);
 struct regmap *g_regmap;
 #endif
 
-static int wmt_thermal_get_temp_cb(void *data, int *temp);
-static const struct thermal_zone_of_device_ops tz_wmt_thermal_ops = {
+/* 6.12: thermal_zone_of_device_ops and devm_thermal_zone_of_sensor_register()
+ * are gone (6.1+); the OF zone API takes thermal_zone_device_ops.
+ */
+static int wmt_thermal_get_temp_cb(struct thermal_zone_device *tz, int *temp);
+static const struct thermal_zone_device_ops tz_wmt_thermal_ops = {
 	.get_temp = wmt_thermal_get_temp_cb,
 };
 
@@ -267,7 +270,7 @@ static INT32 wmt_allocate_connsys_emi(struct platform_device *pdev)
 	return 0;
 }
 
-static int wmt_thermal_get_temp_cb(void *data, int *temp)
+static int wmt_thermal_get_temp_cb(struct thermal_zone_device *tz, int *temp)
 {
 	if (temp) {
 		*temp = wmt_lib_tm_temp_query() * 1000;
@@ -286,7 +289,7 @@ static INT32 wmt_thermal_register(struct platform_device *pdev)
 		return 0;
 
 	/* register thermal zone */
-	tz = devm_thermal_zone_of_sensor_register(
+	tz = devm_thermal_of_zone_register(
 		&pdev->dev, 0, NULL, &tz_wmt_thermal_ops);
 
 	if (IS_ERR(tz)) {
@@ -342,7 +345,7 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
 		return iRet;
 
 	if (gConEmiPhyBase) {
-		pConnsysEmiStart = ioremap_nocache(gConEmiPhyBase, gConEmiSize);
+		pConnsysEmiStart = ioremap(gConEmiPhyBase, gConEmiSize);
 		WMT_PLAT_pr_info("Clearing Connsys EMI (virtual(0x%p) physical(0x%pa)) %llu bytes\n",
 				   pConnsysEmiStart, &gConEmiPhyBase, gConEmiSize);
 		memset_io(pConnsysEmiStart, 0, gConEmiSize);

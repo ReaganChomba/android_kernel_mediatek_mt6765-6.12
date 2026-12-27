@@ -51,11 +51,6 @@
 #include "wmt_plat.h"
 #include "stp_dbg.h"
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
-#include <mtk-clkbuf-bridge.h>
-#else
-#include <mtk_clkbuf_ctl.h>
-#endif
 
 #ifdef CONFIG_MTK_EMI
 #include <mt_emi_api.h>
@@ -446,11 +441,12 @@ static INT32 consys_co_clock_type(VOID)
 
 static INT32 consys_clock_buffer_ctrl(MTK_WCN_BOOL enable)
 {
-	if (enable)
-		KERNEL_clk_buf_ctrl(CLK_BUF_CONN, true);	/*open XO_WCN*/
-	else
-		KERNEL_clk_buf_ctrl(CLK_BUF_CONN, false);	/*close XO_WCN*/
-
+	/*
+	 * X652 6.12: no register write. In the X652 4.9 kernel clk_buf_ctrl(CLK_BUF_CONN)
+	 * only records the request on MT6765 (drivers/misc/mediatek/base/power/clkbuf_v1/
+	 * mt6765/mtk_clkbuf_hw.c:408-425), and 6.12 MGK has no clk_buf_ctrl/CLK_BUF_CONN
+	 * (connadp's clkbuf include is commented out). See x652-consys-probe.c step 3.
+	 */
 	return 0;
 }
 
@@ -459,7 +455,7 @@ static VOID consys_set_if_pinmux(MTK_WCN_BOOL enable)
 	UINT8 *consys_if_pinmux_reg_base = NULL;
 
 	/* Switch D die pinmux for connecting A die */
-	consys_if_pinmux_reg_base = ioremap_nocache(CONSYS_IF_PINMUX_REG_BASE, 0x1000);
+	consys_if_pinmux_reg_base = ioremap(CONSYS_IF_PINMUX_REG_BASE, 0x1000);
 	if (!consys_if_pinmux_reg_base) {
 		WMT_PLAT_pr_info("consys_if_pinmux_reg_base(%x) ioremap fail\n", CONSYS_IF_PINMUX_REG_BASE);
 		return;
@@ -735,7 +731,7 @@ static INT32 polling_consys_chipid(VOID)
 	CONSYS_REG_WRITE(conn_reg.mcu_base + CONSYS_MCU_ROM_DELSEL_OFFSET, consys_ver_id);
 
 	if (wmt_plat_soc_co_clock_flag_get()) {
-		consys_reg_base = ioremap_nocache(CONSYS_COCLOCK_STABLE_TIME_BASE, 0x100);
+		consys_reg_base = ioremap(CONSYS_COCLOCK_STABLE_TIME_BASE, 0x100);
 		if (consys_reg_base) {
 #if 0
 			/* disable XO stable time setting */
@@ -768,7 +764,7 @@ static VOID consys_afe_reg_setting(VOID)
 	UINT8 *consys_afe_reg_base = NULL;
 
 	/*15.default no need,update ANA_WBG(AFE) CR if needed, CONSYS_AFE_REG */
-	consys_afe_reg_base = ioremap_nocache(CONSYS_AFE_REG_BASE, 0x100);
+	consys_afe_reg_base = ioremap(CONSYS_AFE_REG_BASE, 0x100);
 	if (consys_afe_reg_base) {
 		CONSYS_REG_WRITE(consys_afe_reg_base + CONSYS_AFE_RG_WBG_PLL_03_OFFSET,
 				CONSYS_AFE_RG_WBG_PLL_03_VALUE);
@@ -794,6 +790,14 @@ static INT32 consys_hw_vcn18_ctrl(MTK_WCN_BOOL enable)
 		/*need PMIC driver provide new API protocol */
 		/*1.AP power on VCN_1V8 LDO (with PMIC_WRAP API) VCN_1V8  */
 		/*set vcn18 SW mode*/
+		/*
+		 * X652: stock wmt_drv.ko .text+0x3b30 writes PMIC 0x1a5a (VCN18 OP_EN) = 1
+		 * before the VCN18 request and 0x1b1e (VCN33 OP_EN) = 1 before VCN33_BT
+		 * (recovered_connectivity/wmt_power_reset_emi_report.md); the pinned
+		 * reference has neither write. Addresses: MT6357 registers.h.
+		 */
+		if (g_regmap)
+			regmap_write(g_regmap, MT6357_LDO_VCN18_OP_EN, 1);
 		if (reg_VCN18) {
 			regulator_set_voltage(reg_VCN18, 1800000, 1800000);
 			if (regulator_enable(reg_VCN18))
@@ -803,6 +807,8 @@ static INT32 consys_hw_vcn18_ctrl(MTK_WCN_BOOL enable)
 		}
 
 		if (!(wmt_lib_get_ext_ldo())) {
+			if (g_regmap)
+				regmap_write(g_regmap, MT6357_LDO_VCN33_OP_EN, 1);
 			if (reg_VCN33_BT) {
 				regulator_set_voltage(reg_VCN33_BT, 3300000, 3300000);
 				if (regulator_enable(reg_VCN33_BT))
@@ -1254,7 +1260,7 @@ static INT32 consys_check_reg_readable(VOID)
 static INT32 consys_emi_coredump_remapping(UINT8 __iomem **addr, UINT32 enable)
 {
 	if (enable) {
-		*addr = ioremap_nocache(gConEmiPhyBase + CONSYS_EMI_COREDUMP_OFFSET, CONSYS_EMI_MEM_SIZE);
+		*addr = ioremap(gConEmiPhyBase + CONSYS_EMI_COREDUMP_OFFSET, CONSYS_EMI_MEM_SIZE);
 		if (*addr) {
 			WMT_PLAT_pr_info("COREDUMP EMI mapping OK virtual(0x%p) physical(0x%x)\n",
 					   *addr, (UINT32) gConEmiPhyBase + CONSYS_EMI_COREDUMP_OFFSET);
@@ -1336,7 +1342,7 @@ static INT32 consys_dump_osc_state(P_CONSYS_STATE state)
 	CONSYS_REG_WRITE(CONN_CFG_ON_CONN_ON_HOST_MAILBOX_MCU_ADDR, 0x0);
 
 #if 0
-	addr = ioremap_nocache(gConEmiPhyBase + 0x66500, sizeof(struct consys_sw_state));
+	addr = ioremap(gConEmiPhyBase + 0x66500, sizeof(struct consys_sw_state));
 	if (addr) {
 		memcpy_fromio(&state->sw_state, addr, sizeof(struct consys_sw_state));
 		WMT_PLAT_pr_info("[%s] [%x][%x] [%x][%x] [%x] [%x][%x]", __func__,
