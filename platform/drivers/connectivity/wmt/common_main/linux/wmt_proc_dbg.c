@@ -149,10 +149,9 @@ static ssize_t wmt_dev_proc_for_dump_info_write(struct file *filp, const char __
 
 INT32 wmt_dev_proc_for_dump_info_setup(VOID)
 {
-	static const struct file_operations wmt_dump_info_fops = {
-		.owner = THIS_MODULE,
-		.read = wmt_dev_proc_for_dump_info_read,
-		.write = wmt_dev_proc_for_dump_info_write,
+	static const struct proc_ops wmt_dump_info_fops = {
+		.proc_read = wmt_dev_proc_for_dump_info_read,
+		.proc_write = wmt_dev_proc_for_dump_info_write,
 	};
 
 	osal_sleepable_lock_init(&g_dump_info_read_lock);
@@ -225,12 +224,11 @@ static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, const char __user *
 
 INT32 wmt_dev_proc_for_aee_setup(VOID)
 {
-	static const struct file_operations wmt_aee_fops = {
-		.owner = THIS_MODULE,
-		.open = wmt_dev_proc_for_aee_open,
-		.read = wmt_dev_proc_for_aee_read,
-		.write = wmt_dev_proc_for_aee_write,
-		.release = wmt_dev_proc_for_aee_release,
+	static const struct proc_ops wmt_aee_fops = {
+		.proc_open = wmt_dev_proc_for_aee_open,
+		.proc_read = wmt_dev_proc_for_aee_read,
+		.proc_write = wmt_dev_proc_for_aee_write,
+		.proc_release = wmt_dev_proc_for_aee_release,
 	};
 
 	osal_sleepable_lock_init(&g_aee_read_lock);

@@ -1356,7 +1356,7 @@ INT32 osal_usleep_range(ULONG min, ULONG max)
 INT32 osal_gettimeofday(PINT32 sec, PINT32 usec)
 {
 	INT32 ret = 0;
-	struct timeval now;
+	struct __kernel_old_timeval now;
 
 	osal_do_gettimeofday(&now);
 
@@ -1373,7 +1373,7 @@ INT32 osal_gettimeofday(PINT32 sec, PINT32 usec)
 	return ret;
 }
 
-void osal_do_gettimeofday(struct timeval *tv)
+void osal_do_gettimeofday(struct __kernel_old_timeval *tv)
 {
 	struct timespec64 now;
 

@@ -169,9 +169,8 @@ ssize_t wmt_user_proc_write(struct file *filp, const char __user *buffer, size_t
 
 INT32 wmt_dev_user_proc_setup(VOID)
 {
-	static const struct file_operations wmt_user_proc_fops = {
-		.owner = THIS_MODULE,
-		.write = wmt_user_proc_write,
+	static const struct proc_ops wmt_user_proc_fops = {
+		.proc_write = wmt_user_proc_write,
 	};
 	INT32 i_ret = 0;
 

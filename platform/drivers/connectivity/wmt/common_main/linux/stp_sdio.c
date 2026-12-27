@@ -173,7 +173,7 @@ MTK_WCN_STP_SDIO_HIF_INFO *const gp_info = &g_stp_sdio_host_info;
 /* STP-SDIO probe count (not support multiple probe and hosts) */
 UINT32 g_stp_sdio_host_count;
 
-static struct timeval old = {0};
+static struct __kernel_old_timeval old = {0};
 #define TX_NO_ACK_TIMEOUT_ASSERT 5 /* tx no ack timeout assert, unit:second*/
 
 #if STP_SDIO_DBG_SUPPORT && STP_SDIO_RXDBG
@@ -185,9 +185,9 @@ static struct stp_sdio_rxdbg stp_sdio_rxdbg_buffer[STP_SDIO_RXDBG_COUNT];
 static ssize_t stp_sdio_rxdbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
 static ssize_t stp_sdio_rxdbg_write(struct file *filp, const char __user *buf, size_t count,
 			     loff_t *f_pos);
-static const struct file_operations stp_sdio_rxdbg_fops = {
-	.read = stp_sdio_rxdbg_read,
-	.write = stp_sdio_rxdbg_write,
+static const struct proc_ops stp_sdio_rxdbg_fops = {
+	.proc_read = stp_sdio_rxdbg_read,
+	.proc_write = stp_sdio_rxdbg_write,
 };
 
 #endif
@@ -198,9 +198,9 @@ static struct proc_dir_entry *gStpSdioOwnEntry;
 static ssize_t stp_sdio_own_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
 static ssize_t stp_sdio_own_write(struct file *filp, const char __user *buf, size_t count,
 			   loff_t *f_pos);
-static const struct file_operations stp_sdio_own_fops = {
-	.read = stp_sdio_own_read,
-	.write = stp_sdio_own_write,
+static const struct proc_ops stp_sdio_own_fops = {
+	.proc_read = stp_sdio_own_read,
+	.proc_write = stp_sdio_own_write,
 };
 
 #endif
@@ -212,9 +212,9 @@ static struct proc_dir_entry *gStpSdioTxDbgEntry;
 static ssize_t stp_sdio_txdbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
 static ssize_t stp_sdio_txdbg_write(struct file *filp, const char __user *buf, size_t count,
 			     loff_t *f_pos);
-static const struct file_operations stp_sdio_txdbg_fops = {
-	.read = stp_sdio_txdbg_read,
-	.write = stp_sdio_txdbg_write,
+static const struct proc_ops stp_sdio_txdbg_fops = {
+	.proc_read = stp_sdio_txdbg_read,
+	.proc_write = stp_sdio_txdbg_write,
 };
 
 #if STP_SDIO_TXDBG
@@ -1721,7 +1721,7 @@ static VOID stp_sdio_tx_wkr(struct work_struct *work)
 	INT32 ret;
 	UINT32 idx;
 	MTK_WCN_STP_SDIO_PKT_BUF *pb;
-	struct timeval now;
+	struct __kernel_old_timeval now;
 	UINT64 ts;
 	ULONG nsec;
 
@@ -1925,7 +1925,7 @@ static VOID stp_sdio_tx_wkr(struct work_struct *work)
 	INT32 ret;
 	UINT32 idx;
 	MTK_WCN_STP_SDIO_PKT_BUF *pb;
-	struct timeval now;
+	struct __kernel_old_timeval now;
 	UINT64 __maybe_unused ts;
 	ULONG __maybe_unused nsec;
 

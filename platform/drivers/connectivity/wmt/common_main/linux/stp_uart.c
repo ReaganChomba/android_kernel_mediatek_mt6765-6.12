@@ -332,7 +332,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const unsigned char *da
 	UINT32 how_much_put = 0;
 #if 0
 	{
-		struct timeval now;
+		struct __kernel_old_timeval now;
 
 		osal_do_gettimeofday(&now);
 		pr_info("[+STP][  ][R] %4d --> sec = %lu, --> usec --> %lu\n",
@@ -357,7 +357,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const unsigned char *da
 
 #if 0
 	{
-		struct timeval now;
+		struct __kernel_old_timeval now;
 
 		osal_do_gettimeofday(&now);
 		pr_info("[-STP][  ][R] %4d --> sec = %lu, --> usec --> %lu\n",
@@ -517,7 +517,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT
 	}
 #if 0
 	{
-		struct timeval now;
+		struct __kernel_old_timeval now;
 
 		osal_do_gettimeofday(&now);
 	}
@@ -536,7 +536,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT
 
 #if 0
 	{
-		struct timeval now;
+		struct __kernel_old_timeval now;
 
 		osal_do_gettimeofday(&now);
 	}
