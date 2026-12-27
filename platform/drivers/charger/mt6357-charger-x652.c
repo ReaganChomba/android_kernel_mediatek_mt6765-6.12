@@ -224,6 +224,19 @@ static int battery_get(struct power_supply *psy, enum power_supply_property prop
 	case POWER_SUPPLY_PROP_CURRENT_NOW:	/* charge current, positive into the battery */
 		val->intval = in.ma * 1000;
 		return in.have_ma ? 0 : -ENODATA;
+	case POWER_SUPPLY_PROP_CAPACITY: {
+		/* The estimate of mt6357-gauge-x652 (4.9 battery0 tables), read by name. */
+		struct power_supply *gauge = power_supply_get_by_name("x652-gauge");
+		int ret;
+
+		if (!gauge)
+			return -ENODATA;
+		ret = power_supply_get_property(gauge, POWER_SUPPLY_PROP_CAPACITY, val);
+		power_supply_put(gauge);
+		if (!ret && policy.state == CHG_FULL)
+			val->intval = 100;	/* charge terminated: full by the 4.9 end condition */
+		return ret;
+	}
 	default:
 		return -EINVAL;
 	}
@@ -243,7 +256,7 @@ static int usb_get(struct power_supply *psy, enum power_supply_property prop,
 static const enum power_supply_property battery_props[] = {
 	POWER_SUPPLY_PROP_STATUS, POWER_SUPPLY_PROP_HEALTH, POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_TECHNOLOGY, POWER_SUPPLY_PROP_VOLTAGE_NOW, POWER_SUPPLY_PROP_TEMP,
-	POWER_SUPPLY_PROP_CURRENT_NOW,
+	POWER_SUPPLY_PROP_CURRENT_NOW, POWER_SUPPLY_PROP_CAPACITY,
 };
 static const enum power_supply_property usb_props[] = { POWER_SUPPLY_PROP_ONLINE };
 

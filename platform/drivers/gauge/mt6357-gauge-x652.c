@@ -5,8 +5,11 @@
  * Reads the MT6357 gauge (coulomb counter CAR and gauge current through the 10 mOhm
  * sense resistor) the way 4.9 X652 does (pmic/mt6357/v1/mt6357_gauge.c), and estimates
  * the charge from the X652 stock battery0 tables (4.9 battery id 0). It never resets
- * the counter, never writes calibration, offsets, thresholds, interrupts, RTC or nvmem,
- * and does not register a power_supply (no capacity reaches userspace yet).
+ * the counter, never writes calibration, offsets, thresholds, interrupts, RTC or nvmem.
+ * The voltage-based estimate (IR-compensated OCV looked up in those tables, not the 4.9
+ * gm30 coulomb-counting algorithm) is published as the capacity of a "x652-gauge"
+ * power_supply of type Unknown, which healthd ignores; the charger's "battery" supply
+ * reads it from there, so no symbol links the two modules.
  * The only PMIC writes are the latch handshake bits FG_SW_READ_PRE and FG_SW_CLEAR in
  * FGADC_CON1, which 4.9 and the donor 6.12 driver write on every reading.
  *
@@ -20,6 +23,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/thermal.h>
@@ -45,6 +49,8 @@ struct x652_gauge {
 	int car0;			/* CAR at probe, 0.1 mAh */
 	struct x652_fg_cust cust;
 	struct x652_fg_row t[X652_FG_ROWS];	/* at the last temperature, under lock */
+	/* lock also serialises the FGADC_CON1 latch handshake */
+	struct power_supply *psy;
 };
 
 static int wait_latch(struct x652_gauge *g, bool set)
@@ -87,27 +93,47 @@ static int gauge_latch(struct x652_gauge *g, int *ma01, int *car01)
 	return 0;
 }
 
+struct gauge_reading {
+	int ma01, car01, mv, mc, ocv, soc, used;
+	bool have_mv, have_t;
+};
+
+static int gauge_read(struct x652_gauge *g, struct gauge_reading *r)
+{
+	struct thermal_zone_device *zone = thermal_zone_get_zone_by_name("battery-thermal");
+	int ret;
+
+	*r = (struct gauge_reading){ .mc = 25000 };
+	/* sysfs and the power_supply both read: one latch handshake at a time */
+	guard(mutex)(&g->lock);
+	ret = gauge_latch(g, &r->ma01, &r->car01);
+	if (ret)
+		return ret;
+	r->have_mv = iio_read_channel_processed(g->vbat, &r->mv) >= 0 && r->mv > 0;
+	if (!r->have_mv)
+		return 0;
+	r->have_t = !IS_ERR(zone) && !thermal_zone_get_temp(zone, &r->mc);
+	if (!r->have_t)
+		r->mc = 25000;			/* reported as t=? */
+	x652_fg_table(&g->cust, r->mc / 1000, g->t);
+	r->used = x652_fg_estimate(&g->cust, g->t, r->mv * 10, r->ma01, &r->ocv, &r->soc);
+	return 0;
+}
+
 static ssize_t x652_gauge_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct x652_gauge *g = dev_get_drvdata(dev);
-	struct thermal_zone_device *zone = thermal_zone_get_zone_by_name("battery-thermal");
-	int ma01, car01, mv = 0, mc = 25000, ocv, soc, used, ret;
+	struct gauge_reading r;
+	int ret = gauge_read(g, &r);
 
-	ret = gauge_latch(g, &ma01, &car01);
 	if (ret)
 		return sysfs_emit(buf, "error %d\n", ret);
-	if (iio_read_channel_processed(g->vbat, &mv) < 0 || mv <= 0)
-		return sysfs_emit(buf, "i_ma=%d.%d car_mah=%d.%d no vbat\n", ma01 / 10, abs(ma01) % 10,
-				  (car01 - g->car0) / 10, abs(car01 - g->car0) % 10);
-	if (IS_ERR(zone) || thermal_zone_get_temp(zone, &mc))
-		mc = 25000;			/* reported as t=? below */
-	mutex_lock(&g->lock);
-	x652_fg_table(&g->cust, mc / 1000, g->t);
-	used = x652_fg_estimate(&g->cust, g->t, mv * 10, ma01, &ocv, &soc);
-	mutex_unlock(&g->lock);
+	if (!r.have_mv)
+		return sysfs_emit(buf, "i_ma=%d.%d car_mah=%d.%d no vbat\n", r.ma01 / 10, abs(r.ma01) % 10,
+				  (r.car01 - g->car0) / 10, abs(r.car01 - g->car0) % 10);
 	return sysfs_emit(buf, "i_ma=%d.%d dcar_mah=%d.%d vbat=%d ocv_est=%d t=%s%d used_mah=%d soc_est=%d.%02d\n",
-			  ma01 / 10, abs(ma01) % 10, (car01 - g->car0) / 10, abs(car01 - g->car0) % 10,
-			  mv, ocv / 10, IS_ERR(zone) ? "?" : "", mc / 1000, used / 10, soc / 100, soc % 100);
+			  r.ma01 / 10, abs(r.ma01) % 10, (r.car01 - g->car0) / 10, abs(r.car01 - g->car0) % 10,
+			  r.mv, r.ocv / 10, r.have_t ? "" : "?", r.mc / 1000, r.used / 10, r.soc / 100, r.soc % 100);
 }
 static DEVICE_ATTR_RO(x652_gauge);
 
@@ -183,8 +209,51 @@ static int x652_gauge_probe(struct platform_device *pdev)
 		 con0, (info >> 9) & 0x7f, pon & BIT(15) ? "" : "(not ready) ",
 		 (unsigned int)((pon & 0x7fff) * 54000ULL / 32768 / 10), g->car0 / 10, abs(g->car0) % 10,
 		 ma01 / 10, abs(ma01) % 10);
+	{
+		struct power_supply_config cfg = { .drv_data = g };
+
+		g->psy = devm_power_supply_register(dev, &gauge_desc, &cfg);
+		if (IS_ERR(g->psy))
+			return dev_err_probe(dev, PTR_ERR(g->psy), "power supply\n");
+	}
 	return 0;
 }
+
+static int gauge_psy_get(struct power_supply *psy, enum power_supply_property prop,
+			 union power_supply_propval *val)
+{
+	struct x652_gauge *g = power_supply_get_drvdata(psy);
+	struct gauge_reading r;
+	int ret = gauge_read(g, &r);
+
+	if (ret)
+		return ret;
+	if (!r.have_mv || r.soc < 0)
+		return -ENODATA;
+	switch (prop) {
+	case POWER_SUPPLY_PROP_CAPACITY:
+		val->intval = clamp((r.soc + 50) / 100, 0, 100);
+		return 0;
+	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
+		val->intval = r.ocv * 100;	/* 0.1 mV -> uV */
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+static const enum power_supply_property gauge_props[] = {
+	POWER_SUPPLY_PROP_CAPACITY, POWER_SUPPLY_PROP_VOLTAGE_OCV,
+};
+
+static const struct power_supply_desc gauge_desc = {
+	.name = "x652-gauge",
+	.type = POWER_SUPPLY_TYPE_UNKNOWN,	/* healthd skips it; "battery" is the charger's */
+	.properties = gauge_props,
+	.num_properties = ARRAY_SIZE(gauge_props),
+	.get_property = gauge_psy_get,
+	.no_thermal = true,
+};
 
 static struct attribute *x652_gauge_attrs[] = { &dev_attr_x652_gauge.attr, NULL };
 ATTRIBUTE_GROUPS(x652_gauge);	/* created after probe succeeds */
