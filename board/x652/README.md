@@ -593,7 +593,16 @@ the audio test after report 2; the CONNSYS chip-ID test last, after report 4.
   resume, through ATF at 0xf8c).
 - Audio stage 2: after the tone, the Headset Jack switches and 1 s from
   MultiMedia1_Capture with the stock `builtin_Mic_SingleMic` mixer path
-  (vendor audio_device.xml), printed as peak / mean |x| / DC per channel.
+  (vendor audio_device.xml), printed as peak / mean |x| / DC per channel, then
+  1 s with the stock `builtin_Mic_Mic1` path (ADC_2 on as well). The X652 has
+  one mic (stock AudioParamOptions.xml `MTK_AUDIO_NUMBER_OF_MIC` 1, no dual mic):
+  with SingleMic ADC_2 is off, so the right channel is 0 as on stock (device run
+  23); Mic1 should give the mic on both channels.
+- Capture overruns (device runs 22/23: one every 4096 frames, kmsg
+  `get_ulmem_frame_index buffer overflow ... u4DMAReadIdx:0`): the donor's
+  capture copy never took the bytes read off `u4DataRemained`, which the pointer
+  callback keeps adding to. Source repair in `mtk-soc-afe-control.c`
+  `mtk_memblk_copy`: the read bookkeeping of 4.9 `mtk_mem_ulblk_copy`.
 - SD card detect (gate `sd_detect`): stock GPIO0 active high (cd_level 1)
   instead of the donor GPIO1 active low.
 - Vibrator (gate `vibrator`): donor regulator-vibrator on the MT6357 VIBR LDO

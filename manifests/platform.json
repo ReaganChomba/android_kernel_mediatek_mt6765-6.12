@@ -1399,6 +1399,14 @@
       "evidence": "donor common_int/mtk-soc-afe-control.c:56-58,4853-4855; resolved config CONFIG_MTK_SPM_V0=m"
     },
     {
+      "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-soc-afe-control.c",
+      "source_text_sha256_lf": "679af4ddff5750d4b64578acbf2504f72f3c0d47302f4695a3b610fd14b494d7",
+      "before": "\tif (pMemControl == NULL)\n\t\treturn 0;\n\n\treturn mtk_afe_pcm_copy(substream, channel, pos, dst, count);\n}\nEXPORT_SYMBOL(mtk_memblk_copy);\n",
+      "after": "\tstruct afe_block_t *blk;\n\tkal_int32 used;\n\tint ret;\n\n\tif (pMemControl == NULL)\n\t\treturn 0;\n\n\tret = mtk_afe_pcm_copy(substream, channel, pos, dst, count);\n\tswitch (mem_blk) {\n\tcase Soc_Aud_Digital_Block_MEM_VUL:\n\tcase Soc_Aud_Digital_Block_MEM_DAI:\n\tcase Soc_Aud_Digital_Block_MEM_AWB:\n\tcase Soc_Aud_Digital_Block_MEM_MOD_DAI:\n\tcase Soc_Aud_Digital_Block_MEM_VUL_DATA2:\n\tcase Soc_Aud_Digital_Block_MEM_VUL2:\n\t\t/*\n\t\t * X652: the read bookkeeping of 4.9 mtk_mem_ulblk_copy. get_ulmem_frame_index\n\t\t * adds every new byte to u4DataRemained and reports an overrun once it passes\n\t\t * u4BufferSize; the copy has to take the bytes read off again.\n\t\t */\n\t\tblk = &pMemControl->rBlock;\n\t\tmem_blk_spinlock(mem_blk);\n\t\tif (blk->u4DataRemained > blk->u4BufferSize) {\n\t\t\tblk->u4DataRemained = 0;\n\t\t\tblk->u4DMAReadIdx = blk->u4WriteIdx;\n\t\t}\n\t\tused = blk->u4DataRemained > 0 ? blk->u4DataRemained : 0;\n\t\tif (count < (unsigned long)used)\n\t\t\tused = count;\t/* 4.9: read_size = min(count, u4DataRemained) */\n\t\tblk->u4DataRemained -= used;\n\t\tif (blk->u4BufferSize > 0)\n\t\t\tblk->u4DMAReadIdx = (blk->u4DMAReadIdx + used) % blk->u4BufferSize;\n\t\tmem_blk_spinunlock(mem_blk);\n\t\tbreak;\n\tdefault:\n\t\tbreak;\n\t}\n\treturn ret;\n}\nEXPORT_SYMBOL(mtk_memblk_copy);\n",
+      "reason": "Capture overran after every full buffer: the donor's copy (mtk_afe_pcm_copy) never takes the bytes read off u4DataRemained, which get_ulmem_frame_index keeps adding to and reports as an overrun (-1) once it passes the buffer size. Restores the read bookkeeping of 4.9 mtk_mem_ulblk_copy (u4DataRemained -= bytes read, u4DMAReadIdx advanced, reset when above the buffer size); the copy itself stays the donor's ALSA hwoff copy.",
+      "evidence": "4.9 sound/soc/mediatek/common_int/mtk-soc-afe-control.c:4746-4919 (mtk_mem_ulblk_copy), :4319-4420 (get_ulmem_frame_index, same as donor :4389-4498); donor mtk-soc-afe-control.c:4643-4653, :4816-4839; device run 23 kmsg: six 'get_ulmem_frame_index buffer overflow u4DMAReadIdx:0 ... DataRemained:4030, BufferSize:4000', smoke 'mic: read at 23608 frames: Broken pipe'"
+    },
+    {
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-soc-pcm-dummy.c",
       "source_text_sha256_lf": "e3f3af516a9076cb96f130fde8a0a9f704b94ddb0a3a2c708ac8367fd085aabb",
       "before": "static int mtk_pcm_prepare(struct snd_pcm_substream *substream)\n",

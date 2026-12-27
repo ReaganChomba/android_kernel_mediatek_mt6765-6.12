@@ -430,11 +430,14 @@ static int pcm_open(int card, int dev, char dir, int channels)
 #define MIC_SKIP (TONE_RATE / 10)	/* the first 100 ms: ADC start-up */
 
 /*
- * Stock vendor/etc/audio_device.xml "builtin_Mic_SingleMic" (AudioParamOptions.xml:
- * one mic): MicSource1 ADC1, ADC_1 on, Preamp1/2 IN_ADC1; off: Preamp1/2 OPEN, ADC_1 off.
+ * Stock vendor/etc/audio_device.xml paths (AudioParamOptions.xml: MTK_AUDIO_NUMBER_OF_MIC
+ * 1, MTK_DUAL_MIC_SUPPORT no):
+ * "builtin_Mic_SingleMic": MicSource1 ADC1, ADC_1 on, Preamp1/2 IN_ADC1; off: Preamp1/2
+ * OPEN, ADC_1 off. ADC_2 stays off, so the right channel is 0 (as device run 23).
+ * "builtin_Mic_Mic1": the same with ADC_2 on as well; both channels carry the one mic.
  * Records 1 s from MultiMedia1_Capture (UL1) and prints level per channel.
  */
-static void mic_test(int ctl)
+static void mic_test(int ctl, const char *name, int adc2)
 {
 	static int16_t buf[MIC_FRAMES * 2];
 	long got = 0, peak[2] = { 0, 0 }, sum[2] = { 0, 0 }, abs_sum[2] = { 0, 0 }, n;
@@ -449,7 +452,9 @@ static void mic_test(int ctl)
 	pcm = pcm_open(card, dev, 'c', 2);
 	if (pcm < 0)
 		return;
+	say("  mic: path %s\n", name);
 	if (ctl_set(ctl, "Audio_MicSource1_Setting", "ADC1") || ctl_set(ctl, "Audio_ADC_1_Switch", "On") ||
+	    (adc2 && ctl_set(ctl, "Audio_ADC_2_Switch", "On")) ||
 	    ctl_set(ctl, "Audio_Preamp1_Switch", "IN_ADC1") || ctl_set(ctl, "Audio_Preamp2_Switch", "IN_ADC1"))
 		goto off;
 	if (ioctl(pcm, SNDRV_PCM_IOCTL_START)) {
@@ -506,6 +511,8 @@ off:
 	ctl_set(ctl, "Audio_Preamp1_Switch", "OPEN");
 	ctl_set(ctl, "Audio_Preamp2_Switch", "OPEN");
 	ctl_set(ctl, "Audio_ADC_1_Switch", "Off");
+	if (adc2)
+		ctl_set(ctl, "Audio_ADC_2_Switch", "Off");
 	ioctl(pcm, SNDRV_PCM_IOCTL_DROP);
 	close(pcm);
 }
@@ -619,7 +626,8 @@ off:
 	close(pcm);
 	pcm = -1;
 	jack_report();
-	mic_test(ctl);
+	mic_test(ctl, "builtin_Mic_SingleMic", 0);
+	mic_test(ctl, "builtin_Mic_Mic1", 1);
 out:
 	if (pcm >= 0)
 		close(pcm);
