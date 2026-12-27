@@ -106,7 +106,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #endif /* EMULATOR */
 #endif
 
+#if defined(PVRSRV_USE_BRIDGE_LOCK)
+/*
+ * X652 6.12: MTK GED "OwnerLog" ring buffer. Its only writers are
+ * OSAcquireBridgeLock/OSReleaseBridgeLock, which exist only with
+ * PVRSRV_USE_BRIDGE_LOCK (not set in this build), and GED is not ported.
+ */
 #include "ged_log.h"
+#endif
 
 #if defined(PVRSRV_USE_BRIDGE_LOCK)
 /*
@@ -122,7 +129,9 @@ struct task_struct *BridgeLockGetOwner(void);
 IMG_BOOL BridgeLockIsLocked(void);
 #endif
 
+#if defined(PVRSRV_USE_BRIDGE_LOCK)
 unsigned int _ged_log_owner;
+#endif
 
 typedef void (*PFN_DEBUG_DUMP)(IMG_HANDLE hDbgReqestHandle,
 			       DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
@@ -517,7 +526,9 @@ PVRSRV_ERROR OSInitEnvData(void)
 
 	LinuxInitPhysmem();
 
+#if defined(PVRSRV_USE_BRIDGE_LOCK)
 	_ged_log_owner = ged_log_buf_alloc(128, 128 * 32, GED_LOG_BUF_TYPE_RINGBUFFER, "OwnerLog", "oL");
+#endif
 
 	_OSInitThreadList();
 
@@ -634,10 +645,16 @@ PVRSRV_ERROR OSClockMonotonicus64(IMG_UINT64 *pui64Time)
 
 IMG_UINT64 OSClockMonotonicRawns64(void)
 {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+	/* X652 6.12: getrawmonotonic()/struct timespec are gone (y2038);
+	 * same clock (CLOCK_MONOTONIC_RAW), timekeeping.h:203-210 */
+	return (IMG_UINT64) ktime_get_raw_ns();
+#else
 	struct timespec ts;
 
 	getrawmonotonic(&ts);
 	return (IMG_UINT64) ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
 }
 
 IMG_UINT64 OSClockMonotonicRawus64(void)
@@ -1058,11 +1075,18 @@ OSMapPhysToLin(IMG_CPU_PHYADDR BasePAddr,
 	switch (ui32MappingFlags)
 	{
 		case PVRSRV_MEMALLOCFLAG_CPU_UNCACHED:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+			/* X652 6.12: ioremap_nocache() removed (5.6); ioremap() is uncached */
+			pvLinAddr = (void __iomem *)ioremap(BasePAddr.uiAddr, ui32Bytes);
+#else
 			pvLinAddr = (void __iomem *)ioremap_nocache(BasePAddr.uiAddr, ui32Bytes);
+#endif
 			break;
 		case PVRSRV_MEMALLOCFLAG_CPU_WRITE_COMBINE:
 #if defined(CONFIG_X86) || defined(CONFIG_ARM) || defined(CONFIG_ARM64)
 			pvLinAddr = (void __iomem *)ioremap_wc(BasePAddr.uiAddr, ui32Bytes);
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+			pvLinAddr = (void __iomem *)ioremap(BasePAddr.uiAddr, ui32Bytes);
 #else
 			pvLinAddr = (void __iomem *)ioremap_nocache(BasePAddr.uiAddr, ui32Bytes);
 #endif
@@ -1732,6 +1756,22 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 	 * to be acquired in conjunction with this to disable page swapping.
 	 */
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+	/*
+	 * X652 6.12: mmap_sem became mmap_lock (5.8), and find_vma() must be
+	 * called with it held (mmap_assert_locked), so it is taken first here.
+	 */
+	mmap_write_lock(psMM);
+
+	/* Find the Virtual Memory Area associated with the user base address */
+	psVMA = find_vma(psMM, (uintptr_t)sCpuVAddrBase);
+	if (NULL == psVMA)
+	{
+		mmap_write_unlock(psMM);
+		eError = PVRSRV_ERROR_PMR_NO_CPU_MAP_FOUND;
+		return eError;
+	}
+#else
 	/* Find the Virtual Memory Area associated with the user base address */
 	psVMA = find_vma(psMM, (uintptr_t)sCpuVAddrBase);
 	if (NULL == psVMA)
@@ -1742,6 +1782,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	/* Acquire the memory sem */
 	down_write(&psMM->mmap_sem);
+#endif
 
 	psMapping = psVMA->vm_file->f_mapping;
 	
@@ -1769,7 +1810,11 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	if ((psVMA->vm_flags & VM_MIXEDMAP) || bIsLMA)
 	{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0))
+		vm_flags_set(psVMA, VM_MIXEDMAP);	/* X652 6.12: vm_flags is const (mm.h:996) */
+#else
 		psVMA->vm_flags |=  VM_MIXEDMAP;
+#endif
 		bMixedMap = IMG_TRUE;
 	}
 	else
@@ -1791,7 +1836,11 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
 				{
 					bMixedMap = IMG_TRUE;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0))
+					vm_flags_set(psVMA, VM_MIXEDMAP);
+#else
 					psVMA->vm_flags |= VM_MIXEDMAP;
+#endif
 					break;
 				}
 			}
@@ -1832,7 +1881,13 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 			if (bMixedMap)
 			{
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
+				/* X652 6.12: vm_insert_mixed() became vmf_insert_mixed() (mm.h:3718),
+				 * which returns VM_FAULT_NOPAGE on success */
+				vm_fault_t vmf = vmf_insert_mixed(psVMA, uiCPUVirtAddr, sPFN);
+
+				err = (vmf == VM_FAULT_NOPAGE) ? 0 : -EFAULT;
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
 				err = vm_insert_mixed(psVMA, uiCPUVirtAddr, sPFN);
 #else
 				err = vm_insert_mixed(psVMA, uiCPUVirtAddr, uiPFN);
@@ -1854,7 +1909,11 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	eError = PVRSRV_OK;
 	eFailed:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+	mmap_write_unlock(psMM);
+#else
 	up_write(&psMM->mmap_sem);
+#endif
 
 	return eError;
 }

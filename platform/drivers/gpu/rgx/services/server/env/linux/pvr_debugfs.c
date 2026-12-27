@@ -391,6 +391,20 @@ int PVRDebugFSInit(void)
 	mutex_init(&gDebugFSLock);
 
 	gpsPVRDebugFSEntryDir = debugfs_create_dir(PVR_DEBUGFS_DIR_NAME, NULL);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+	/*
+	 * X652 6.12: debugfs_create_dir() returns an ERR_PTR, never NULL
+	 * (-ENODEV without CONFIG_DEBUG_FS). The 4.9 NULL check let the driver
+	 * load without debugfs; keep that: children of an ERR_PTR parent fail
+	 * individually (IS_ERR checks below) and debugfs_remove() ignores it.
+	 */
+	if (IS_ERR(gpsPVRDebugFSEntryDir))
+	{
+		PVR_DPF((PVR_DBG_WARNING,
+			 "%s: no '%s' debugfs root directory (%ld), continuing without debugfs",
+			 __FUNCTION__, PVR_DEBUGFS_DIR_NAME, PTR_ERR(gpsPVRDebugFSEntryDir)));
+	}
+#endif
 	if (gpsPVRDebugFSEntryDir == NULL)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
