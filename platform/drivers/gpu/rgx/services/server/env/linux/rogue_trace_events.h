@@ -49,6 +49,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/tracepoint.h>
 #include <linux/time.h>
 
+#if !defined(ROGUE_ASSIGN_STR)
+/*
+ * X652 6.12: __assign_str() takes only the field name since 6.10; the source
+ * is the one given to __string() (include/trace/stages/stage6_event_callback.h).
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0))
+#define ROGUE_ASSIGN_STR(dst, src) __assign_str(dst)
+#else
+#define ROGUE_ASSIGN_STR(dst, src) __assign_str(dst, src)
+#endif
+#endif
+
 #define show_secs_from_ns(ns) \
 	({ \
 		u64 t = ns + (NSEC_PER_USEC / 2); \
@@ -89,9 +101,9 @@ TRACE_EVENT_FN(rogue_fence_update,
 	),
 
 	TP_fast_assign(
-		__assign_str(comm, comm);
-		__assign_str(cmd, cmd);
-		__assign_str(dm, dm);
+		ROGUE_ASSIGN_STR(comm, comm);
+		ROGUE_ASSIGN_STR(cmd, cmd);
+		ROGUE_ASSIGN_STR(dm, dm);
 		__entry->ctx_id = ctx_id;
 		__entry->offset = offset;
 		__entry->sync_fwaddr = sync_fwaddr;
@@ -136,9 +148,9 @@ TRACE_EVENT_FN(rogue_fence_check,
 	),
 
 	TP_fast_assign(
-		__assign_str(comm, comm);
-		__assign_str(cmd, cmd);
-		__assign_str(dm, dm);
+		ROGUE_ASSIGN_STR(comm, comm);
+		ROGUE_ASSIGN_STR(cmd, cmd);
+		ROGUE_ASSIGN_STR(dm, dm);
 		__entry->ctx_id = ctx_id;
 		__entry->offset = offset;
 		__entry->sync_fwaddr = sync_fwaddr;
@@ -171,8 +183,8 @@ TRACE_EVENT(rogue_create_fw_context,
 	),
 
 	TP_fast_assign(
-		__assign_str(comm, comm);
-		__assign_str(dm, dm);
+		ROGUE_ASSIGN_STR(comm, comm);
+		ROGUE_ASSIGN_STR(dm, dm);
 		__entry->ctx_id = ctx_id;
 	),
 
@@ -420,7 +432,7 @@ TRACE_EVENT_FN(rogue_firmware_activity,
 
 	TP_fast_assign(
 		__entry->timestamp = timestamp;
-		__assign_str(task, task);
+		ROGUE_ASSIGN_STR(task, task);
 		__entry->fw_event = fw_event;
 	),
 

@@ -1,3 +1,8 @@
+/*
+ * X652 6.12: the 4.9 Android include/trace/events/gpu.h (not in ACK 6.12),
+ * used by pvr_gputrace.c, which defines these tracepoints itself when
+ * CONFIG_GPU_TRACEPOINTS is unset. Only GPU_TRACE_ASSIGN_STR is new.
+ */
 #undef TRACE_SYSTEM
 #define TRACE_SYSTEM gpu
 
@@ -6,6 +11,19 @@
 
 #include <linux/tracepoint.h>
 #include <linux/time.h>
+#include <linux/version.h>
+
+#if !defined(GPU_TRACE_ASSIGN_STR)
+/*
+ * X652 6.12 (not in the 4.9 file): __assign_str() takes only the field name
+ * since 6.10; the source is the one given to __string().
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0))
+#define GPU_TRACE_ASSIGN_STR(dst, src) __assign_str(dst)
+#else
+#define GPU_TRACE_ASSIGN_STR(dst, src) __assign_str(dst, src)
+#endif
+#endif
 
 #define show_secs_from_ns(ns) \
 	({ \
@@ -71,7 +89,7 @@ TRACE_EVENT(gpu_sched_switch,
 	),
 
 	TP_fast_assign(
-		__assign_str(gpu_name, gpu_name);
+		GPU_TRACE_ASSIGN_STR(gpu_name, gpu_name);
 		__entry->timestamp = timestamp;
 		__entry->next_ctx_id = next_ctx_id;
 		__entry->next_prio = next_prio;
@@ -125,7 +143,7 @@ TRACE_EVENT(gpu_job_enqueue,
 	TP_fast_assign(
 		__entry->ctx_id = ctx_id;
 		__entry->job_id = job_id;
-		__assign_str(type, type);
+		GPU_TRACE_ASSIGN_STR(type, type);
 	),
 
 	TP_printk("ctx_id=%lu job_id=%lu type=%s",
