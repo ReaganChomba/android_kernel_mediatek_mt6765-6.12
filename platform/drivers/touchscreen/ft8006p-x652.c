@@ -18,8 +18,11 @@
  * firmware started again). Nothing here uses SPI or the reset while the panel is off.
  * Both drivers request the reset line non-exclusively.
  *
- * Left out: the wake gestures (bias kept on), and the LCD bias power cycle that 4.9
- * did when register 0xc8 read 1. It is logged.
+ * LCD bias power cycle: as 4.9 x652_fts_esd_work, when register 0xc8 reads 1 at a
+ * check, the display driver cycles the bias enables (x652_panel_bias_cycle) and the
+ * chip gets register 0xc9 = 1.
+ *
+ * Left out: the wake gestures (bias kept on).
  */
 #include <linux/delay.h>
 #include <linux/firmware.h>
@@ -64,7 +67,7 @@ struct fts {
 	bool fw_running;
 	bool fw_recovery;
 	bool fw_missing;
-	bool bias_logged;
+	unsigned int bias_cycles;	/* LCD bias power cycles the chip asked for */
 	bool paused;		/* the panel is being powered off or is off */
 	struct notifier_block panel_nb;
 	unsigned int fw_failures;
@@ -446,9 +449,20 @@ static void fts_check_work(struct work_struct *work)
 		queue_work(ts->wq, &ts->fw_work);
 		goto out;
 	}
-	if (!ts->bias_logged && !fts_read_reg(ts, 0xc8, &value) && value == 1) {
-		dev_warn(dev, "chip asks for an LCD bias power cycle; not supported yet\n");
-		ts->bias_logged = true;
+	value = 0;
+	if (!fts_read_reg(ts, 0xc8, &value) && value == 1) {
+		/* 4.9 x652_fts_esd_work: bias ENN/ENP cycle, then register 0xc9 = 1 */
+		static const u8 done[] = { 0xc9, 0x01 };
+		int ret = x652_panel_bias_cycle();
+
+		if (ret) {
+			dev_warn_ratelimited(dev, "chip asks for an LCD bias power cycle: not done (%d)\n", ret);
+		} else {
+			memcpy(ts->packet, done, sizeof(done));
+			ret = fts_write(ts, ts->packet, 1, sizeof(done), true);
+			dev_info(dev, "LCD bias power cycle %u done, register 0xc9 = 1 %s\n",
+				 ++ts->bias_cycles, ret ? "not written" : "written");
+		}
 	}
 out:
 	mutex_unlock(&ts->lock);

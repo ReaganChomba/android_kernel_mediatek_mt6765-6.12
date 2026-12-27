@@ -21,5 +21,7 @@ enum x652_panel_event {
 
 int x652_panel_register_client(struct notifier_block *nb);
 int x652_panel_unregister_client(struct notifier_block *nb);
+/* 4.9 fts_x652.c x652_fts_esd_work LCD bias ENN/ENP cycle; 0, or -ENODEV/-EBUSY/-EAGAIN */
+int x652_panel_bias_cycle(void);
 
 #endif

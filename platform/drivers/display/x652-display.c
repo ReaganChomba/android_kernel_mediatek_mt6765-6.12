@@ -270,6 +270,7 @@ struct x652 {
 	phys_addr_t vram;
 	atomic_long_t allocated;	/* bytes in buffers */
 	struct mutex lock;	/* backlight */
+	struct mutex power_lock;	/* panel power off/on and the bias cycle */
 	bool blanked;
 };
 
@@ -813,6 +814,49 @@ static void x652_panel_wake(struct x652 *d)
 		x652_panel_on(d);
 }
 
+/*
+ * LCD bias power cycle for the touch driver: 4.9 fts_x652.c x652_fts_esd_work, when
+ * the chip's register 0xc8 reads 1: ENN low, 5 ms, ENP low, 6 ms, ENP high, 5 ms, ENN
+ * high (disp_dts_gpio_select_state on the LCD bias states; no KTD2151 writes there).
+ * The caller then writes 1 to the chip's register 0xc9. Only while the panel is on
+ * with its power lines found at probe; -EBUSY while a panel off/on is running (the
+ * touch driver asks again at its next check, and a trylock cannot deadlock with the
+ * panel events, which wait for that check).
+ */
+static struct x652 *x652_power_dev;	/* set at probe if power_ok */
+
+int x652_panel_bias_cycle(void)
+{
+	struct x652 *d = READ_ONCE(x652_power_dev);
+	int ret = 0;
+
+	if (!d)
+		return -ENODEV;
+	if (!mutex_trylock(&d->power_lock))
+		return -EBUSY;
+	if (!d->panel_on) {
+		ret = -EAGAIN;
+		goto out;
+	}
+	x652_pin(d->enn, 0);
+	msleep(5);
+	x652_pin(d->enp, 0);
+	msleep(6);
+	x652_pin(d->enp, 1);
+	msleep(5);
+	x652_pin(d->enn, 1);
+	dev_info(d->drm.dev, "LCD bias power cycle for the touch chip\n");
+out:
+	mutex_unlock(&d->power_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(x652_panel_bias_cycle);
+
+static void x652_power_dev_clear(void *data)
+{
+	WRITE_ONCE(x652_power_dev, NULL);
+}
+
 /* Probe: take the lines as they are; use them only if LK's state is what 4.9 leaves. */
 static void x652_put_i2c(void *client)
 {
@@ -860,6 +904,8 @@ static void x652_power_probe(struct x652 *d, struct device *dev)
 	    !(readl(d->dsi + DSI_START) & DSI_START_VIDEO))
 		why = why ?: "DSI0 not in started burst video mode";
 	d->power_ok = !why;
+	if (d->power_ok && !devm_add_action_or_reset(dev, x652_power_dev_clear, NULL))
+		WRITE_ONCE(x652_power_dev, d);
 	dev_info(dev, "panel power %s%s%s\n", d->power_ok ? "available" : "not available: ",
 		 why ?: "", panel_power ? "" : " (off, panel_power=0)");
 }
@@ -1012,7 +1058,9 @@ static void x652_enable(struct drm_simple_display_pipe *pipe, struct drm_crtc_st
 {
 	struct x652 *d = to_x652(pipe->crtc.dev);
 
+	mutex_lock(&d->power_lock);
 	x652_panel_wake(d);
+	mutex_unlock(&d->power_lock);
 	if (plane->fb)
 		x652_show(d, plane->fb);
 	if (d->vsync)
@@ -1028,7 +1076,9 @@ static void x652_disable(struct drm_simple_display_pipe *pipe)
 	x652_blank(d, true);
 	if (d->vsync)
 		drm_crtc_vblank_off(&pipe->crtc);
+	mutex_lock(&d->power_lock);
 	x652_panel_off(d);
+	mutex_unlock(&d->power_lock);
 }
 
 static void x652_update(struct drm_simple_display_pipe *pipe, struct drm_plane_state *old)
@@ -1179,6 +1229,7 @@ static int x652_probe(struct platform_device *pdev)
 	if (IS_ERR(d))
 		return PTR_ERR(d);
 	mutex_init(&d->lock);
+	mutex_init(&d->power_lock);
 
 	ret = x652_map(d, pdev);
 	if (ret)

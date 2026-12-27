@@ -290,8 +290,11 @@ The chip has no flash and needs
 `focaltech_ts_fw_ft8006p_hdp_dsi_vdo_tm_tm_x652.bin` in a firmware directory at
 every start. The file is proprietary and not in this repository; without it the
 driver finds the chip, reports the missing file and asks again every 8 seconds.
-Not included yet: sleeping with the panel, wake gestures, and the LCD bias power
-cycle that the chip can ask for (logged only).
+Sleeping with the panel: see the display's panel power. When the chip asks for
+an LCD bias power cycle (register 0xc8 = 1 at the 8 s check), the display driver
+cycles the bias enables as 4.9 `x652_fts_esd_work` (ENN low, 5 ms, ENP low, 6 ms,
+ENP high, 5 ms, ENN high; `x652_panel_bias_cycle`) and the touch driver writes 1
+to register 0xc9. Not included yet: wake gestures.
 
 The smoke init shows colour bars and a grey ramp, and draws where a finger
 touches.
