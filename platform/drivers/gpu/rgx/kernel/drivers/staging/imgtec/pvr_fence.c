@@ -47,6 +47,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 
 #include "pvr_fence.h"
 #include "services_kernel_client.h"
@@ -341,7 +342,8 @@ pvr_fence_context_create_common(void *dev_cookie,
 	fctx->fence_wq = fence_status_wq;
 
 	fctx->fence_context = dma_fence_context_alloc(1);
-	strlcpy(fctx->name, name, sizeof(fctx->name));
+	/* X652 6.12: strlcpy is gone (6.8); strscpy exists since 4.3 */
+	strscpy(fctx->name, name, sizeof(fctx->name));
 
 	srv_err = SyncCheckpointContextCreate(dev_cookie,
 				&fctx->sync_checkpoint_context);
@@ -516,8 +518,9 @@ void pvr_fence_fence_value_str(struct dma_fence *fence, char *str, int size)
 
 	if (pvr_fence) {
 		snprintf(str, size,
-			 "%u: (%s%s) refs=%u fwaddr=%#08x enqueue=%u status=%-9s %s%s",
-			 pvr_fence->fence->seqno,
+			 /* X652 6.12: dma_fence::seqno is u64 (dma-fence.h:93) */
+			 "%llu: (%s%s) refs=%u fwaddr=%#08x enqueue=%u status=%-9s %s%s",
+			 (u64) pvr_fence->fence->seqno,
 			 test_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT,
 				  &pvr_fence->fence->flags) ? "+" : "-",
 			 test_bit(DMA_FENCE_FLAG_SIGNALED_BIT,
@@ -715,8 +718,9 @@ void pvr_fence_foreign_fence_value_str(struct dma_fence *fence, char *str, int s
 	 * shadow copy. This is done as the shadow fence flag bits aren't used.
 	 */
 	snprintf(str, size,
-		 "%u: (%s%s) refs=%u fwaddr=%#08x cur=%#08x nxt=%#08x %s",
-		 fence->seqno,
+		 /* X652 6.12: dma_fence::seqno is u64 (dma-fence.h:93) */
+		 "%llu: (%s%s) refs=%u fwaddr=%#08x cur=%#08x nxt=%#08x %s",
+		 (u64) fence->seqno,
 		 test_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT,
 			  &pvr_fence->fence->flags) ? "+" : "-",
 		 test_bit(DMA_FENCE_FLAG_SIGNALED_BIT,
@@ -763,9 +767,9 @@ pvr_fence_foreign_release(struct dma_fence *fence)
 		struct dma_fence *foreign_fence = pvr_fence->fence;
 
 		PVR_FENCE_TRACE(&pvr_fence->base,
-				"released fence for foreign fence %llu#%d (%s)\n",
+				"released fence for foreign fence %llu#%llu (%s)\n",
 				(u64) pvr_fence->fence->context,
-				pvr_fence->fence->seqno, pvr_fence->name);
+				(u64) pvr_fence->fence->seqno, pvr_fence->name);
 		trace_pvr_fence_foreign_release(pvr_fence);
 
 		spin_lock_irqsave(&fctx->list_lock, flags);
@@ -808,9 +812,9 @@ pvr_fence_foreign_signal_sync(struct dma_fence *fence, struct dma_fence_cb *cb)
 	queue_work(fctx->fence_wq, &fctx->check_status_work);
 
 	PVR_FENCE_TRACE(&pvr_fence->base,
-			"foreign fence %llu#%d signalled (%s)\n",
+			"foreign fence %llu#%llu signalled (%s)\n",
 			(u64) pvr_fence->fence->context,
-			pvr_fence->fence->seqno, pvr_fence->name);
+			(u64) pvr_fence->fence->seqno, pvr_fence->name);
 
 	/* Drop the reference on the base fence */
 	dma_fence_put(&pvr_fence->base);
@@ -898,9 +902,9 @@ pvr_fence_create_from_fence(struct pvr_fence_context *fctx,
 	kref_get(&fctx->kref);
 
 	PVR_FENCE_TRACE(&pvr_fence->base,
-			"created fence from foreign fence %llu#%d (%s)\n",
+			"created fence from foreign fence %llu#%llu (%s)\n",
 			(u64) pvr_fence->fence->context,
-			pvr_fence->fence->seqno, name);
+			(u64) pvr_fence->fence->seqno, name);
 
 	err = dma_fence_add_callback(fence, &pvr_fence->cb,
 				     pvr_fence_foreign_signal_sync);
@@ -913,9 +917,9 @@ pvr_fence_create_from_fence(struct pvr_fence_context *fctx,
 		 */
 		pvr_fence_sync_signal(pvr_fence);
 		PVR_FENCE_TRACE(&pvr_fence->base,
-				"foreign fence %llu#%d already signaled (%s)\n",
+				"foreign fence %llu#%llu already signaled (%s)\n",
 				(u64) pvr_fence->fence->context,
-				pvr_fence->fence->seqno,
+				(u64) pvr_fence->fence->seqno,
 				name);
 		dma_fence_put(&pvr_fence->base);
 	}

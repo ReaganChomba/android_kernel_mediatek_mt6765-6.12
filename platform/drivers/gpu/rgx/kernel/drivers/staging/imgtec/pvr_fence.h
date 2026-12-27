@@ -189,7 +189,17 @@ static inline void pvr_fence_cleanup(void)
 	 * Ensure any outstanding work needed to destroy PVR fence
 	 * contexts has completed, by flushing the global workqueue.
 	 */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0))
+	/*
+	 * X652 6.12: flush_scheduled_work() is __flush_workqueue(system_wq)
+	 * plus a __compiletime_warning (workqueue.h:768-776). Same flush, no
+	 * warning; the destroy work is queued on system_wq by
+	 * schedule_delayed_work() in pvr_fence.c.
+	 */
+	__flush_workqueue(system_wq);
+#else
 	flush_scheduled_work();
+#endif
 }
 
 #if defined(PVR_FENCE_DEBUG)
@@ -216,6 +226,28 @@ static inline void pvr_fence_cleanup(void)
 		pr_err("c %llu: (PVR) " fmt, (u64) __fctx->fence_context,  \
 		       ## __VA_ARGS__);                                    \
 	} while (0)
+
+#if !defined(DMA_FENCE_ERR)
+/*
+ * X652 6.12: DMA_FENCE_WARN/DMA_FENCE_ERR are gone from <linux/dma-fence.h>.
+ * Same text as the 4.9 FENCE_WARN/FENCE_ERR (4.9 include/linux/fence.h:472-484),
+ * with the seqno printed as u64 (struct dma_fence::seqno is u64 in 6.12,
+ * dma-fence.h:93).
+ */
+#define DMA_FENCE_WARN(f, fmt, args...)                                    \
+	do {                                                               \
+		struct dma_fence *__ff = (f);                              \
+		pr_warn("f %llu#%llu: " fmt, (u64) __ff->context,          \
+			(u64) __ff->seqno, ##args);                        \
+	} while (0)
+
+#define DMA_FENCE_ERR(f, fmt, args...)                                     \
+	do {                                                               \
+		struct dma_fence *__ff = (f);                              \
+		pr_err("f %llu#%llu: " fmt, (u64) __ff->context,           \
+		       (u64) __ff->seqno, ##args);                         \
+	} while (0)
+#endif
 
 #if defined(PVR_FENCE_DEBUG)
 #define PVR_FENCE_TRACE(f, fmt, ...)                                       \

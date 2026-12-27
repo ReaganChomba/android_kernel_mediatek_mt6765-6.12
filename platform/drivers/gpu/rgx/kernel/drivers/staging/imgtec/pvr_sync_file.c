@@ -53,6 +53,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include <linux/version.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/fs.h>
 #include <linux/sync_file.h>
 #include <linux/file.h>
@@ -63,6 +64,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define sync_file_user_name(s)	((s)->name)
 #else
 #define sync_file_user_name(s)	((s)->user_name)
+#endif
+
+/*
+ * X652 6.12: access_ok() lost its VERIFY_* type argument in 5.0
+ * (6.12 arch/arm64/include/asm/uaccess.h:38).
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+#define pvr_sync_access_ok(type, addr, size)	access_ok(addr, size)
+#else
+#define pvr_sync_access_ok(type, addr, size)	access_ok(type, addr, size)
 #endif
 
 #define PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile, fmt, ...) \
@@ -178,7 +189,8 @@ static int pvr_sync_open(struct inode *inode, struct file *file)
 	if (!timeline)
 		goto err_out;
 
-	strlcpy(timeline->name, task_comm, sizeof(timeline->name));
+	/* X652 6.12: strlcpy is gone (6.8); strscpy exists since 4.3 */
+	strscpy(timeline->name, task_comm, sizeof(timeline->name));
 	timeline->file = file;
 	timeline->is_sw = false;
 
@@ -332,7 +344,7 @@ enum PVRSRV_ERROR pvr_sync_create_fence(const char *fence_name,
 		err = PVRSRV_ERROR_OUT_OF_MEMORY;
 		goto err_destroy_fence;
 	}
-	strlcpy(sync_file_user_name(sync_file),
+	strscpy(sync_file_user_name(sync_file),
 		pvr_fence->name,
 		sizeof(sync_file_user_name(sync_file)));
 	dma_fence_put(&pvr_fence->base);
@@ -501,7 +513,7 @@ static long pvr_sync_ioctl_rename(struct pvr_sync_timeline *timeline,
 	int err = 0;
 	struct pvr_sync_rename_ioctl_data data;
 
-	if (!access_ok(VERIFY_READ, user_data, sizeof(data))) {
+	if (!pvr_sync_access_ok(VERIFY_READ, user_data, sizeof(data))) {
 		err = -EFAULT;
 		goto err;
 	}
@@ -512,9 +524,9 @@ static long pvr_sync_ioctl_rename(struct pvr_sync_timeline *timeline,
 	}
 
 	data.szName[sizeof(data.szName) - 1] = '\0';
-	strlcpy(timeline->name, data.szName, sizeof(timeline->name));
+	strscpy(timeline->name, data.szName, sizeof(timeline->name));
 	if (timeline->hw_fence_context)
-		strlcpy(timeline->hw_fence_context->name, data.szName,
+		strscpy(timeline->hw_fence_context->name, data.szName,
 			sizeof(timeline->hw_fence_context->name));
 
 err:
