@@ -57,7 +57,7 @@
 #define MAX_PACKET_ALLOWED                2000
 
 
-static INT32 gDbgLevel = UART_LOG_INFO;
+static INT32 __maybe_unused gDbgLevel = UART_LOG_INFO;
 
 #define UART_PR_DBG(fmt, arg...)	\
 ((void)0)

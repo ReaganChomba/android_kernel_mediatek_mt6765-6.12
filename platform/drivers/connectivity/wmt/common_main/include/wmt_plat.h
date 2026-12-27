@@ -52,7 +52,8 @@ extern INT32 wmtPlatLogLvl;
 #define WMT_PLAT_PR_LOUD(fmt, arg...) \
 ((void)0)
 #define WMT_PLAT_pr_info(fmt, arg...) \
-((void)0)
+	do { if (wmtPlatLogLvl >= WMT_PLAT_LOG_INFO) \
+		pr_info(DFT_TAG "[I]%s:" fmt, __func__, ##arg); } while (0)
 #define WMT_PLAT_PR_DBG(fmt, arg...) \
 ((void)0)
 

@@ -197,10 +197,8 @@ INT32 wmt_idc_msg_to_lte_handing(VOID)
 					gWmtIdcInfo.iit.msg_id =
 						opcode + IPC_EL1_MSG_ID_BEGIN - LTE_MSG_ID_OFFSET + 1;
 					/*handling flag value in wmt cmd */
-					if (gWmtIdcInfo.iit.msg_id == IPC_MSG_ID_MD_CONSYS_VERIFICATION_REQ)
-						gWmtIdcInfo.iit.dest_mod_id = MD_MOD_GMMGR;
-					else
-						gWmtIdcInfo.iit.dest_mod_id = MD_MOD_EL1;
+					/* X652 keeps the MD_MOD_EL1 destination set at init.
+					 * Stock .text+0x54430 has no per-message destination rewrite. */
 
 					mtk_conn_md_bridge_send_msg(&gWmtIdcInfo.iit);
 					WMT_DBG_FUNC("CONN->LTE: (0x%x->0x%x)\n", opcode,

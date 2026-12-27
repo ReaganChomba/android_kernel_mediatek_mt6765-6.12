@@ -42,9 +42,15 @@
 #endif
 
 #define WMT_LOUD_FUNC(fmt, arg...) no_printk(DFT_TAG "[L]%s:" fmt, __func__, ##arg)
-#define WMT_INFO_FUNC(fmt, arg...) no_printk(DFT_TAG "[I]%s:" fmt, __func__, ##arg)
-#define WMT_WARN_FUNC(fmt, arg...) no_printk(DFT_TAG "[W]%s:" fmt, __func__, ##arg)
-#define WMT_ERR_FUNC(fmt, arg...) no_printk(DFT_TAG "[E]%s(%d):" fmt, __func__, __LINE__, ##arg)
+#define WMT_INFO_FUNC(fmt, arg...) \
+	do { if (gWmtDbgLvl >= WMT_LOG_INFO) \
+		pr_info(DFT_TAG "[I]%s:" fmt, __func__, ##arg); } while (0)
+#define WMT_WARN_FUNC(fmt, arg...) \
+	do { if (gWmtDbgLvl >= WMT_LOG_WARN) \
+		pr_warn(DFT_TAG "[W]%s:" fmt, __func__, ##arg); } while (0)
+#define WMT_ERR_FUNC(fmt, arg...) \
+	do { if (gWmtDbgLvl >= WMT_LOG_ERR) \
+		pr_err(DFT_TAG "[E]%s(%d):" fmt, __func__, __LINE__, ##arg); } while (0)
 #define WMT_DBG_FUNC(fmt, arg...) no_printk(DFT_TAG "[D]%s:" fmt, __func__, ##arg)
 #define WMT_TRC_FUNC(f) no_printk(DFT_TAG "<%s> <%d>\n", __func__, __LINE__)
 

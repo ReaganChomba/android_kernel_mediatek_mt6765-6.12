@@ -130,9 +130,7 @@ static INT32 consys_is_connsys_reg(UINT32 addr);
 static INT32 consys_is_host_csr(SIZE_T addr);
 static INT32 consys_dump_osc_state(P_CONSYS_STATE state);
 static VOID consys_set_pdma_axi_rready_force_high(UINT32 enable);
-static VOID consys_infra_reg_dump(VOID);
 static VOID consys_get_ant_sel_cr_addr(PUINT32 default_invert_cr, PUINT32 default_invert_bit);
-static INT32 consys_calibration_backup_restore_support(VOID);
 static UINT64 consys_get_options(VOID);
 
 /*******************************************************************************
@@ -222,9 +220,7 @@ WMT_CONSYS_IC_OPS consys_ic_ops = {
 	.consys_ic_is_host_csr = consys_is_host_csr,
 	.consys_ic_dump_osc_state = consys_dump_osc_state,
 	.consys_ic_set_pdma_axi_rready_force_high = consys_set_pdma_axi_rready_force_high,
-	.consys_ic_infra_reg_dump = consys_infra_reg_dump,
 	.consys_ic_get_ant_sel_cr_addr = consys_get_ant_sel_cr_addr,
-	.consys_ic_calibration_backup_restore = consys_calibration_backup_restore_support,
 	.consys_ic_get_options = consys_get_options,
 };
 
@@ -1078,43 +1074,55 @@ static INT32 consys_read_irq_info_from_dts(struct platform_device *pdev, PINT32 
 	return 0;
 }
 
+/* X652 owns DT resources 0..9. Managed actions preserve of_iomap's
+ * mapping semantics and clear cached pointers on probe failure or detach.
+ */
+static void x652_consys_release_reg(void *data)
+{
+	SIZE_T *base = data;
+
+	if (*base) {
+		iounmap((void __iomem *)*base);
+		*base = 0;
+	}
+}
+
 static INT32 consys_read_reg_from_dts(struct platform_device *pdev)
 {
-	INT32 iRet = -1;
-	struct device_node *node = NULL;
+	struct device_node *node = pdev->dev.of_node;
+	struct {
+		SIZE_T *base;
+		unsigned int index;
+	} resources[] = {
+		{ &conn_reg.mcu_base, MCU_BASE_INDEX },
+		{ &conn_reg.ap_rgu_base, TOP_RGU_BASE_INDEX },
+		{ &conn_reg.topckgen_base, INFRACFG_AO_BASE_INDEX },
+		{ &conn_reg.spm_base, SPM_BASE_INDEX },
+		{ &conn_reg.mcu_top_misc_off_base, MCU_TOP_MISC_OFF_BASE_INDEX },
+		{ &conn_reg.mcu_conn_hif_on_base, MCU_CONN_HIF_ON_BASE_INDEX },
+		{ &conn_reg.mcu_cfg_on_base, MCU_CFG_ON_BASE_INDEX },
+		{ &conn_reg.mcu_cirq_base, MCU_CIRQ_BASE_INDEX },
+		{ &conn_reg.mcu_top_misc_on_base, MCU_TOP_MISC_ON_BASE_INDEX },
+		{ &conn_reg.mcu_conn_hif_pdma_base, MCU_CONN_HIF_PDMA_BASE_INDEX },
+	};
+	unsigned int i;
+	int ret;
 
-	node = pdev->dev.of_node;
-	if (node) {
-		/* registers base address */
-		conn_reg.mcu_base = (SIZE_T) of_iomap(node, MCU_BASE_INDEX);
-		conn_reg.ap_rgu_base = (SIZE_T) of_iomap(node, TOP_RGU_BASE_INDEX);
-		conn_reg.topckgen_base = (SIZE_T) of_iomap(node, INFRACFG_AO_BASE_INDEX);
-		conn_reg.spm_base = (SIZE_T) of_iomap(node, SPM_BASE_INDEX);
-		conn_reg.mcu_top_misc_off_base = (SIZE_T) of_iomap(node, MCU_TOP_MISC_OFF_BASE_INDEX);
-		conn_reg.mcu_conn_hif_on_base = (SIZE_T) of_iomap(node, MCU_CONN_HIF_ON_BASE_INDEX);
-		conn_reg.mcu_cfg_on_base = (SIZE_T) of_iomap(node, MCU_CFG_ON_BASE_INDEX);
-		conn_reg.mcu_cirq_base = (SIZE_T) of_iomap(node, MCU_CIRQ_BASE_INDEX);
-		conn_reg.mcu_top_misc_on_base = (SIZE_T) of_iomap(node, MCU_TOP_MISC_ON_BASE_INDEX);
-		conn_reg.mcu_conn_hif_pdma_base = (SIZE_T) of_iomap(node, MCU_CONN_HIF_PDMA_BASE_INDEX);
-		conn_reg.infracfg_reg_base = (SIZE_T) of_iomap(node, INFRACFG_REG_BASE_INDEX);
+	if (!node)
+		return -ENODEV;
 
-		WMT_PLAT_PR_DBG("Get base mcu(0x%zx), rgu(0x%zx), topckgen(0x%zx), spm(0x%zx)\n",
-				conn_reg.mcu_base, conn_reg.ap_rgu_base,
-				conn_reg.topckgen_base, conn_reg.spm_base);
-		WMT_PLAT_PR_DBG("Get base misc_off(0x%zx), hif_on(0x%zx), cfg_on(0x%zx), misc_on(0x%zx)\n",
-				conn_reg.mcu_top_misc_off_base,
-				conn_reg.mcu_conn_hif_on_base,
-				conn_reg.mcu_cfg_on_base,
-				conn_reg.mcu_top_misc_on_base);
-		WMT_PLAT_PR_DBG("Get hif_pdma(0x%zx)\n",
-				conn_reg.mcu_conn_hif_pdma_base);
-		WMT_PLAT_PR_DBG("Get infracfg_reg(0x%zx)\n",
-				conn_reg.infracfg_reg_base);
-	} else {
-		WMT_PLAT_pr_info("[%s] can't find CONSYS compatible node\n", __func__);
-		return iRet;
+	for (i = 0; i < ARRAY_SIZE(resources); i++) {
+		*resources[i].base = (SIZE_T)of_iomap(node, resources[i].index);
+		if (!*resources[i].base) {
+			dev_err(&pdev->dev, "X652 CONSYS resource %u unavailable\n",
+				resources[i].index);
+			return -ENXIO;
+		}
+		ret = devm_add_action_or_reset(&pdev->dev,
+				x652_consys_release_reg, resources[i].base);
+		if (ret)
+			return ret;
 	}
-
 	return 0;
 }
 
@@ -1359,31 +1367,7 @@ static VOID consys_set_pdma_axi_rready_force_high(UINT32 enable)
 			       CONSYS_PDMA_AXI_RREADY_MASK);
 }
 
-static VOID consys_infra_reg_dump(VOID)
-{
-	UINT32 infra_topaxi_si3_sta =
-		CONSYS_REG_READ(conn_reg.infracfg_reg_base + INFRAGCFG_REG_TOPAXI_SI3_STA_OFFSET);
-	UINT32 infra_topaxi_mi_sta =
-		CONSYS_REG_READ(conn_reg.infracfg_reg_base + INFRAGCFG_REG_TOPAXI_MI_STA_OFFSET);
-	UINT32 infra_topaxi_prot_sta0 =
-		CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_AHBAXI_PROT_STA0_OFFSET);
-	UINT32 infra_topaxi_prot_sta1 =
-		CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_AHBAXI_PROT_STA1_OFFSET);
 
-
-	WMT_PLAT_pr_info("INFRA_TOPAXI_SI3_STA(0x%zx): 0x%x\n",
-		conn_reg.infracfg_reg_base + INFRAGCFG_REG_TOPAXI_SI3_STA_OFFSET,
-		infra_topaxi_si3_sta);
-	WMT_PLAT_pr_info("INFRA_TOPAXI_MI_STA(0x%zx): 0x%x\n",
-		conn_reg.infracfg_reg_base + INFRAGCFG_REG_TOPAXI_MI_STA_OFFSET,
-		infra_topaxi_mi_sta);
-	WMT_PLAT_pr_info("INFRA_TOPAXI_PROTECTEN_STA0(0x%zx): 0x%x\n",
-		conn_reg.topckgen_base + CONSYS_AHBAXI_PROT_STA0_OFFSET,
-		infra_topaxi_prot_sta0);
-	WMT_PLAT_pr_info("INFRA_TOPAXI_PROTECTEN_STA1(0x%zx): 0x%x\n",
-		conn_reg.topckgen_base + CONSYS_AHBAXI_PROT_STA1_OFFSET,
-		infra_topaxi_prot_sta1);
-}
 
 static VOID consys_get_ant_sel_cr_addr(PUINT32 default_invert_cr, PUINT32 default_invert_bit)
 {
@@ -1410,10 +1394,7 @@ static VOID consys_get_ant_sel_cr_addr(PUINT32 default_invert_cr, PUINT32 defaul
 	}
 }
 
-static INT32 consys_calibration_backup_restore_support(VOID)
-{
-	return 1;
-}
+
 
 static UINT64 consys_get_options(VOID)
 {

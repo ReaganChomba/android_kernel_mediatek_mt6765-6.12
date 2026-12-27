@@ -1926,8 +1926,8 @@ static VOID stp_sdio_tx_wkr(struct work_struct *work)
 	UINT32 idx;
 	MTK_WCN_STP_SDIO_PKT_BUF *pb;
 	struct timeval now;
-	UINT64 ts;
-	ULONG nsec;
+	UINT64 __maybe_unused ts;
+	ULONG __maybe_unused nsec;
 
 	p_info = container_of(work, MTK_WCN_STP_SDIO_HIF_INFO, tx_work);
 	ret = HIF_SDIO_ERR_SUCCESS;

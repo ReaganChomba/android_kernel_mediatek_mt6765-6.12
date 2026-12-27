@@ -281,6 +281,10 @@ static INT32 wmt_thermal_register(struct platform_device *pdev)
 	struct thermal_zone_device *tz;
 	int ret;
 
+	/* X652 uses native mtktswmt unless DT declares an OF provider. */
+	if (!of_find_property(pdev->dev.of_node, "#thermal-sensor-cells", NULL))
+		return 0;
+
 	/* register thermal zone */
 	tz = devm_thermal_zone_of_sensor_register(
 		&pdev->dev, 0, NULL, &tz_wmt_thermal_ops);
