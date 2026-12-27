@@ -23,18 +23,20 @@
  * vertical blanking before the next frame, and page-flip events are sent there. If
  * that interrupt does not arrive at probe, changes are written at once as before.
  *
- * Panel power (panel_power=1, off by default until tested on the phone): the 4.9
- * suspend/resume sequence. Off: video stopped (DSI command mode), DCS 0x28, 20 ms,
- * 0x10, 270 ms, then the LCD bias off (ENN, 5 ms, ENP). On: bias on with the KTD2151
- * writes, touch and panel reset, the 113-entry init table in command mode ending
- * with 0x11, video again, 0x29 at least 120 ms after the 0x11. Unlike 4.9 the DSI
- * stays powered and configured (no ULPS, no clock gating, no DSI reset) and OVL0,
- * RDMA0 and the mutex are not touched; their start of frame comes from DSI0. The
- * touch driver is told before and after (x652-panel-client.h) because the FT8006P is
- * one chip for screen and touch and shares the reset. With panel_power=0 the output
- * off/on only switches the backlight (device runs 17 and 19: picture right).
- * Device run 18 tried sleep in/out alone through the video-mode command path: the
- * picture came back with black columns at the left; 4.9 never does that.
+ * Panel power (panel_power=1, the default): the 4.9 suspend/resume sequence. Off:
+ * video stopped (DSI command mode), OVL0_2L/OVL0/RDMA0 stopped, DCS 0x28, 20 ms,
+ * 0x10, 270 ms, then the LCD bias off (ENN, 5 ms, ENP). On: mutex, OVL0_2L, OVL0,
+ * RDMA0 and DSI0 reset, bias on with the KTD2151 writes, touch and panel reset, the
+ * 113-entry init table in command mode ending with 0x11, OVL/RDMA/mutex started,
+ * video again, 0x29 at least 120 ms after the 0x11. Unlike 4.9 the DSI stays powered
+ * (no ULPS, no clock gating) and nothing is reconfigured, as in the 4.9 ESD recovery.
+ * path_reset=0 leaves OVL/RDMA/mutex/DSI running as in device run 23 (three cycles,
+ * no errors, picture not checked). The touch driver is told before and after
+ * (x652-panel-client.h) because the FT8006P is one chip for screen and touch and
+ * shares the reset. With panel_power=0 the output off/on only switches the backlight
+ * (device runs 17 and 19: picture right). Device run 18 tried sleep in/out alone
+ * through the video-mode command path: the picture came back with black columns at
+ * the left; 4.9 never does that.
  *
  * Not included yet: system suspend, the touch gesture mode (bias kept on), more
  * than one layer.
@@ -95,7 +97,20 @@
 /* larb0 */
 #define LARB_NON_SEC_CON_OVL0	0x380
 #define LARB_MMU_EN		BIT(0)
-/* OVL0 */
+/* OVL0 and OVL0_2L (4.9 ddp_reg_ovl.h:27-96, 312) */
+#define OVL_INTEN		0x004
+#define OVL_INTSTA		0x008
+#define OVL_EN			0x00c
+#define OVL_EN_OVL		BIT(0)
+#define OVL_EN_HF_FOVL_CK_ON	BIT(10)
+#define OVL_RST			0x014
+#define OVL_DATAPATH_CON	0x024
+#define DP_LAYER_SMI_ID_EN	BIT(0)
+#define DP_OUTPUT_NO_RND	BIT(3)
+#define DP_GCLAST_EN		BIT(24)
+#define DP_OUTPUT_CLAMP		BIT(26)
+#define OVL_FLOW_CTRL_DBG	0x240
+#define OVL_IDLE		0x3	/* 4.9 ddp_ovl.c:224 */
 #define OVL_ROI_SIZE		0x020
 #define OVL_SRC_CON		0x02c
 #define OVL_L3_EN		BIT(3)
@@ -115,11 +130,22 @@
 #define RDMA_FRAME_DONE		BIT(2)
 #define RDMA_ABNORMAL		BIT(3)
 #define RDMA_UNDERFLOW		BIT(4)
+#define RDMA_START_IRQS		(BIT(1) | BIT(2) | BIT(3) | BIT(4))	/* 4.9 rdma_start */
+#define RDMA_GLOBAL_CON		0x010	/* 4.9 ddp_reg_dma.h:20, fields :130-134 */
+#define RDMA_ENGINE_EN		BIT(0)
+#define RDMA_SOFT_RESET		BIT(4)
+#define RDMA_RESET_STATE	GENMASK(10, 8)
+#define RDMA_RESET_IDLE		0x100	/* 4.9 ddp_rdma_ex.c rdma_reset: (GLOBAL_CON & 0x700) */
+/* mutex 0, LK's display mutex (4.9 ddp_reg_mutex.h:26-42) */
+#define MUTEX0_EN		0x020
+#define MUTEX0_RST		0x028
 /* DSI0 (4.9 ddp_reg_dsi.h; data IDs ddp_dsi.h) */
 #define DSI_START		0x000
 #define DSI_START_VIDEO		BIT(0)
 #define DSI_VM_CMD_START	BIT(16)
 #define DSI_INTSTA		0x00c
+#define DSI_COM_CTRL		0x010
+#define DSI_RESET		BIT(0)	/* 4.9 ddp_reg_dsi.h:98 DSI_COM_CTRL_REG */
 #define DSI_INT_CMD_DONE	BIT(1)
 #define DSI_VM_CMD_DONE		BIT(5)
 #define DSI_INT_BUSY		BIT(31)
@@ -158,7 +184,9 @@ static const struct probe_reg probe_regs[] = {
 	{ "larb0", 0x384, "OVL0_2L port NON_SEC_CON" },
 	{ "larb0", 0x388, "RDMA0 port NON_SEC_CON" },
 	{ "larb0", 0x38c, "WDMA0 port NON_SEC_CON" },
+	{ "ovl0", 0x004, "INTEN" },
 	{ "ovl0", 0x00c, "EN" },
+	{ "ovl0", 0x024, "DATAPATH_CON" },
 	{ "ovl0", 0x020, "ROI_SIZE" },
 	{ "ovl0", 0x02c, "SRC_CON" },
 	{ "ovl0", 0x030, "L0_CON" },
@@ -172,7 +200,9 @@ static const struct probe_reg probe_regs[] = {
 	{ "ovl0", 0x09c, "L3_OFFSET" },
 	{ "ovl0", 0x0a4, "L3_PITCH" },
 	{ "ovl0", 0xfa0, "L3_ADDR" },
+	{ "ovl0_2l", 0x004, "INTEN" },
 	{ "ovl0_2l", 0x00c, "EN" },
+	{ "ovl0_2l", 0x024, "DATAPATH_CON" },
 	{ "ovl0_2l", 0x02c, "SRC_CON" },
 	{ "rdma0", 0x000, "INT_ENABLE" },
 	{ "rdma0", 0x004, "INT_STATUS" },
@@ -219,7 +249,7 @@ struct x652 {
 	struct drm_crtc_funcs crtc_funcs;
 	struct backlight_device *bl;
 	void __iomem *regs[ARRAY_SIZE(blocks)];
-	void __iomem *ovl, *pwm, *rdma, *dsi;
+	void __iomem *ovl, *ovl2l, *pwm, *rdma, *dsi, *mutex;
 	bool panel_on;		/* the panel as LK left it: on */
 	/* panel power */
 	struct gpio_desc *lcm_rst, *enp, *enn, *tp_rst;
@@ -228,6 +258,9 @@ struct x652 {
 	ktime_t sleep_out;	/* when the 0x11 went out */
 	unsigned int no_cmd_done;	/* commands that ended without CMD_DONE */
 	u32 lccon;		/* PHY_LCCON before the video stop */
+	u32 ovl_inten[2];	/* OVL0, OVL0_2L INTEN before the path stop */
+	unsigned int reset_errors;	/* module resets that did not finish */
+	bool path_stopped;	/* x652_path_stop ran, start not yet */
 	/* vsync */
 	spinlock_t irq_lock;	/* pending layer */
 	bool vsync, pending, crtc_ready;
@@ -425,9 +458,9 @@ static int x652_dcs(struct x652 *d, u8 cmd, int param)
 	return ret;
 }
 
-static bool panel_power;
+static bool panel_power = true;
 module_param(panel_power, bool, 0644);
-MODULE_PARM_DESC(panel_power, "Power the panel off and on with the output, as 4.9 (test)");
+MODULE_PARM_DESC(panel_power, "Power the panel off and on with the output, as 4.9 (default); 0: backlight only");
 
 static BLOCKING_NOTIFIER_HEAD(x652_panel_chain);
 
@@ -527,6 +560,134 @@ static void x652_video_start(struct x652 *d)
 	x652_rmw(d->dsi + DSI_START, DSI_START_VIDEO, DSI_START_VIDEO);
 }
 
+/*
+ * The rest of the 4.9 display path around the DSI: LK's path is mutex 0 with OVL0_2L,
+ * OVL0, RDMA0, PWM0 and DSI0 (MUTEX0_MOD0 0x00090380, bits as 4.9 ddp_mutex.c
+ * module_mutex_map; the PQ blocks and RSZ0 are not in it). 4.9 primary_display_suspend
+ * stops that path before the panel's DCS (dpmgr_path_stop, last module first), and
+ * primary_display_resume resets it (dpmgr_path_reset: mutex, then each module in
+ * order), sends the init table, starts it (dpmgr_path_start) and triggers it
+ * (dpmgr_path_trigger: mutex enable, then DSI start). So the first frame after a wake
+ * starts with empty module FIFOs. Without a reconfiguration in between, as 4.9 ESD
+ * recovery does it (disp_recovery.c primary_display_esd_recovery: stop, reset, panel,
+ * start, trigger; dpmgr_path_config only for a changed partial ROI): the resets keep
+ * the module settings. path_reset=0 leaves these blocks running, as device run 23.
+ */
+static bool path_reset = true;
+module_param(path_reset, bool, 0644);
+MODULE_PARM_DESC(path_reset, "Stop and reset OVL/RDMA/mutex/DSI with the panel power, as 4.9 (default on)");
+
+/* 4.9 ddp_ovl.c ovl_stop */
+static void x652_ovl_stop(void __iomem *ovl, u32 *inten)
+{
+	*inten = readl(ovl + OVL_INTEN);	/* 6.12: put back by x652_ovl_start */
+	writel(0, ovl + OVL_INTEN);
+	x652_rmw(ovl + OVL_EN, OVL_EN_OVL, 0);
+	writel(0, ovl + OVL_INTSTA);
+}
+
+/*
+ * 4.9 ddp_ovl.c ovl_reset: RST 1, 0, then up to 2000 x 10 us for FLOW_CTRL_DBG & 3.
+ * (4.9 reads the register once before its wait loop; here it is read on each poll.)
+ */
+static int x652_ovl_reset(void __iomem *ovl)
+{
+	u32 v;
+
+	writel(1, ovl + OVL_RST);
+	writel(0, ovl + OVL_RST);
+	return readl_poll_timeout(ovl + OVL_FLOW_CTRL_DBG, v, v & OVL_IDLE, 10, 20000);
+}
+
+/*
+ * 4.9 ddp_ovl.c ovl_start. 6.12: INTEN gets back the value it had before the stop
+ * (LK's; 4.9 writes 0x61e0) because no OVL interrupt is handled here.
+ */
+static void x652_ovl_start(void __iomem *ovl, u32 inten)
+{
+	x652_rmw(ovl + OVL_EN, OVL_EN_OVL, OVL_EN_OVL);
+	x652_rmw(ovl + OVL_EN, OVL_EN_HF_FOVL_CK_ON, OVL_EN_HF_FOVL_CK_ON);
+	writel(inten, ovl + OVL_INTEN);
+	x652_rmw(ovl + OVL_DATAPATH_CON, DP_LAYER_SMI_ID_EN | DP_OUTPUT_NO_RND | DP_GCLAST_EN |
+		 DP_OUTPUT_CLAMP, DP_LAYER_SMI_ID_EN | DP_GCLAST_EN | DP_OUTPUT_CLAMP);
+}
+
+/* 4.9 ddp_rdma_ex.c rdma_stop: engine off, interrupts off, status 0. */
+static void x652_rdma_stop(struct x652 *d)
+{
+	x652_rmw(d->rdma + RDMA_GLOBAL_CON, RDMA_ENGINE_EN, 0);
+	writel(0, d->rdma + RDMA_INT_ENABLE);
+	writel(0, d->rdma + RDMA_INT_STATUS);
+}
+
+/* 4.9 ddp_rdma_ex.c rdma_reset: SOFT_RESET 1, wait, SOFT_RESET 0, wait; 10000 x 10 us each. */
+static int x652_rdma_reset(struct x652 *d)
+{
+	u32 v;
+	int ret;
+
+	x652_rmw(d->rdma + RDMA_GLOBAL_CON, RDMA_SOFT_RESET, RDMA_SOFT_RESET);
+	ret = readl_poll_timeout(d->rdma + RDMA_GLOBAL_CON, v,
+				 (v & RDMA_RESET_STATE) != RDMA_RESET_IDLE, 10, 100000);
+	x652_rmw(d->rdma + RDMA_GLOBAL_CON, RDMA_SOFT_RESET, 0);
+	return readl_poll_timeout(d->rdma + RDMA_GLOBAL_CON, v,
+				  (v & RDMA_RESET_STATE) == RDMA_RESET_IDLE, 10, 100000) ?: ret;
+}
+
+/* 4.9 ddp_rdma_ex.c rdma_start: frame start/end, abnormal and underflow interrupts, engine on. */
+static void x652_rdma_start(struct x652 *d)
+{
+	writel(RDMA_START_IRQS, d->rdma + RDMA_INT_ENABLE);
+	x652_rmw(d->rdma + RDMA_GLOBAL_CON, RDMA_ENGINE_EN, RDMA_ENGINE_EN);
+}
+
+/* After x652_video_stop (4.9 ddp_dsi_stop is the first in dpmgr_path_stop): RDMA0, OVL0, OVL0_2L. */
+static void x652_path_stop(struct x652 *d)
+{
+	if (!path_reset)
+		return;
+	x652_rdma_stop(d);
+	x652_ovl_stop(d->ovl, &d->ovl_inten[0]);
+	x652_ovl_stop(d->ovl2l, &d->ovl_inten[1]);
+	d->path_stopped = true;
+}
+
+/* 4.9 dpmgr_path_reset: mutex 0 reset, then OVL0_2L, OVL0, RDMA0, DSI0 (DSI_Reset). */
+static void x652_path_reset(struct x652 *d)
+{
+	if (!d->path_stopped)
+		return;
+	writel(1, d->mutex + MUTEX0_RST);
+	writel(0, d->mutex + MUTEX0_RST);
+	if (x652_ovl_reset(d->ovl2l)) {
+		d->reset_errors++;
+		dev_err(d->drm.dev, "OVL0_2L reset: not idle\n");
+	}
+	if (x652_ovl_reset(d->ovl)) {
+		d->reset_errors++;
+		dev_err(d->drm.dev, "OVL0 reset: not idle\n");
+	}
+	if (x652_rdma_reset(d)) {
+		d->reset_errors++;
+		dev_err(d->drm.dev, "RDMA0 reset timeout (GLOBAL_CON 0x%08x)\n",
+			readl(d->rdma + RDMA_GLOBAL_CON));
+	}
+	x652_rmw(d->dsi + DSI_COM_CTRL, DSI_RESET, DSI_RESET);
+	x652_rmw(d->dsi + DSI_COM_CTRL, DSI_RESET, 0);
+}
+
+/* 4.9 dpmgr_path_start (OVL0_2L, OVL0, RDMA0; DSI0 in x652_video_start) and the mutex enable of dpmgr_path_trigger. */
+static void x652_path_start(struct x652 *d)
+{
+	if (!d->path_stopped)
+		return;
+	x652_ovl_start(d->ovl2l, d->ovl_inten[1]);
+	x652_ovl_start(d->ovl, d->ovl_inten[0]);
+	x652_rdma_start(d);
+	writel(1, d->mutex + MUTEX0_EN);
+	d->path_stopped = false;
+}
+
 /* 4.9 lcm_resume_power + lcm_init_power. I2C errors are logged and ignored, as 4.9. */
 static int x652_bias_on(struct x652 *d)
 {
@@ -577,13 +738,17 @@ static void x652_panel_on(struct x652 *d)
 	ktime_t t0 = ktime_get();
 	s64 since;
 	int bias, ret;
+	bool stopped;
 
+	stopped = d->path_stopped;
+	x652_path_reset(d);		/* 4.9 resume: path reset before the panel */
 	bias = x652_bias_on(d);
 	ret = x652_reset_and_init(d);
 	if (ret) {
 		dev_warn(d->drm.dev, "panel init failed (%d), once more\n", ret);
 		ret = x652_reset_and_init(d);
 	}
+	x652_path_start(d);		/* OVL0_2L, OVL0, RDMA0, mutex; then DSI */
 	x652_video_start(d);
 	since = ktime_ms_delta(ktime_get(), d->sleep_out);
 	if (since < 120)
@@ -592,9 +757,11 @@ static void x652_panel_on(struct x652 *d)
 	msleep(20);
 	d->panel_on = true;
 	blocking_notifier_call_chain(&x652_panel_chain, X652_PANEL_ON_POST, NULL);
-	dev_info(d->drm.dev, "panel on: bias (%d I2C errors), reset, %d commands %s, %u without CMD_DONE, video, 0x29 (%lld ms)\n",
-		 bias, X652_INIT_ENTRIES, ret ? "FAILED" : "sent", d->no_cmd_done,
-		 ktime_ms_delta(ktime_get(), t0));
+	dev_info(d->drm.dev, "panel on: %sbias (%d I2C errors), reset, %d commands %s, %u without CMD_DONE, %svideo, 0x29 (%lld ms)\n",
+		 stopped ? "path reset, " : "", bias, X652_INIT_ENTRIES, ret ? "FAILED" : "sent",
+		 d->no_cmd_done, stopped ? "path start, " : "", ktime_ms_delta(ktime_get(), t0));
+	if (d->reset_errors)
+		dev_warn(d->drm.dev, "%u module resets did not finish so far\n", d->reset_errors);
 }
 
 static void x652_panel_off(struct x652 *d)
@@ -614,6 +781,7 @@ static void x652_panel_off(struct x652 *d)
 			readl(d->dsi + DSI_INTSTA));
 		return;
 	}
+	x652_path_stop(d);			/* 4.9 dpmgr_path_stop after the DSI */
 	ret = x652_cmd(d, 0x28, 0, NULL);	/* 4.9 suspend_setting */
 	if (!ret) {
 		msleep(20);
@@ -631,8 +799,8 @@ static void x652_panel_off(struct x652 *d)
 	x652_pin(d->enp, 0);
 	d->panel_on = false;
 	blocking_notifier_call_chain(&x652_panel_chain, X652_PANEL_OFF_POST, NULL);
-	dev_info(d->drm.dev, "panel off: video stopped, 0x28 0x10, bias off (%lld ms)\n",
-		 ktime_ms_delta(ktime_get(), t0));
+	dev_info(d->drm.dev, "panel off: video stopped, %s0x28 0x10, bias off (%lld ms)\n",
+		 d->path_stopped ? "path stopped, " : "", ktime_ms_delta(ktime_get(), t0));
 }
 
 /*
@@ -930,7 +1098,9 @@ static int x652_map(struct x652 *d, struct platform_device *pdev)
 			return -ENOMEM;
 	}
 	d->ovl = d->regs[1];
+	d->ovl2l = d->regs[2];
 	d->rdma = d->regs[3];
+	d->mutex = d->regs[4];
 	d->dsi = d->regs[5];
 	d->pwm = d->regs[6];
 	return 0;

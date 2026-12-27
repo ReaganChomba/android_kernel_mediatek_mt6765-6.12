@@ -424,22 +424,35 @@ covers exactly `x652,lk-video-memory`. Otherwise it stops and simpledrm stays.
   columns with flickering edges at the left, the same after every wake (run 17,
   without panel sleep, looked right). So the panel needs the 4.9 wake path; until
   then output off/on only switches the backlight.
-- Panel power (`panel_power=1`, module parameter, off by default): the 4.9
-  power-off/on. Off: touch told first (X652_PANEL_OFF_PRE: IRQ off, work
+- Panel power (`panel_power`, module parameter, on by default since the path
+  reset below; `panel_power=0` gives the backlight-only off/on of runs 17/19): the
+  4.9 power-off/on. Off: touch told first (X652_PANEL_OFF_PRE: IRQ off, work
   cancelled), video stop as 4.9 `ddp_dsi_stop` (DSI_START 0, command mode, not
-  busy, HS clock off), 0x28, 20 ms, 0x10, 270 ms, LCD bias ENN, 5 ms, ENP off,
+  busy, HS clock off), then the rest of LK's display path stopped as 4.9
+  `dpmgr_path_stop` (RDMA0 `rdma_stop`, OVL0 and OVL0_2L `ovl_stop`; the path is
+  mutex 0 with OVL0_2L, OVL0, RDMA0, PWM0, DSI0: MUTEX0_MOD0 0x00090380), 0x28,
+  20 ms, 0x10, 270 ms, LCD bias ENN, 5 ms, ENP off,
   then the touch chip to sleep (0xa5 = 3). On: bias as 4.9 (ENN low, ENP low,
-  ENP high, ENN high, KTD2151 0x00/0x01 = 0x14, 0x03 = 0x33, 0xff = 0x80), touch
+  ENP high, ENN high, KTD2151 0x00/0x01 = 0x14, 0x03 = 0x33, 0xff = 0x80), after
+  the 4.9 `dpmgr_path_reset` (mutex 0 reset, OVL0_2L/OVL0 `ovl_reset`, RDMA0
+  `rdma_reset`, DSI `DSI_Reset`) as 4.9 `primary_display_resume` does before the
+  panel, touch
   and panel reset as the 4.9 panel driver, the 113-entry init table in command
   mode (`x652_panel_init_table.h`, generated from the 4.9 panel driver, equal to
-  the table LK sends; `tools/panel_table_test.c` checks the packets), video
+  the table LK sends; `tools/panel_table_test.c` checks the packets), OVL0_2L,
+  OVL0, RDMA0 started and mutex 0 enabled (4.9 `dpmgr_path_start`/`_trigger`), video
   again, 0x29 120 ms after the 0x11, then the touch driver checks the chip ID and
   reloads its firmware if the chip lost it. Pins: reset GPIO45, ENP GPIO154, ENN
   GPIO159 and the touch reset GPIO174 (shared with the touch driver), as the
   stock mtkfb pinctrl states; gate `panel_power`. If any pin, the KTD2151 or
   started burst-mode DSI is missing at probe, the driver logs "panel power not
-  available" and keeps the backlight-only blank. The smoke test switches
-  `panel_power` on for its three off/on cycles only.
+  available" and keeps the backlight-only blank. The smoke test runs three
+  off/on cycles. Nothing is reconfigured after the resets, as in the 4.9 ESD
+  recovery (`disp_recovery.c`: stop, reset, panel, start, trigger), so the resets
+  must keep the module settings; `path_reset=0` (module parameter) skips the
+  stop/reset/start of OVL/RDMA/mutex/DSI, as device run 23 (three cycles without
+  errors, picture not checked). Device run 18's artefacts came from sleep in/out
+  in video mode, which is gone.
 - Not yet: more layers.
 
 The gate `display` checks that each register block is at the address of its stock

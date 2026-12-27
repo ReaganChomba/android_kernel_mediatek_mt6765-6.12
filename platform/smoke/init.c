@@ -1471,13 +1471,13 @@ static void vsync_checks(struct screen *s)
 /* Output off for 3 s (backlight off, panel asleep with the X652 driver), then on again. */
 /*
  * Output off/on, three times, 3 s off each, with the display driver's panel_power
- * switched on for this check only (the 4.9 panel power-off/on sequence; it goes back
- * to off afterwards, so the chained TWRP only switches the backlight). After each
- * wake the vsync checks must pass again: DSI video and RDMA0 frame done are back.
- * Kernel lines to expect per cycle: "panel off: video stopped, 0x28 0x10, bias off",
- * "panel on: bias (0 I2C errors), reset, 113 commands sent, ...", and from the touch
- * driver "chip answers after panel power on". The person at the phone checks the
- * picture after the last wake (no columns at the left) and touches it.
+ * (the 4.9 panel power-off/on sequence, on by default; written once more here in
+ * case it was switched off). After each wake the vsync checks must pass again: DSI
+ * video and RDMA0 frame done are back. Kernel lines to expect per cycle:
+ * "panel off: video stopped, path stopped, 0x28 0x10, bias off",
+ * "panel on: path reset, bias (0 I2C errors), reset, 113 commands sent, ...", and
+ * from the touch driver "chip answers after panel power on". The person at the phone
+ * checks the picture after the last wake (no columns at the left) and touches it.
  */
 #define PANEL_POWER "/sys/module/x652_display/parameters/panel_power"
 static void sleep_check(struct screen *s)
@@ -1503,8 +1503,6 @@ static void sleep_check(struct screen *s)
 		say("  panel %d: on in %ld ms\n", cycle, ms_since(&t0));
 		vsync_checks(s);
 	}
-	if (power && put(PANEL_POWER, "N"))
-		say("  panel: could not switch panel_power off again\n");
 }
 
 /* White edge, eight colour bars, a grey ramp; then every touch leaves a square. */
