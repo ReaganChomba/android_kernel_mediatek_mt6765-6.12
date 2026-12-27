@@ -1,3 +1,15 @@
+/*
+ * X652 6.12 port of the 4.9 MT6765 user build options (DDK 1.10@5130912).
+ * Verbatim from 4.9 except (see platform/drivers/gpu/rgx/PORTING.md):
+ *  - SUPPORT_ION, PVR_ANDROID_ION_HEADER, PVR_ANDROID_ION_PRIV_HEADER removed:
+ *    ION left staging in 5.11; 6.12 has dma-heap. In 4.9 the ION paths were
+ *    the per-connection ION client (env_connection.h, osconnection_server.c,
+ *    < 4.12 only) on the ION device of the MTK ion_support.c (IonInit);
+ *    buffer import goes through physmem_dmabuf.c (generic dma-buf) on 6.12.
+ *  - PVR_ANDROID_ION_USE_SG_LENGTH kept: physmem_dmabuf.c reads sg->length
+ *    instead of sg_dma_len(); with dma-direct (the stock DT puts no IOMMU in
+ *    front of mfg_doma) dma_map_sg leaves them equal per entry.
+ */
 #define SUPPORT_VDM_CONTEXT_STORE_BUFFER_AB 
 #define SUPPORT_PERCONTEXT_FREELIST 
 #define SUPPORT_GPUTRACE_EVENTS 
@@ -128,9 +140,6 @@
 #define PVRSRV_RGX_LOG2_CLIENT_CCB_SIZE_KICKSYNC 13
 #define PVRSRV_RGX_LOG2_CLIENT_CCB_SIZE_RTU 15
 #define ANDROID 
-#define SUPPORT_ION 
-#define PVR_ANDROID_ION_HEADER "../drivers/staging/android/ion/ion.h"
-#define PVR_ANDROID_ION_PRIV_HEADER "../drivers/staging/android/ion/ion_priv.h"
 #define PVR_ANDROID_ION_USE_SG_LENGTH 
 #define PVR_ANDROID_SYNC_HEADER "linux/sync.h"
 #define MTK_USE_HW_APM 
