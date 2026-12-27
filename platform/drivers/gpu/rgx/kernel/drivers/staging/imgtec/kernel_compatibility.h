@@ -301,4 +301,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)) */
 
+/*
+ * X652 6.12 port: blocks for kernels newer than the DDK release (4.15).
+ * Only APIs used by the MT6765 build are covered; see PORTING.md.
+ */
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
+
+#include <linux/string.h>
+
+/*
+ * Linux 6.8 removed strlcpy(). The DDK uses its return value (strlen(src))
+ * to detect truncation, which strscpy() does not return, so this is the
+ * 4.9 lib/string.c:139-149 implementation under a private name.
+ */
+static inline size_t pvr_strlcpy(char *dest, const char *src, size_t size)
+{
+	size_t ret = strlen(src);
+
+	if (size) {
+		size_t len = (ret >= size) ? size - 1 : ret;
+
+		memcpy(dest, src, len);
+		dest[len] = '\0';
+	}
+	return ret;
+}
+#define strlcpy(dest, src, size) pvr_strlcpy(dest, src, size)
+
+#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)) */
+
 #endif /* __KERNEL_COMPATIBILITY_H__ */

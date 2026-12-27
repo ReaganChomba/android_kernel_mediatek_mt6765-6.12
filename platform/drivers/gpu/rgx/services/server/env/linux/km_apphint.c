@@ -46,6 +46,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/moduleparam.h>
 #include <linux/workqueue.h>
 #include <linux/string.h>
+#include "kernel_compatibility.h"	/* X652 6.12: strlcpy */
 #include <stdbool.h>
 
 /* Common and SO layer */
