@@ -599,6 +599,10 @@ the audio test after report 2; the CONNSYS chip-ID test last, after report 4.
   third-party MT6765 copy (kuroneko_r_mt6765), and the raw PMIC OP_EN writes
   (0x1a5a, 0x1b1e) come from the stock wmt_drv.ko report, not from source; the
   boot values are put back.
+- Connectivity stage 1c (`chipid_test` value 2; the smoke test writes 2): the
+  same sequence, but the HIF_ON clock check (ours) is only logged, so the chip
+  ID is polled as in the 4.9 power-on. Run 22 stopped at that check (read 0).
+  Port status and the stage plan: `platform/drivers/connectivity/PORTING.md`.
 
 Added after that build (stage 1, all read-only except the GPU test):
 

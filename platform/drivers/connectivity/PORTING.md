@@ -1,0 +1,278 @@
+# X652 CONNSYS (Wi-Fi / BT / GNSS / FM) port, 4.9 -> 6.12
+
+MT6765 internal CONNSYS (CONNAC 1, "soc1_0") with the MT6631 A-die (FM chip
+string `MT6631_FM`). The CONNSYS CPU runs MediaTek firmware loaded by WMT;
+the AP talks to it over STP on BTIF (WMT/BT/GPS/FM) and over AXI/PDMA (Wi-Fi).
+
+Status on this branch: stage 1c is ready for the phone, stage 2 has started
+(WMT sources imported and partly ported, **not built**). See the end of this file
+for the stage plan and the open questions.
+
+## 1. Where the 4.9 sources are
+
+`x652_h627_defconfig` (4.9 tree, lines 1454-1499) selects:
+
+```
+CONFIG_MTK_COMBO=y  CONFIG_MTK_COMBO_CHIP_CONSYS_6765=y  CONFIG_MTK_COMBO_CHIP="CONSYS_6765"
+# CONFIG_MTK_COMBO_COMM is not set
+CONFIG_MTK_COMBO_BT=y  CONFIG_MTK_COMBO_GPS=y  CONFIG_MTK_COMBO_WIFI=y
+CONFIG_MTK_CONN_LTE_IDC_SUPPORT=y  CONFIG_MTK_CONN_MD=y  CONFIG_MTK_BTIF=y
+CONFIG_GPS=y CONFIG_MTK_GPS=y CONFIG_MTK_GPS_SUPPORT=y CONFIG_MTK_GPS_EMI=y
+CONFIG_MTK_FMRADIO=y  CONFIG_MTK_FM_CHIP="MT6631_FM"
+CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH=y
+CONFIG_CFG80211=y (CONFIG_CFG80211_WEXT not set)  CONFIG_WIRELESS_EXT=y
+```
+
+But the 4.9 tree builds only the glue in-tree:
+
+| In the 4.9 kernel image | Files | Lines |
+|---|---|---|
+| `connadp` | `drivers/misc/mediatek/connectivity/common/{connectivity,wmt}_build_in_adapter.[ch]` | 885 |
+| BTIF | `drivers/misc/mediatek/btif/common/*` | 9.3k |
+| conn_md (LTE IDC) | `drivers/misc/mediatek/conn_md/*` | 1.7k |
+
+`drivers/misc/mediatek/connectivity/Makefile` says "Do Nothing, move to standalone
+repo": WMT, Wi-Fi, BT, GPS and FM were stock **out-of-tree modules** built from
+MediaTek's `vendor/mediatek/kernel_modules/connectivity`, which we do not have.
+The stock modules (`/vendor/lib/modules`, vermagic `4.9.117+`, all six loaded on
+stock): `wmt_drv.ko` (sha256 2387c0a0...), `wmt_chrdev_wifi.ko`,
+`wlan_drv_gen4m.ko` (3,711,480 bytes), `bt_drv.ko`, `gps_drv.ko`,
+`fmradio_drv.ko` (inventory: `x652/connectivity_module_inventory.md`).
+
+The X652 4.9 tree's own connectivity build, `scripts/x652/build_connectivity_reference.sh`,
+compiles all six from the MT6765 source **danya2271/kuroneko_r_mt6765 9c94c431**
+(`drivers/misc/mediatek/connectivity`, a Linux 4.19 Android R tree) plus the
+X652 adaptation scripts `scripts/x652/adapt_*.py`. Those modules ran on the
+phone: Wi-Fi associated and carried traffic on 2026-12-11 (WMT/adaptor
+48ccbac57, WLAN 53303a5dd; `x652/connectivity_calibration_20261211/README.md`),
+BT came up as BLE_ON. GPS and FM were never loaded. This is the source used
+here; the stock binaries are the evidence for X652-specific behaviour.
+
+Known difference between that source and stock: the stock CONSYS ops table is
+344 bytes and its mapped-resource object 88 bytes; the reference's are 512 and
+112 (newer revision, extra callbacks). Every X652 adaptation below removes a
+reference callback that stock does not have; others may remain.
+
+Components and the reference subset the X652 build compiles
+(`MTK_PLATFORM=mt6765 MTK_COMBO_CHIP=CONNAC WLAN_CHIP_ID=6765 CONFIG_MTK_COMBO_WIFI_HIF=axi
+CFG_FM_CHIP=MT6631_FM`):
+
+| Module | Reference dir | Compiled for X652 | Size |
+|---|---|---|---|
+| `wmt_drv` | `common/` | `common_detect/*` (WMT detect, stub, drv_init), `common_main/core/*` (WMT, STP, PSM, BTM, all `wmt_ic_*`), `common_main/linux/*` (osal, wmt_dev, stp_btif, stp_dbg, IDC, alarm, step, fw_log_wmt, plus the combo-only stp_sdio/stp_uart/hif_sdio), `common_main/platform/{mt6765,mtk_wcn_consys_hw,mtk_wcn_cmb_hw,wmt_plat_alps}.c`, `debug_utility/*` | 100 files, 66.6k lines (imported here: `wmt/`) |
+| `wmt_chrdev_wifi` | `wlan/adaptor/` | `wmt_cdev_wifi.c`, `fw_log_wifi.c`, `wifi_pwr_on.c` | 1.5k lines |
+| `wlan_drv_gen4m` | `wlan/core/gen4m/` | CONNAC (`chips/connac`), AXI HIF (`os/linux/hif/axi`), `common`, `mgmt`, `nic`, `os/linux` | dir 338 files / 458k lines; the AXI/CONNAC subset is most of it |
+| `bt_drv` | `bt/mt66xx/legacy/` | `stp_chrdev_bt.c`, `fw_log_bt.c`, `dbg_bt.c` | 1.7k lines |
+| `gps_drv` | `gps/` (legacy path; `data_link/` is for MT6885/6893) | `stp_chrdev_gps.c`, `gps_emi.c`, `fw_log_gps.c` | 2.1k lines |
+| `fmradio_drv` | `fmradio/` | `core/*`, `chips/mt6631/pub/*`, `plat/legacy_wmt.c` | ~15.7k lines |
+
+`conninfra/` (CONNAC 2) is not used by MT6765.
+
+## 2. Kernel interfaces
+
+| Component | Interfaces |
+|---|---|
+| WMT | platform driver `mtk_wmt` on `mediatek,mt6765-consys` (same compatible as `x652-consys-probe`: only one can be loaded). Char devs: `/dev/wmtdetect` (major 154, wmt_loader), `/dev/stpwmt` (major 190, wmt_launcher; ioctls `WMT_IOCTL_*`, magic 0xa0, 1..42 in the reference), `fw_log_wmt`. procfs: `driver/wmt_dbg`, `driver/wmt_aee`, `driver/wmt_dump_info`, `driver/wmt_user_proc`. Generic netlink family `STP_DBG` (coredump/log to userspace). Wakeup sources via `wakeup_source_register()` (osal). Alarm timers (`wmt_alarm.c`). `request_firmware()` for the ROM patch and `WMT_SOC.cfg`. Exports ~99 symbols (`mtk_wcn_wmt_*`, `mtk_wcn_stp_*`, `gConEmiPhyBase`, `gConEmiSize`) used by the other five. Registers `mtk_wcn_cmb_stub_reg()` and the connadp bridge. |
+| STP/BTIF | `stp_btif.c` opens BTIF as owner `CONSYS_STP` through `mtk_btif_exp.h` (`mtk_wcn_btif_open`, rx callback, rx thread). BTIF DT `btif@1100c000` (stock = 6.12 donor: regs 0x1100c000, TX DMA 0x11000880, RX DMA 0x11000900; SPI 112/132/133; clocks `btifc`, `apdmac`). |
+| CONNSYS HW | DT `consys@18002000` reg 0-9 (MCU 0x18002000, TOPRGU 0x10007000, INFRACFG_AO 0x10001000, SPM 0x10006000, HIF_ON 0x18007000, TOP_MISC_OFF 0x180b1000, CFG_ON 0x180a3000, CIRQ 0x180a5000, TOP_MISC_ON 0x180c1000, HIF_PDMA 0x18004000); IRQs SPI 267 (BGF/BTIF wakeup), 269, 270 (CONN log, index 2); supplies vcn18, vcn28, vcn33_bt, vcn33_wifi; PMIC regmap via the `pmic` phandle (VCN28 HW0 mode bits, VCN18/VCN33 OP_EN); GPIO113..121 mode via 0x10005000+0x3e0/0x3f0; CONN MTCMOS (4.9: CCF clock `conn` = `scpsys` pg `SCP_SYS_CONN`); CONN CPU reset TOPRGU+0x18 bit 12 key 0x88; EMI remap INFRACFG_AO+0x380/+0x388; EMI MPU region 25; optional pinctrl states `gps_lna_state_*`. |
+| CONNSYS EMI | DT `/reserved-memory/consys-reserve-memory`: compatible `mediatek,consys-reserve-memory`, no-map, size 0x400000, alignment 0x1000000, alloc-ranges 0x40000000+0x80000000, **no reg** (allocated by the kernel at boot, not by LK). 4.9: connadp `RESERVEDMEM_OF_DECLARE` -> `gConEmiPhyBase/Size`; reference: WMT looks it up through `memory-region` (`ALLOCATE_CONNSYS_EMI_FROM_KO`). Sub-regions (stock report): FW log rings +0x36500 (0x30000), coredump +0x68000 (0x18000), GPS +0x281000 (0x17e000), SW state +0x66500. The remap register keeps base>>24, hence the 16 MiB alignment. 6.12 run 22 got base 0xbf000000. |
+| Wi-Fi EMI | `/reserved-memory/wifi-reserve-memory`: stock compatible `mediatek,wifi-reserve-memory`, no-map, 0x300000, align 16 MiB, same range; stock `wifi@18000000` has no `memory-region` (4.9 connadp exports `gWifiRsvMemPhyBase`). 6.12 donor: `shared-dma-pool` + `memory-region = <&wifi_mem>`, size set to the stock 0x300000 by `mt6765-x652-soc.dtsi`. WLAN MPU region 29. |
+| Wi-Fi | `/dev/wmtWifi` (dynamic major; `wmt_chrdev_wifi`, written "1"/"0" by the HAL), `fw_log_wifi`; `wlan0`/`p2p0`/`ap0` netdevs; cfg80211 `wiphy_register` + nl80211 vendor commands (`gl_vendor.c`); CSR `wifi@18000000` (1 MiB, SPI 268); WPA3 external auth only if cfg80211 has `cfg80211_external_auth_request` (4.9: off). |
+| BT | `/dev/stpbt` (major 192), `fw_log_bt`, `driver/bt_dbg`; data over STP. |
+| GPS | `/dev/stpgps` (major 191), `/dev/gps_emi` (maps the GPS EMI window; `MNL.bin` via request_firmware), `/dev/fw_log_gps`. |
+| FM | `/dev/fm` + `/proc/fm`, STP, MT6631 patch/coeff via request_firmware, FM audio through the `mtk-soc-pcm-fm-i2s*` path already in the 6.12 audio closure. |
+| IDC | `wmt_idc.c` <-> `conn_md` <-> CCCI (LTE coexistence). |
+
+## 3. Firmware (vendor partition only, never in this repo)
+
+`/vendor/firmware/` on the stock vendor (now on the Android 17 phone only in the
+backup `x652/stock_backup_20261225`): `WMT_SOC.cfg` (121 bytes;
+`coex_wmt_ant_mode=1 wmt_gps_lna_pin=0 wmt_gps_lna_enable=0 co_clock_flag=1
+bt_tssi_from_wifi=3 bt_tssi_target=3776`), `soc1_0_patch_mcu_1_1_hdr.bin`,
+`soc1_0_ram_mcu_1_1_hdr.bin`, `soc1_0_ram_bt_1_1_hdr.bin`,
+`soc1_0_ram_wifi_1_1_hdr.bin`, `WIFI_RAM_CODE_soc1_0_1_1.bin`, `wifi.cfg`,
+`mt6631_fm_v1_patch.bin`, `mt6631_fm_v1_coeff.bin`, `fm_cust.cfg`, `MNL.bin`.
+Optional `WMT_STEP.cfg` is absent (logged, not fatal on 4.9). The ROM patch name
+is not built into WMT: wmt_launcher scans the firmware dir and passes names
+with `WMT_IOCTL_SET_PATCH_NUM/INFO`; WLAN builds its names in `chips/connac/connac.c`
+(`"%s_%u%s_%u.bin"` -> `WIFI_RAM_CODE_soc1_0_1_1.bin`, `"mtsoc1_0_patch_e%x_hdr.bin"`). 4.9 cmdline has
+`firmware_class.path=/vendor/firmware`.
+
+## 4. Userspace (stock Android 9) and the Android 17 target
+
+Stock: `init.wmt_drv.rc` `insmod wmt_drv.ko` on boot; `wmt_loader` (opens
+`/dev/wmtdetect`) and `wmt_launcher -p /vendor/firmware/` (oneshot/system,
+`/dev/stpwmt`) bring CONNSYS up and set `vendor.connsys.driver.ready=yes`, which
+triggers `insmod wmt_chrdev_wifi.ko` + `wlan_drv_${ro.vendor.wlan.gen}.ko`
+(`gen4m`) and `start wlan_assistant` (init.wlan_drv.rc), and BT/GPS/FM insmods.
+Wi-Fi: `android.hardware.wifi@1.0-service-mediatek` + `libwifi-hal.so` (writes
+`/dev/wmtWifi`, libnl/nl80211) + `wpa_supplicant`/`wificond`. BT:
+`android.hardware.bluetooth@1.0-service-mediatek`, `libbt-vendor.so` ->
+`libbluetooth_mtk.so` (`/dev/stpbt`). GNSS: `vendor.mediatek.hardware.gnss@1.1-service`,
+`mnld`, `mtk_agpsd` (ARM32; `/dev/stpgps`, `/dev/gps_emi`). FM client unknown.
+SELinux CIL and file contexts for these nodes live on the stock vendor.
+
+The 6.12 kernel now boots the Android 17 Cuttlefish vendor, which has none of
+these. Working Wi-Fi there needs: the stock `wmt_loader`/`wmt_launcher` binaries
+(static/bionic, Android 9 ABI: to be checked) or an equivalent launcher, the
+firmware files, rc lines, and either the stock HIDL Wi-Fi HAL (HIDL 1.0 is still
+accepted by the A17 framework only if the vendor manifest declares it) or AOSP
+`android.hardware.wifi` default (AIDL, needs nl80211 only: gen4m provides it)
+with `wpa_supplicant` from Cuttlefish. Device test gates below use a root shell
+and `iw`/`wpa_cli` first, so the HAL question does not block stages 2-3.
+
+## 5. 4.9 -> 6.12 changes each component needs
+
+All: GKI module rules (no `RESERVEDMEM_OF_DECLARE`, no non-exported kernel
+internals, `MODULE_IMPORT_NS` where needed), DDK BUILD instead of Kbuild
+variables (`ccflags` become `copts`/`local_defines`), clang `-Werror`.
+
+- WMT (`wmt/`): done here: `ioremap_nocache`, `struct timeval`,
+  `rtc_time_to_tm`, `proc_ops`, thermal OF API, clock buffer, stock OP_EN writes.
+  Still open:
+  - **CONN power**: reference `consys_hw_power_ctrl()` uses
+    `clk_prepare_enable(devm_clk_get("conn"))` (`CONSYS_PWR_ON_OFF_API_AVAILABLE`).
+    In 6.12 MGK `clk-mt6765-pg.c` the `SCP_SYS_CONN` gate is commented out
+    (line 2933) and the CONN functions are gone, and the genpd
+    (`mtk-scpsys-mt6765`) uses different bus-protect bits. Plan: X652
+    `consys_hw_power_ctrl()` with the sequence `x652-consys-probe.c`
+    `conn_mtcmos_on/off()` runs (4.9 clk-mt6765-pg.c:819-948, run 22: acked),
+    and `consys_clk_get_from_dts()` returning 0. DT keeps no `power-domains`.
+  - EMI MPU region 25: `emi_mpu_set_protection()` (4.9 `mt_emi_api.h`) is
+    compiled out without `CONFIG_MTK_EMI`. 6.12 MGK `emi_legacy_v1/emimpu.c`
+    (lists mt6765) offers `mtk_emimpu_*` via SMC `MTK_SIP_EMIMPU_CONTROL`; whether the
+    X652 4.9-era ATF implements that SIP call is unknown (open question 2).
+  - `stp_dbg.c` generic netlink: per-op `.policy` and family layout vs 6.12
+    `genl_ops`/`genl_family`.
+  - BTIF rx callback type: 6.12 MGK `MTK_WCN_BTIF_RX_CB` takes `unsigned char *`
+    (4.9 header: `const unsigned char *`); check the STP rx callback passed to
+    `mtk_wcn_consys_stp_btif_rx_cb_register()` against it.
+  - combo-only objects (`hif_sdio.c`, `stp_sdio.c`, `sdio_detect.c`, `stp_uart.c`,
+    `mtk_wcn_cmb_hw.c`, `wmt_ic_66xx.c`) include ACK `drivers/mmc/core/sdio_ops.h` and
+    tty internals; MT6765 never uses them. Decide: keep (4.9 parity, needs ACK
+    private headers) or drop from the object list with stubs (open question 4).
+  - IDC: `WMT_IDC_SUPPORT=0` for stages 2-4 (no CCCI module in the 6.12 closure;
+    recovery has no modem). Stock had it on.
+  - `of_get_named_gpio()` (wifi_ant_swap_gpio) is deprecated but present in 6.12.
+  - aee/aed calls: `aee.h` exists in MGK mt-plat; `CONFIG_MTK_AEE_AED` off -> stubs.
+  - connadp: use 6.12 MGK `connadp` (superset of the reference headers; has
+    `trigger_assert_cb`, so the 4.9 two-pointer bridge adaptation is not needed),
+    which needs `mtk_low_battery_throttling` (power_throttling) in the closure.
+- BTIF: 6.12 MGK `drivers/misc/mediatek/btif` (`btif_drv`) is the same driver
+  (diff vs 4.9: 111/306/523 changed lines in btif_plat/btif_dma_plat/mtk_btif.c,
+  mostly API updates) and binds the unchanged `mediatek,btif` node. Add to closure.
+- Wi-Fi adaptor: small (cdev, `proc_ops`, wakeup sources).
+- gen4m: cfg80211 6.12 API (`cfg80211_ops` signatures gained `link_id`,
+  `struct cfg80211_ap_settings`, `cfg80211_ch_switch_notify`, MLO fields),
+  `netif_napi_add` weight argument, `dev_addr` const (`eth_hw_addr_set`),
+  `timer_setup`, `proc_ops`, `kernel_read/write`, `get_fs/set_fs` removal
+  (kernel file I/O in `os/linux/gl_kal.c` and `platform.c`), `struct timespec`. AXI reserved
+  memory: on 6.12 the donor gives `wifi@18000000` `memory-region` =
+  `shared-dma-pool`, so the reference `of_reserved_mem_device_init` path can be
+  used as written; the 4.9 `adapt_wlan_reserved_x652.py` (exported pool +
+  Normal-NC mapping) was for the 4.9 connadp-only pool. The other 4.9 WLAN
+  fixes still apply: `adapt_wlan_init_x652.py` (reset readiness, registration
+  failure), `adapt_wlan_notifier_x652.py` (display/PM notifiers after probe),
+  `adapt_wlan_address_notifier_x652.py` (IPv4 notifier once), WPA3 gate,
+  `GL_PROC_OBJ` and `CFG_BUILT_IN_DRIVER=0` Makefile fixes, regulatory helper
+  `__maybe_unused`.
+- BT: cdev + `proc_ops`; keep the stock assert ioctl alias 0x4001b000
+  (`adapt_radio_x652.py`).
+- GPS: cdev, `gps_emi` mmap (`remap_pfn_range`), `proc_ops`; keep the stock
+  return-0 `gps_emi_mpu_set_region_protection` (`adapt_radio_x652.py`, stock
+  `gps_drv.ko .text+0x1704`).
+- FM: cdev, `proc_ops`, `timer_setup`, kthread; audio path in the 6.12 audio closure.
+
+## 6. X652 adaptations from the 4.9 work, and their status here
+
+| 4.9 adaptation (scripts/x652 or build script) | Here |
+|---|---|
+| map only DT reg 0-9, devres unmap; no reg-12 INFRACFG dump (panicked); no calibration backup/restore; WMT logs at stock level 2 (`adapt_consys_x652.py`) | applied (72d9afb) |
+| OF thermal zone only with `#thermal-sensor-cells` (`adapt_consys_thermal_x652.py`) | applied, then ported to the 6.12 API |
+| IDC destination stays `MD_MOD_EL1` (stock .text+0x54430) | applied |
+| two-pointer WMT bridge, 64-byte CMB stub layout | not needed on 6.12 (both sides rebuilt from MGK headers) |
+| stock PMIC OP_EN writes 0x1a5a/0x1b1e (stock .text+0x3b30; not in the 4.9 scripts, from the probe) | applied (b5919c7) |
+| WLAN/BT/GPS adaptations | stage 3+ |
+
+## 7. Stage plan and device test gates
+
+All runs use the TWRP/recovery test loop (6.12 TWRP in `recovery`), one CI
+build per stage, root shell.
+
+- **Stage 1c (ready, this branch, 22c4fe4):** `x652-consys-probe` chipid_test
+  `2`: 4.9 power-on order, HIF_ON clock check logged only, then the 4.9 chip-ID
+  poll; smoke writes `2`. Gate: `consys: chipid: status=ok chip_id=0x10020300`
+  with hw/fw versions, and `after:` shows CONN off. If the log stops at
+  `chipid: clock check`, the CONN bus is not clocked (stall): then compare the
+  4.9 sequence again before stage 2 (open question 1).
+- **Stage 2a: WMT builds.** Finish §5 WMT items, wire it (§8) as `wmt_drv.ko`
+  with `btif_drv`, `connadp` (+ power_throttling), drop `x652-consys-probe`
+  from the closure. Gate: CI compiles and module closure resolves; on the phone
+  `wmt_drv` probes `18002000.consys`, logs EMI base/size = the reserved region,
+  `/dev/stpwmt` and `/dev/wmtdetect` exist, CONN stays off, no oops.
+- **Stage 2b: WMT powers CONNSYS on and loads the patch.** Firmware files
+  copied to a test dir (e.g. `/data/x652/fw`, `firmware_class.path` set on the
+  cmdline), stock `wmt_launcher -p <dir>` started from the root shell (or a
+  minimal launcher sending the same ioctls, only if the stock binary cannot
+  run). Gate: dmesg shows chip ID 0x10020300, ROM patch download complete,
+  STP over BTIF up, `WMT_SOC.cfg` parsed (co_clock_flag=1),
+  `vendor.connsys.driver.ready`-equivalent point reached; `echo 0 >` func off
+  returns CONN to off (SPM status, PMIC rails off).
+- **Stage 3: wlan0 appears and scans.** `wmt_chrdev_wifi` + `wlan_drv_gen4m`.
+  Gate: `echo 1 > /dev/wmtWifi` creates `wlan0`, `iw dev wlan0 scan` lists
+  APs; then `wpa_supplicant` association + DHCP + ping (the 4.9 result of 2026-12-11).
+- **Stage 4: BT.** `bt_drv`; gate: `/dev/stpbt` open, HCI reset event over STP,
+  then the BT HAL in Android.
+- **Stage 5: GNSS.** `gps_drv`; gate: `/dev/stpgps` NMEA from `mnld`, fix outdoors.
+- **Stage 6: FM.** `fmradio_drv`; gate: power-up with the MT6631 patch, tune, audio.
+- **Stage 7: Android 17 HALs, suspend/resume, Wi-Fi/BT coexistence, IDC with the modem.**
+
+## 8. Wiring needed before `wmt/` can be built
+
+Nothing below is done yet; `wmt/` is in no BUILD file, manifest or CI stage.
+
+1. `manifests/platform.json` `additions`: a new package, e.g.
+   `kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt/BUILD.bazel`
+   (`create: true`), with the sources copied **keeping their directory tree**.
+   `tools/provider_gate.py` copies `copy_port` entries flat (`Path(name).name`),
+   so it needs a tree mode (e.g. `copy_port_tree: "platform/drivers/connectivity/wmt"`)
+   plus a test in `tools/test_ci.py`.
+2. `platform/ddk/drivers_connectivity_wmt.BUILD`: `define_mgk_ddk_ko(name =
+   "wmt_drv", srcs = <the 4.9 object list from Makefile.4.9-reference, minus
+   the decision in open question 4>, includes = [common_main/include,
+   common_main/linux/include, common_main/linux/pri/include,
+   common_main/platform/include, common_main/core/include, common_detect,
+   common_detect/drv_init/inc, debug_utility], local_defines = [the Makefile
+   flags: MTK_WCN_SOC_CHIP_SUPPORT, MTK_WCN_WLAN_GEN2, WMT_PLAT_ALPS=1,
+   WMT_UART_RX_MODE_WORK=0, WMT_SDIO_MODE=1, WMT_CREATE_NODE_DYNAMIC=1,
+   WMT_IDC_SUPPORT=0, MTK_WCN_WMT_STP_EXP_SYMBOL_ABSTRACT, CONFIG_MTK_WCN_ARM64,
+   CONSYS_PMIC_CTRL_6635=1, WMT_DBG_SUPPORT=0, WMT_DEVAPC_DBG_SUPPORT=0], copts
+   for mt-plat includes, header_deps = connadp_headers + btif_drv_headers, ko_deps =
+   connadp + btif_drv)`. `CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH` (stock y)
+   must become a define for `fw_log_wmt.c`.
+3. `platform/ddk/root.BUILD` + `manifests/platform.json` `providers`: add
+   `btif_drv`, `connadp`, `mtk_low_battery_throttling`, `wmt_drv`; remove
+   `x652-consys-probe` in the same change (same compatible).
+4. Board DT: `consys` keeps no `power-domains` and no `clocks` (WMT power comes
+   from §5); `gate_consys` stays as is (reg 0-9, IRQs, EMI properties vs stock).
+5. Config: `configs/x652.config` needs nothing new for WMT itself (cfg80211 for stage 3).
+
+## 9. Open questions
+
+1. Run 22 read HIF_ON 0x18007000 = 0 after CONN MTCMOS on (CPU reset asserted).
+   Is that normal before the CPU runs, or is a clock missing? 4.9 never reads
+   it there; stage 1c answers it.
+2. EMI MPU: does the X652 ATF implement `MTK_SIP_EMIMPU_CONTROL` as 6.12 MGK
+   `emimpu.c` calls it, and what does 4.9 `emi_mpu_set_protection()` call on
+   MT6765? Until known, WMT does not program region 25 (and WLAN region 29);
+   whether CONNSYS can reach its EMI without it is untested.
+3. 344-byte stock ops vs 512-byte reference ops: callbacks the reference has
+   and stock lacks beyond the three already removed (not enumerated yet; the
+   stock table is in `recovered_connectivity/binary_evidence/wmt_platform.json`).
+4. Keep or drop the combo-only WMT objects (SDIO/UART/66xx) in the 6.12 build.
+5. `wmt_plat_rtc_ctrl()` 32 kHz RTC GPIO for GPS: the reference skips it on
+   >= 4.15; what stock does on X652 is not established.
+6. Android 17 userspace: can the stock Android 9 `wmt_loader`/`wmt_launcher`
+   run there (bionic/linker, SELinux), and which Wi-Fi HAL to use.
+7. Stock wake IRQs 232/234 (`enable_irq_wake` -6 on MT_SYSIRQ) are a 4.9
+   property; 6.12 irqchip behaviour for CONN wake is untested.
