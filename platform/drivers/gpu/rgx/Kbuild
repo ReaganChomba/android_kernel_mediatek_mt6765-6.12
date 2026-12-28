@@ -207,6 +207,7 @@ pvrsrvkm-y += \
 	kernel/drivers/staging/imgtec/pvr_counting_timeline.o \
 	kernel/drivers/staging/imgtec/pvr_sw_fence.o \
 	kernel/drivers/staging/imgtec/pvr_fence.o \
-	services/server/env/linux/dma_fence_sync_native_server.o
+	services/server/env/linux/dma_fence_sync_native_server.o \
+	services/server/env/linux/osfunc_arm64.o
 
 obj-m += pvrsrvkm.o

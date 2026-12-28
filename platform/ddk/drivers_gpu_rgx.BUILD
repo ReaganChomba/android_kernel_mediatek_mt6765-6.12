@@ -149,6 +149,7 @@ define_mgk_ddk_ko(
         "kernel/drivers/staging/imgtec/pvr_sw_fence.c",
         "kernel/drivers/staging/imgtec/pvr_fence.c",
         "services/server/env/linux/dma_fence_sync_native_server.c",
+        "services/server/env/linux/osfunc_arm64.c",
     ],
     hdrs = glob(["**/*.h"]),
     includes = [
