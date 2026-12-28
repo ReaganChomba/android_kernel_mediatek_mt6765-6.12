@@ -1007,6 +1007,62 @@ def gate_cpu_dvfs(merged, stock):
     return {"passed": not failures, "failures": failures}
 
 
+# Functions of x652-cpufreq.c allowed to write, and what each may call.
+CPUFREQ_WRITERS = {
+    "xcf_sync_dcm": {"writel"},
+    "xcf_pll_write": {"writel", "regmap_write", "regmap_update_bits"},
+    "xcf_reg_set": {"regulator_set_voltage"},
+}
+
+
+def gate_cpufreq(merged, stock):
+    """Stage-1 DVFS node and source: stock PLL/MCUCFG/FHCTL blocks, VPROC/VSRAM_PROC, the 4.9 segment
+    cells; writes only in the PLL/DCM/regulator helpers; offers only OPP9-15; never asks cpufreq for
+    the BUG()-on-failure initial frequency check."""
+    failures = []
+    _, node = merged.label("x652_cpufreq")
+    if strings(node.get("compatible", b"")) != ["x652,mt6765-cpufreq"]:
+        return {"passed": False, "failures": ["x652_cpufreq node missing"]}
+
+    def target(prop):
+        return merged.nodes.get(merged.by_phandle.get((u32s(node.get(prop, b"")) or [0])[0]), {})
+    # Highest offsets used: CCIPLL CON1 0x230; CCI CKDIV1 0x7c0, SYNC_DCM_CONFIG 0x744; FHCTL_HP_EN 0x4.
+    for prop, path, last in (("mediatek,apmixedsys", "/apmixed@1000c000", 0x230),
+                             ("mediatek,mcucfg", "/mcucfg@10200000", 0x7c0),
+                             ("mediatek,fhctl", "/fhctl@1000ce00", 0x4)):
+        reg = u32s(target(prop).get("reg", b""))
+        if reg[:2] != u32s(stock.nodes[path]["reg"])[:2] or len(reg) < 4 or reg[3] <= last + 3:
+            failures.append("%s is not the stock %s or too small: %s" % (prop, path, reg))
+    if "syscon" not in strings(target("mediatek,apmixedsys").get("compatible", b"")):
+        failures.append("apmixedsys is not a syscon")
+    for prop, name in (("vproc-supply", "vproc"), ("vsram-proc-supply", "vsram_proc")):
+        if strings(target(prop).get("regulator-name", b"")) != [name]:
+            failures.append("%s is not %s" % (prop, name))
+    cells = [u32s(merged.nodes[merged.by_phandle[p]].get("reg", b"")) for p in u32s(node.get("nvmem-cells", b""))]
+    if dict(zip(strings(node.get("nvmem-cell-names", b"")), cells)) != {"segment": [0x78, 4], "ly": [0x210, 4]}:
+        failures.append("segment cells %s" % cells)
+    source = (SOURCE / "platform/drivers/cpufreq/x652-cpufreq.c").read_text()
+    plan = (SOURCE / "platform/drivers/cpufreq/x652-cpufreq-plan.h").read_text()
+    bodies = dict(re.findall(r"\n(?:static )?[\w ]+?\*?(\w+)\([^;{]*\)\n\{\n(.*?)\n\}\n", source, re.S))
+    for name, body in bodies.items():
+        calls = set(CPU_DVFS_WRITES.findall(body))
+        extra = calls - CPUFREQ_WRITERS.get(name, set())
+        if extra:
+            failures.append("%s calls %s" % (name, sorted(extra)))
+    if not all(name in bodies for name in CPUFREQ_WRITERS):
+        failures.append("writer helpers missing: %s" % sorted(set(CPUFREQ_WRITERS) - set(bodies)))
+    elif len(CPU_DVFS_WRITES.findall(source)) != sum(len(CPU_DVFS_WRITES.findall(bodies[n])) for n in CPUFREQ_WRITERS):
+        failures.append("a write outside the writer helpers")
+    if "CPUFREQ_NEED_INITIAL_FREQ_CHECK" in re.sub(r"/\*.*?\*/", "", source, flags=re.S):
+        failures.append("driver asks for CPUFREQ_NEED_INITIAL_FREQ_CHECK")
+    if not re.search(r"#define X652_OPP_FIRST\t9\n", plan):
+        failures.append("stage-1 OPP range changed (X652_OPP_FIRST must stay 9 until a phone test)")
+    for path, cpu in merged.children("/cpus").items():
+        if path.startswith("cpu@") and any(k in cpu for k in ("clocks", "cpu-supply", "proc-supply")):
+            failures.append("/cpus/%s can be scaled by another driver" % path)
+    return {"passed": not failures, "failures": failures}
+
+
 CONSYS = "/consys@18002000"
 CONSYS_SUPPLIES = {"vcn18-supply": "vcn18", "vcn28-supply": "vcn28",
                    "vcn33_bt-supply": "vcn33_bt", "vcn33_wifi-supply": "vcn33_wifi"}
@@ -1564,6 +1620,7 @@ def check(dm, out, cpp):
         "charger": gate_charger(merged),
         "gauge": gate_gauge(merged, stock),
         "cpu_dvfs": gate_cpu_dvfs(merged, stock),
+        "cpufreq": gate_cpufreq(merged, stock),
         "consys": gate_consys(merged, stock, "1b"),
         "gpu": gate_gpu(merged, stock),
         "modem": gate_modem(merged, stock),

@@ -109,9 +109,11 @@
       "append_file": "platform/ddk/drivers_cpufreq.BUILD",
       "copy_port": [
         "platform/drivers/cpufreq/x652-cpu-dvfs-monitor.c",
-        "platform/drivers/cpufreq/x652-c62ly-table.h"
+        "platform/drivers/cpufreq/x652-c62ly-table.h",
+        "platform/drivers/cpufreq/x652-cpufreq-plan.h",
+        "platform/drivers/cpufreq/x652-cpufreq.c"
       ],
-      "reason": "Own package; no Kconfig there, so no existing glob changes. Read-only report, no DVFS."
+      "reason": "Own package; no Kconfig there, so no existing glob changes. Monitor (read-only report, raise-only step) and stage-1 DVFS (4.9 C62LY OPP9-15; inert until sysfs enable)."
     },
     {
       "path": "kernel_device_modules-6.12/drivers/power/supply/x652/BUILD.bazel",
@@ -523,6 +525,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/cpufreq/x652-cpu-dvfs-monitor.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/cpufreq/x652:x652-cpufreq.mgk_64_k612.6.12.user",
+      "out": "x652-cpufreq.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/cpufreq/x652-cpufreq.c"
       ]
     },
     {

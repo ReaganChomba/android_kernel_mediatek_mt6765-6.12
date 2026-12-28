@@ -1167,6 +1167,11 @@ static void report_power(void)
 	    get("/sys/class/power_supply/battery/current_now", line, sizeof(line)));
 	report_gauge();
 	say("  cpu dvfs: %s\n", get("/sys/bus/platform/devices/cpu-dvfs-monitor/state", line, sizeof(line)));
+	{
+		char state[1024];	/* read only; the smoke test never writes x652-cpufreq/enable */
+
+		say("  cpufreq: %s\n", get("/sys/bus/platform/devices/x652-cpufreq/state", state, sizeof(state)));
+	}
 }
 
 /* Character device node for a sysfs "dev" file; -1 if the device is absent. */
