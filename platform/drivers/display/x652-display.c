@@ -36,7 +36,9 @@
  * shares the reset. With panel_power=0 the output off/on only switches the backlight
  * (device runs 17 and 19: picture right). Device run 18 tried sleep in/out alone
  * through the video-mode command path: the picture came back with black columns at
- * the left; 4.9 never does that.
+ * the left; 4.9 never does that. On Android the output goes off and on with the
+ * composer's SetPowerMode (drm_hwcomposer: a teardown commit, then a full modeset;
+ * see x652_plane_atomic_check).
  *
  * Not included yet: system suspend, the touch gesture mode (bias kept on), more
  * than one layer.
