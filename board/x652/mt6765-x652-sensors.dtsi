@@ -22,7 +22,16 @@
  *   (scp1.img file 0x22d24 + 0xc = 0x30, name "mmc5603"); run 22 read reg 0x39 = 0x10 on
  *   i2c-1. Driver mmc5633-x652 (mainline mmc5633.c, I2C only). No interrupt, regulator or
  *   mount-matrix: stock has none on the AP side and the driver reads none.
- * The MC3416 (0x4c) and STK3337 (0x47) stay undescribed: no driver for either part.
+ * - accelerometer@4c: mCube MC3416 (cust "mc34xx", scp1.img file 0x22d10: addr 0x4c,
+ *   direction 3; run 22: reg 0x18 = 0xa0, reg 0x3b = 0x20). Driver mc3416-x652, register
+ *   use from the SCP firmware mc34xx overlay. mount-matrix = cust direction 3 as the
+ *   firmware applies it (hwmsen table SCP 0x21840, out[map[i]] = sign[i] * in[i], SCP fw
+ *   0x326c4-0x326fe): (x, y, z) = (-in_y, in_x, in_z). Not yet checked on the device.
+ * - light-sensor@47: Sensortek STK3337 ALS/PS (cust "stk3337", file 0x22c00: addr 0x47; run
+ *   22: reg 0x3e = 0x5f). Driver stk3337-x652, register use from the SCP firmware overlays.
+ *   No interrupt: the cust record selects polling (0x04 bit 3 never set), the SCP's own EINT
+ *   6 is not an AP line, and the 4.9 DT has no ALS/PS EINT.
+ * Register use: port_plans/scp_sensors_re.md (workspace-only RE notes).
  * #address-cells/#size-cells are the stock overlay's i2c1 values (fragment@30: 1, 0); the
  * base i2c1 node has none and the overlay is applied only later by LK.
  */
@@ -42,5 +51,18 @@
 	x652_magnetometer: magnetometer@30 {
 		compatible = "memsic,mmc5603";
 		reg = <0x30>;
+	};
+
+	x652_accelerometer: accelerometer@4c {
+		compatible = "x652,mc3416";
+		reg = <0x4c>;
+		mount-matrix = "0", "-1", "0",
+			       "1", "0", "0",
+			       "0", "0", "1";
+	};
+
+	x652_light_sensor: light-sensor@47 {
+		compatible = "x652,stk3337";
+		reg = <0x47>;
 	};
 };
