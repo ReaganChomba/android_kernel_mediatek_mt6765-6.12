@@ -1737,12 +1737,11 @@ static void otg_disk(FILE *log)
 }
 
 /*
- * Child: poll once a second, log every change. When host mode ends, give the gadget its
- * device role back (cmode 0 then 3), because on 6.12 nothing reconnects it: 4.9 did that
- * from MT6357 charger detection (base.json open item usb-device-role), and the donor's
- * host exit leaves the PHY forced invalid (usb20_host.c do_host_work, set_usb_phy_mode).
- * cmode 0 must never be written in host mode: its VBUS_OFF mailbox clears is_host
- * (musb_dr.c mt_usb_set_mailbox).
+ * Child: poll once a second, log every change. After host mode the kernel gives the
+ * gadget its device role back (mt6357-charger-x652: mt_usb_connect() on the next VBUS
+ * edge, as 4.9 charger detection; kernel line "VBUS in: USB connect"), so this only
+ * logs it. The earlier userspace workaround (cmode 0 then 3) is gone so that the
+ * kernel path is what gets tested.
  */
 static void otg_watch(void)
 {
@@ -1762,12 +1761,9 @@ static void otg_watch(void)
 			if (!strcmp(role, "host") && strstr(now, " 1-"))
 				otg_disk(log);
 			if (!strcmp(was, "host") && !strcmp(role, "device")) {
-				int a = put("/sys/class/udc/musb-hdrc/device/cmode", "0");
-				int b = put("/sys/class/udc/musb-hdrc/device/cmode", "3");
-
-				say("  otg: host mode ended, device role again: %d %d\n", a, b);
+				say("  otg: host mode ended; plug the PC in for the device role\n");
 				if (log)
-					fprintf(log, "device role again: %d %d\n", a, b);
+					fprintf(log, "host mode ended\n");
 			}
 			snprintf(was, sizeof(was), "%s", role);
 			snprintf(last, sizeof(last), "%s", now);

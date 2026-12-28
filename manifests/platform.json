@@ -1317,6 +1317,14 @@
       "evidence": "Device runs 7 to 9: WARNING at fs/proc/generic.c:400 from musb_init_debugfs."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/musb_core.c",
+      "source_text_sha256_lf": "27052d0661ff428ddaa0b369df874ddd0ea46f15415425764afc5bd6c65ccb19",
+      "before": "void mt_usb_disconnect(void)\n{\n\tDBG(0, \"[MUSB] USB disconnect\\n\");\n\tissue_connection_work(CONNECTION_OPS_DISC);\n}\n",
+      "after": "void mt_usb_disconnect(void)\n{\n\tDBG(0, \"[MUSB] USB disconnect\\n\");\n\tissue_connection_work(CONNECTION_OPS_DISC);\n}\nEXPORT_SYMBOL(mt_usb_disconnect);\n",
+      "reason": "The X652 MT6357 charger driver calls mt_usb_disconnect() when VBUS goes away, as 4.9 mtk_chg_type_det.c mt_charger_set_property did on CHARGER_UNKNOWN. mtk_musb.h declares it, but only mt_usb_connect is exported.",
+      "evidence": "donor musb_core.c:4132-4143 (mt_usb_connect exported, mt_usb_disconnect not), mtk_musb.h:53-54; 4.9 drivers/power/supply/mediatek/charger/mtk_chg_type_det.c:190-198"
+    },
+    {
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-auddrv-gpio.c",
       "source_text_sha256_lf": "e0ffb2aa03b5c78a52785672dd3ea932ee440f33534fb006560cb4578e9742aa",
       "before": "#include <linux/gpio.h>\n",

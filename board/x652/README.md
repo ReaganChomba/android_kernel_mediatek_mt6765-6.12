@@ -507,8 +507,14 @@ changes CPU frequency or voltage, or writes the gauge beyond its latch bits.
   (`mt_usb_is_device()`, as 4.9 charger detection), so the phone never charges
   from its own GPIO42 boost; log "USB host mode on: not charging, CHRDET n". The
   smoke test logs every OTG change to `/otg.log` (the serial link is gone in
-  host mode), makes a USB disk read-only before reading 4 MiB of it, and gives
-  the gadget its device role back after host mode (cmode 0, then 3).
+  host mode) and makes a USB disk read-only before reading 4 MiB of it. Device
+  role after host mode, as 4.9 (charger detection on every CHRDET edge, then
+  `mt_usb_connect()`/`mt_usb_disconnect()`): the charger driver calls
+  `mt_usb_connect()` when VBUS comes in outside host mode and
+  `mt_usb_disconnect()` when it goes away (log "VBUS in: USB connect"); seen at
+  its 10 s poll, without the 4.9 BC1.2 type detection (a wall charger also gets
+  the pull-up), `usb_connect=0` turns it off. `mt_usb_disconnect` is exported by
+  a source repair in `musb_core.c`. The smoke test no longer writes cmode 0/3.
 - Modem: smoke only, read only. In recovery mode LK loads no modem and makes no
   CCCI carve-outs; the smoke test checks that LK's `ccci,modem_info_v2` and the
   reserved memory agree ("modem: RESULT ... consistent"). No CCCI module.

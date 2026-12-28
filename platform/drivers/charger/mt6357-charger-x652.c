@@ -46,6 +46,7 @@ struct charger {
 	struct chg_policy policy;
 	struct chg_input last;
 	bool host, chrdet;	/* last poll: USB host mode, raw RGS_CHRDET */
+	bool polled;		/* host and chrdet are from a poll */
 };
 
 /*
@@ -58,6 +59,41 @@ struct charger {
 static bool usb_host_mode(void)
 {
 	return READ_ONCE(mtk_musb) && !mt_usb_is_device();
+}
+
+/*
+ * USB device role from VBUS, as 4.9: pmic_chr_type_det_v2.c does charger detection on
+ * every CHRDET edge (skipped in host mode) and mtk_chg_type_det.c mt_charger_set_property
+ * then calls mt_usb_connect() for a USB host or non-standard charger and
+ * mt_usb_disconnect() otherwise (unplugged). That is what gives the gadget back after
+ * OTG host mode: the host exit (usb20_host.c do_host_work, as 4.9) stops musb and leaves
+ * the PHY invalid; mt_usb_connect() starts musb and sets the PHY to device again
+ * (musb_core.c do_connection_work).
+ * 6.12: seen at this driver's poll (up to POLL_SECONDS late), on CHRDET edges only (the
+ * boot state stays with userspace's cmode, as before), and without the 4.9 BC1.2 charger
+ * type detection (not ported), so a dedicated charger also counts as a USB host; there
+ * nothing answers the gadget's pull-up. usb_connect=0 turns this off.
+ */
+static bool usb_connect = true;
+module_param(usb_connect, bool, 0644);
+MODULE_PARM_DESC(usb_connect, "Connect/disconnect the USB gadget on VBUS edges, as 4.9 charger detection");
+
+static void charger_usb_role(struct charger *chg, bool was_host, bool was_chrdet, bool first)
+{
+	/*
+	 * Host mode ending with VBUS still seen counts as an edge too: between two polls
+	 * the boost may have gone off and a PC cable come in (4.9 got both interrupts).
+	 */
+	bool edge = was_chrdet != chg->chrdet || (was_host && chg->chrdet);
+
+	if (!usb_connect || first || chg->host || !edge || !READ_ONCE(mtk_musb))
+		return;
+	dev_info(chg->dev, "VBUS %s: USB %s\n", chg->chrdet ? "in" : "out",
+		 chg->chrdet ? "connect" : "disconnect");
+	if (chg->chrdet)
+		mt_usb_connect();
+	else
+		mt_usb_disconnect();
 }
 
 static int charger_off(struct charger *chg)
@@ -160,13 +196,15 @@ static void charger_work(struct work_struct *work)
 	struct charger *chg = container_of(work, struct charger, work.work);
 	struct chg_policy old = chg->policy;
 	struct chg_input in;
-	bool was_host = chg->host;
+	bool was_host = chg->host, was_chrdet = chg->chrdet, first = !chg->polled;
 	int ret;
 
 	charger_read(chg, &in);
+	chg->polled = true;
 	if (was_host != chg->host)
 		dev_info(chg->dev, "USB host mode %s, CHRDET %d\n", chg->host ? "on: not charging" : "off",
 			 chg->chrdet);
+	charger_usb_role(chg, was_host, was_chrdet, first);
 	chg_update(&chg->policy, &in);
 	chg->last = in;
 	/* Both paths write every time: LK or a glitch must not leave another setting behind. */
