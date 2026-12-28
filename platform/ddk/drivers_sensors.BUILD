@@ -26,3 +26,13 @@ define_mgk_ddk_ko(
         "mmc5633-x652.c",
     ],
 )
+
+# X652 MC3416 accelerometer (AP I2C1 0x4c): own IIO driver. Every register access is the one the
+# stock SCP firmware's mc34xx overlay makes (port_plans/scp_sensors_re.md, workspace-only). The pinned
+# ACK and mainline have no driver for this part.
+define_mgk_ddk_ko(
+    name = "mc3416-x652",
+    srcs = [
+        "mc3416-x652.c",
+    ],
+)
