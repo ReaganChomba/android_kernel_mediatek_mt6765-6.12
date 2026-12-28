@@ -12,6 +12,10 @@
  * "chipid_test" runs the 4.9 power-on order up to the CONNSYS chip-ID read,
  * with the CONNSYS CPU held in reset the whole time, then the 4.9 power-off
  * order. "chipid" reads back one line: status, chip id, hw ver, fw ver.
+ * Writing 2 instead (stage 1c) runs the same sequence, but the HIF_ON clock
+ * check is only logged: 4.9 polls the chip ID right after power-on with the
+ * CPU reset still asserted and has no such check (mt6765.c:699-733,
+ * mtk_wcn_consys_hw.c:637-645). Run 22 stopped at that check (read 0).
  * The CONN MTCMOS is switched here with the 4.9 clk-mt6765-pg.c sequence and
  * bus-protection masks, not through genpd: the donor scpsys CONN table uses
  * different bus-protection bits, so the node keeps no power-domains and the
@@ -305,7 +309,7 @@ static const char *chipid_refusal(struct consys *c)
  * mtk_wcn_consys_hw.c:589-647 (stock report:17-20), stopped at the chip-ID poll; then the
  * power-off half, :682-704 (stock report:21). Every rail and the pin mux go back off.
  */
-static int chipid_test(struct consys *c)
+static int chipid_test(struct consys *c, bool clock_gate)
 {
 	void __iomem *mcu, *hif, *misc, *gpio;
 	unsigned int op18, op33, op28_en, op28_cfg;
@@ -410,12 +414,17 @@ static int chipid_test(struct consys *c)
 	udelay(10);					/* mtk_wcn_consys_hw.c:639 */
 	/* 8. AHB clock hook returns 0 (mt6765.c:694-697) */
 
-	/* ours: WMT's readable check (mt6765.c:1222-1242) before the first CONNSYS read */
+	/*
+	 * ours: WMT's readable check (mt6765.c:1222-1242; WMT calls it only on its dump and
+	 * debug paths: stp_dbg.c:2196, wmt_core.c:3798, wmt_step.c:1948) before the first
+	 * CONNSYS read. Stage 1c (clock_gate false) logs it and reads the chip ID anyway,
+	 * as the power-on does (mtk_wcn_consys_hw.c:637-645).
+	 */
 	wr_sync(hif + HIF_ON_DBG, HIF_ON_CLK_SEL);
 	udelay(1000);
 	hifv = readl(hif + HIF_ON_DBG);
 	dev_info(c->dev, "chipid: clock check 0x18007000 = %#x\n", hifv);
-	if ((hifv & HIF_ON_CLK_MASK) != HIF_ON_CLK_SEL) {
+	if (clock_gate && (hifv & HIF_ON_CLK_MASK) != HIF_ON_CLK_SEL) {
 		status = "error: clock check";
 		ret = -EIO;
 		goto off;
@@ -483,12 +492,13 @@ static ssize_t chipid_test_store(struct device *dev, struct device_attribute *a,
 				 const char *buf, size_t n)
 {
 	struct consys *c = dev_get_drvdata(dev);
+	bool gate = sysfs_streq(buf, "1");
 	int ret;
 
-	if (!sysfs_streq(buf, "1"))
+	if (!gate && !sysfs_streq(buf, "2"))
 		return -EINVAL;
 	mutex_lock(&c->lock);
-	ret = chipid_test(c);
+	ret = chipid_test(c, gate);
 	mutex_unlock(&c->lock);
 	return ret ? ret : n;
 }

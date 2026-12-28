@@ -1916,7 +1916,8 @@ static void report_iio(void)
 static void report_consys_chipid(void)
 {
 	char line[256];
-	int ret = put(CONSYS_DEV "/chipid_test", "1");
+	/* 2 = stage 1c: the 4.9 order without the HIF_ON clock gate that stopped run 22 */
+	int ret = put(CONSYS_DEV "/chipid_test", "2");
 
 	say("  consys: chipid_test: %s\n", ret ? strerror(-ret) : "ran");
 	say("  consys: chipid: %s\n", get(CONSYS_DEV "/chipid", line, sizeof(line)));
