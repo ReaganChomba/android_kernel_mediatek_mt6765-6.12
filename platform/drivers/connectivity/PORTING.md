@@ -128,16 +128,16 @@ internals, `MODULE_IMPORT_NS` where needed), DDK BUILD instead of Kbuild
 variables (`ccflags` become `copts`/`local_defines`), clang `-Werror`.
 
 - WMT (`wmt/`): done here: `ioremap_nocache`, `struct timeval`,
-  `rtc_time_to_tm`, `proc_ops`, thermal OF API, clock buffer, stock OP_EN writes.
+  `rtc_time_to_tm`, `proc_ops`, thermal OF API, clock buffer, stock OP_EN writes,
+  CONN MTCMOS.
   Still open:
-  - **CONN power**: reference `consys_hw_power_ctrl()` uses
-    `clk_prepare_enable(devm_clk_get("conn"))` (`CONSYS_PWR_ON_OFF_API_AVAILABLE`).
-    In 6.12 MGK `clk-mt6765-pg.c` the `SCP_SYS_CONN` gate is commented out
-    (line 2933) and the CONN functions are gone, and the genpd
-    (`mtk-scpsys-mt6765`) uses different bus-protect bits. Plan: X652
-    `consys_hw_power_ctrl()` with the sequence `x652-consys-probe.c`
-    `conn_mtcmos_on/off()` runs (4.9 clk-mt6765-pg.c:819-948, run 22: acked),
-    and `consys_clk_get_from_dts()` returning 0. DT keeps no `power-domains`.
+  - **CONN power** (done, da6a838): reference `consys_hw_power_ctrl()` used
+    `clk_prepare_enable(devm_clk_get("conn"))`. In 6.12 MGK `clk-mt6765-pg.c` the
+    `SCP_SYS_CONN` gate is commented out (line 2933) and the CONN functions are
+    gone, and the genpd (`mtk-scpsys-mt6765`) uses different bus-protect bits. WMT
+    now runs the 4.9 clk-mt6765-pg.c:819-948 sequence itself
+    (`x652_conn_mtcmos_on/off()`, same steps as the probe), and
+    `consys_clk_get_from_dts()` asks for no clock. DT keeps no `power-domains`.
   - EMI MPU region 25: `emi_mpu_set_protection()` (4.9 `mt_emi_api.h`) is
     compiled out without `CONFIG_MTK_EMI`. 6.12 MGK `emi_legacy_v1/emimpu.c`
     (lists mt6765) offers `mtk_emimpu_*` via SMC `MTK_SIP_EMIMPU_CONTROL`; whether the
@@ -205,7 +205,7 @@ build per stage, root shell.
   with hw/fw versions, and `after:` shows CONN off. If the log stops at
   `chipid: clock check`, the CONN bus is not clocked (stall): then compare the
   4.9 sequence again before stage 2 (open question 1).
-- **Stage 2a: WMT builds.** Finish §5 WMT items, wire it (§8) as `wmt_drv.ko`
+- **Stage 2a: WMT builds.** Finish the open §5 WMT items, wire it (§8) as `wmt_drv.ko`
   with `btif_drv`, `connadp` (+ power_throttling), drop `x652-consys-probe`
   from the closure. Gate: CI compiles and module closure resolves; on the phone
   `wmt_drv` probes `18002000.consys`, logs EMI base/size = the reserved region,
