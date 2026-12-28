@@ -247,6 +247,7 @@ struct x652 {
 	struct drm_simple_display_pipe pipe;
 	struct drm_connector connector;
 	struct drm_crtc_funcs crtc_funcs;
+	struct drm_plane_helper_funcs plane_helper;
 	struct backlight_device *bl;
 	void __iomem *regs[ARRAY_SIZE(blocks)];
 	void __iomem *ovl, *ovl2l, *pwm, *rdma, *dsi, *mutex;
@@ -1035,6 +1036,31 @@ static int x652_check(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 	return 0;
 }
 
+/*
+ * The simple pipe's plane check with can_update_disabled = true. Android 17's
+ * drm_hwcomposer turns the display off (SetPowerMode OFF) with a teardown commit:
+ * CRTC ACTIVE = 0, MODE_ID = 0, connector CRTC_ID = 0, and the plane left as it is,
+ * still on the CRTC with its framebuffer. The simple pipe's own check
+ * (drm_simple_kms_plane_atomic_check, can_update_disabled = false) rejects that
+ * with "Cannot update plane of a disabled CRTC", so the off commit failed with
+ * -EINVAL, x652_disable never ran and the panel stayed on. A plane on a disabled
+ * CRTC is not visible (empty clip) and x652_update writes nothing while the CRTC
+ * is inactive. Everything accepted before is accepted the same way.
+ */
+static int x652_plane_atomic_check(struct drm_plane *plane, struct drm_atomic_state *state)
+{
+	struct drm_simple_display_pipe *pipe = container_of(plane, struct drm_simple_display_pipe, plane);
+	struct drm_plane_state *plane_state = drm_atomic_get_new_plane_state(state, plane);
+	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, &pipe->crtc);
+	int ret;
+
+	ret = drm_atomic_helper_check_plane_state(plane_state, crtc_state, DRM_PLANE_NO_SCALING,
+						  DRM_PLANE_NO_SCALING, false, true);
+	if (ret || !plane_state->visible)
+		return ret;
+	return x652_check(pipe, plane_state, crtc_state);
+}
+
 /* With vsync the event goes out at the vblank that shows the frame; else at once. */
 static void x652_send_event(struct drm_simple_display_pipe *pipe)
 {
@@ -1313,6 +1339,9 @@ static int x652_probe(struct platform_device *pdev)
 	d->crtc_funcs = *d->pipe.crtc.funcs;
 	d->crtc_funcs.page_flip = x652_page_flip;
 	d->pipe.crtc.funcs = &d->crtc_funcs;
+	d->plane_helper = *d->pipe.plane.helper_private;
+	d->plane_helper.atomic_check = x652_plane_atomic_check;
+	drm_plane_helper_add(&d->pipe.plane, &d->plane_helper);
 	drm_mode_config_reset(&d->drm);
 	WRITE_ONCE(d->crtc_ready, d->vsync);
 
