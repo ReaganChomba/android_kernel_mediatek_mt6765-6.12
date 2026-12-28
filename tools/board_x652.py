@@ -1427,10 +1427,15 @@ SENSOR_PROBE_FORBIDDEN = (r"\b(write[bwlq](_relaxed)?|iowrite\d+|memset_io|memcp
                           r"devm_ioremap_resource|devm_platform_ioremap\w*|request_mem_region|scp_ipi_send)\b")
 
 
+# Stage 2 AP clients at sensor addresses: (bus label, address) -> compatible. Address from the
+# stock SCP firmware cust table and device run 22; the driver must match the exact part.
+SENSOR_AP_CLIENTS = {("i2c1", 0x30): ["memsic,mmc5603"]}
+
+
 def gate_sensors(merged, stock):
     """Sensors stage 1: the probe node reads scp_sel (4.9 scp_dvfs clk_mux, topckgen 0x63) and the
     stock i2c0/i2c1 adapters only, the mediatek,scp node LK edits is the stock one, and the probe
-    source only reads."""
+    source only reads. Stage 2: the only clients at sensor addresses are the reviewed ones."""
     failures = []
     path = by_compatible(merged, "x652,sensor-probe")
     node = merged.nodes[path]
@@ -1443,11 +1448,18 @@ def gate_sensors(merged, stock):
     buses = [merged.by_phandle.get(p) for p in u32s(node.get("x652,ap-i2c-buses", b""))]
     if buses != [merged.symbols.get("i2c0"), merged.symbols.get("i2c1")]:
         failures.append("x652,ap-i2c-buses %s, want i2c0 and i2c1" % buses)
-    for bus in buses:
+    clients = {}
+    for name, bus in zip(("i2c0", "i2c1"), buses):
         for child, props in merged.children(bus or "/nonexistent").items():
             reg = u32s(props.get("reg", b""))
             if reg and reg[0] in (0x4c, 0x6c, 0x47, 0x30):
-                failures.append("%s/%s sits at a sensor-probe address" % (bus, child))
+                clients[(name, reg[0])] = strings(props.get("compatible", b""))
+    # Stage 2: only the reviewed AP clients may sit at a sensor address (PORTING.md).
+    for key, comp in sorted(clients.items()):
+        if SENSOR_AP_CLIENTS.get(key) != comp:
+            failures.append("%s 0x%02x: %s is not a reviewed sensor client" % (key[0], key[1], comp))
+    for key in sorted(set(SENSOR_AP_CLIENTS) - set(clients)):
+        failures.append("%s 0x%02x: reviewed sensor client %s missing" % (key[0], key[1], SENSOR_AP_CLIENTS[key]))
     new, old = by_compatible(merged, "mediatek,scp"), by_compatible(stock, "mediatek,scp")
     for key in ("compatible", "reg", "core_1", "scp_sramSize"):
         if merged.nodes[new].get(key) != stock.nodes[old].get(key):
@@ -1460,7 +1472,8 @@ def gate_sensors(merged, stock):
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
     for hit in sorted(set(m.group(0) for m in re.finditer(SENSOR_PROBE_FORBIDDEN, code))):
         failures.append("%s uses %s" % (SENSOR_PROBE_SRC, hit))
-    return {"passed": not failures, "failures": failures, "node": path, "buses": buses, "scp": new}
+    return {"passed": not failures, "failures": failures, "node": path, "buses": buses, "scp": new,
+            "ap_clients": {"%s@%02x" % k: v for k, v in sorted(clients.items())}}
 
 
 def provider_packages():
