@@ -22,10 +22,17 @@
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/delay.h>
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0))
+#include <linux/sched/clock.h>	/* X652 6.12: cpu_clock() moved here (4.11) */
+#endif
 
 #include "mtk_pp.h"
 
-#define ENABLE_AEE_WHEN_LOCKUP
+/*
+ * X652 6.12: ENABLE_AEE_WHEN_LOCKUP (4.9: defined here) is off: the MTK AEE
+ * driver (aee_kernel_exception) is not in the X652 6.12 kernel, so
+ * MTKPP_TriggerAEE only records bug_on. /proc/gpulog itself is kept.
+ */
 
 #if defined(ENABLE_AEE_WHEN_LOCKUP)
 #include <linux/workqueue.h>
@@ -390,12 +397,22 @@ static int MTKPP_ProcOpen(struct inode *inode, struct file *file)
 	return seq_open(file, &g_MTKPP_seq_ops);
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+/* X652 6.12: proc_create() takes struct proc_ops (5.6, proc_fs.h) */
+static const struct proc_ops g_MTKPP_proc_ops = {
+	.proc_open    = MTKPP_ProcOpen,
+	.proc_read    = seq_read,
+	.proc_lseek   = seq_lseek,
+	.proc_release = seq_release
+};
+#else
 static const struct file_operations g_MTKPP_proc_ops = {
 	.open    = MTKPP_ProcOpen,
 	.read    = seq_read,
 	.llseek  = seq_lseek,
 	.release = seq_release
 };
+#endif
 
 #if defined(ENABLE_AEE_WHEN_LOCKUP)
 
@@ -505,8 +522,8 @@ void MTKPP_LOGTIME(MTKPP_ID id, const char *str)
 
 void MTKPP_TriggerAEE(int bug_on)
 {
-	g_MTKPP_worker.bug_on = bug_on;
 #if defined(ENABLE_AEE_WHEN_LOCKUP)
+	g_MTKPP_worker.bug_on = bug_on;
 	if (g_init_done)
 		queue_work(g_MTKPP_workqueue.psWorkQueue,
 			   &g_MTKPP_worker.sWork);

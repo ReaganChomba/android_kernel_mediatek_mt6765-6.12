@@ -50,23 +50,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #define RGX_HW_SYSTEM_NAME "RGX HW"
 
-#if defined(CONFIG_MACH_MT8173)
-#define RGX_HW_CORE_CLOCK_SPEED			(455000000)
-#define SYS_RGX_ACTIVE_POWER_LATENCY_MS (30)
-#elif defined(CONFIG_MACH_MT8167)
-#define RGX_HW_CORE_CLOCK_SPEED			(500000000)
-#define SYS_RGX_ACTIVE_POWER_LATENCY_MS (50)
-#elif defined(CONFIG_MACH_MT6739)
-#define RGX_HW_CORE_CLOCK_SPEED			(481000000)
-#define SYS_RGX_ACTIVE_POWER_LATENCY_MS (3)
-#elif defined(CONFIG_MACH_MT6765)
+/*
+ * X652 6.12: MT6765 entry of the 4.9 CONFIG_MACH_* ladder, taken
+ * unconditionally (no CONFIG_MACH_MT6765 on 6.12). RGX_HW_CORE_CLOCK_SPEED is
+ * only the initial value; mtk_mfgsys.c overwrites ui32CoreClockSpeed with the
+ * rate the GPU really runs at, as 4.9 MTKWriteBackFreqToRGX did on each
+ * frequency commit.
+ */
 #define RGX_HW_CORE_CLOCK_SPEED			(400000000)
 #define SYS_RGX_ACTIVE_POWER_LATENCY_MS (3)
-#elif defined(CONFIG_MACH_MT6761)
-#define RGX_HW_CORE_CLOCK_SPEED			(460000000)
-#define SYS_RGX_ACTIVE_POWER_LATENCY_MS (3)
-#else
-#endif
 
 static IMG_UINT32 gauiBIFTilingHeapXStrides[RGXFWIF_NUM_BIF_TILING_CONFIGS] = {
 	0, /* BIF tiling heap 1 x-stride */

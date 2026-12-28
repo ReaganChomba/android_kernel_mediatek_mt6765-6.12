@@ -51,6 +51,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "ion_support.h"
 #endif
 #include "mtk_mfgsys.h"
+#include <linux/version.h>
 
 #if defined(MTK_CONFIG_OF) && defined(CONFIG_OF)
 #include <linux/of.h>
@@ -250,6 +251,27 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 		struct resource *reg_res;
 
 		gpsPVRCfgDev = to_platform_device((struct device *)pvOSDevice);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+		/*
+		 * X652 6.12: of_device_alloc() no longer adds IRQ resources
+		 * (6.12 drivers/of/platform.c:107-135, reg only), so the DT
+		 * interrupt (mfg_doma, mt6765-x652-irq.dtsi) is mapped here.
+		 */
+		{
+			int irq = platform_get_irq(gpsPVRCfgDev, 0);
+
+			PVR_UNREFERENCED_PARAMETER(irq_res);
+			if (irq < 0) {
+				PVR_DPF((PVR_DBG_ERROR, "platform_get_irq: %d", irq));
+				return (irq == -EPROBE_DEFER) ?
+					PVRSRV_ERROR_PROBE_DEFER :
+					PVRSRV_ERROR_INIT_FAILURE;
+			}
+			gsDevices[0].ui32IRQ = irq;
+			g32SysIrq = irq;
+			PVR_LOG(("irq = %d", irq));
+		}
+#else
 		irq_res = platform_get_resource(gpsPVRCfgDev,
 						IORESOURCE_IRQ, 0);
 
@@ -262,6 +284,7 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 			PVR_DPF((PVR_DBG_ERROR, "irq_res = NULL!"));
 			return PVRSRV_ERROR_INIT_FAILURE;
 		}
+#endif
 
 		reg_res = platform_get_resource(gpsPVRCfgDev,
 						IORESOURCE_MEM, 0);
@@ -320,7 +343,18 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 	gsDevices[0].pvOSDevice = pvOSDevice;
 	*ppsDevConfig = &gsDevices[0];
 
-	MTKRGXDeviceInit(gsDevices);
+	/*
+	 * X652 6.12: the result is checked (4.9 ignored it): the MFG clocks,
+	 * Vcore supply and SPM mapping are taken here and may defer.
+	 */
+	{
+		int ret = MTKRGXDeviceInit(gsDevices);
+
+		if (ret == -EPROBE_DEFER)
+			return PVRSRV_ERROR_PROBE_DEFER;
+		if (ret)
+			return PVRSRV_ERROR_INIT_FAILURE;
+	}
 	return err;
 }
 

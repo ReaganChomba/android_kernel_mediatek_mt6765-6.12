@@ -63,18 +63,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #define SYS_PHYS_HEAP_COUNT		1
 
-#if defined(CONFIG_MACH_MT8173)
-#define SYS_RGX_OF_COMPATIBLE	"mediatek,mt8173-han"
-#elif defined(CONFIG_MACH_MT8167)
-#define SYS_RGX_OF_COMPATIBLE	"mediatek,mt8167-clark"
-#elif defined(CONFIG_MACH_MT6739)
-#define SYS_RGX_OF_COMPATIBLE	"mediatek,AUCKLAND"
-#elif defined(CONFIG_MACH_MT6765)
+/*
+ * X652 6.12: the 6.12 kernel has no CONFIG_MACH_MT6765, so the MT6765 entry
+ * of the 4.9 CONFIG_MACH_* ladder is taken unconditionally (the X652 DT node
+ * mfg_doma@13000000 has this compatible, board/x652/mt6765-x652-gpu.dtsi).
+ */
 #define SYS_RGX_OF_COMPATIBLE	"mediatek,doma"
-#elif defined(CONFIG_MACH_MT6761)
-#define SYS_RGX_OF_COMPATIBLE   "mediatek,clark"
-#else
-#endif
 
 #if defined(__linux__)
 /*
