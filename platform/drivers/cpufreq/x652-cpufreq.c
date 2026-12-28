@@ -38,6 +38,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/suspend.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -66,6 +67,7 @@ struct xcf {
 	unsigned int changes;
 	const char *why;		/* why enable was refused */
 	bool registered;
+	bool suspending;		/* 4.9 p->dvfs_disable_by_suspend, main:1518-1537 */
 	struct cpufreq_frequency_table table[2][X652_NR_EXPOSED + 1];
 };
 
@@ -202,6 +204,9 @@ static int xcf_change(struct xcf *x, int c, int i)
 	int cci, n, cur, ret;
 	const char *why;
 
+	/* 4.9 changes nothing between PM_SUSPEND_PREPARE and PM_POST_SUSPEND (main:371-373, 826). */
+	if (x->suspending)
+		return -EAGAIN;
 	why = xcf_check(x, c) ?: xcf_check(x, X652_CCI);
 	if (why) {
 		dev_warn_ratelimited(x->dev, "%s: %s, no change\n", cl_name[c], why);
@@ -442,10 +447,11 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr, cha
 				   c == X652_CCI ? "" : x->on[c] ? " on" : " off");
 	}
 	n += sysfs_emit_at(buf, n, "vproc %d uV vsram %d uV; sync_dcm %#x; level %d; offered OPP%d-%d; "
-			   "%s; changes %u err %d%s%s\n",
+			   "%s%s; changes %u err %d%s%s\n",
 			   regulator_get_voltage(x->vproc), regulator_get_voltage(x->vsram), dcm,
 			   x->level, X652_OPP_FIRST, X652_OPP_LAST,
-			   x->registered ? "registered" : "not registered", x->changes, x->err,
+			   x->registered ? "registered" : "not registered",
+			   x->suspending ? ", suspending" : "", x->changes, x->err,
 			   x->why ? "; refused: " : "", x->why ?: "");
 	mutex_unlock(&xcf_lock);
 	return n;
@@ -471,6 +477,21 @@ static int xcf_cell(struct device *dev, const char *name, u32 *val)
 	kfree(buf);
 	return 0;
 }
+
+/* _mt_cpufreq_pm_callback(), main:1509-1539: stop changes for the whole suspend. */
+static int xcf_pm_notify(struct notifier_block *nb, unsigned long action, void *ptr)
+{
+	struct xcf *x = xcf_dev;
+
+	if (!x || (action != PM_SUSPEND_PREPARE && action != PM_POST_SUSPEND))
+		return NOTIFY_DONE;
+	mutex_lock(&xcf_lock);
+	x->suspending = action == PM_SUSPEND_PREPARE;
+	mutex_unlock(&xcf_lock);
+	return NOTIFY_OK;
+}
+
+static struct notifier_block xcf_pm_nb = { .notifier_call = xcf_pm_notify };
 
 static void xcf_unmap(void *p)
 {
@@ -534,6 +555,11 @@ static int xcf_probe(struct platform_device *pdev)
 	mutex_unlock(&xcf_lock);
 	platform_set_drvdata(pdev, x);
 	xcf_dev = x;
+	ret = register_pm_notifier(&xcf_pm_nb);
+	if (ret) {
+		xcf_dev = NULL;
+		return dev_err_probe(dev, ret, "pm notifier\n");
+	}
 	dev_info(dev, "level %d, offers OPP%d-%d, %s; write 1 to enable\n", x->level, X652_OPP_FIRST,
 		 X652_OPP_LAST, x->why ?: "ready");
 	return 0;
@@ -548,6 +574,7 @@ static void xcf_remove(struct platform_device *pdev)
 		cpufreq_unregister_driver(&xcf_driver);
 	x->registered = false;
 	mutex_unlock(&xcf_enable_lock);
+	unregister_pm_notifier(&xcf_pm_nb);
 	xcf_dev = NULL;
 }
 
