@@ -16,8 +16,9 @@
  *   stock overlay fragment@29/@30, both 400 kHz like the SCP firmware's sensor bus. The
  *   probe only reads there (register pointer byte, then one data byte).
  *
- * Stage 2, AP drivers on i2c1 where the sensors answer (device run 22). Only parts with an
- * upstream driver for the exact part are described (platform/drivers/sensors/PORTING.md):
+ * Stage 2/3, AP drivers on i2c1 where the sensors answer (device run 22). Each part has an
+ * upstream driver for the exact part or, in stage 3, a driver whose register use comes from
+ * the stock SCP firmware (platform/drivers/sensors/PORTING.md):
  * - magnetometer@30: MEMSIC MMC5603. Address from the stock SCP firmware cust table
  *   (scp1.img file 0x22d24 + 0xc = 0x30, name "mmc5603"); run 22 read reg 0x39 = 0x10 on
  *   i2c-1. Driver mmc5633-x652 (mainline mmc5633.c, I2C only). No interrupt, regulator or
