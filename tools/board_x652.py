@@ -1485,7 +1485,12 @@ SENSOR_PROBE_FORBIDDEN = (r"\b(write[bwlq](_relaxed)?|iowrite\d+|memset_io|memcp
 
 # Stage 2 AP clients at sensor addresses: (bus label, address) -> compatible. Address from the
 # stock SCP firmware cust table and device run 22; the driver must match the exact part.
-SENSOR_AP_CLIENTS = {("i2c1", 0x30): ["memsic,mmc5603"]}
+SENSOR_AP_CLIENTS = {("i2c1", 0x30): ["memsic,mmc5603"],
+                     # Own drivers; register use from the stock SCP firmware (PORTING.md).
+                     ("i2c1", 0x4c): ["x652,mc3416"],
+                     ("i2c1", 0x47): ["x652,stk3337"]}
+# Clients that must not have an AP interrupt: the SCP firmware polls them (no EINT in 4.9 DT).
+SENSOR_POLLED = ("x652,mc3416", "x652,stk3337")
 
 
 def gate_sensors(merged, stock):
@@ -1514,6 +1519,11 @@ def gate_sensors(merged, stock):
     for key, comp in sorted(clients.items()):
         if SENSOR_AP_CLIENTS.get(key) != comp:
             failures.append("%s 0x%02x: %s is not a reviewed sensor client" % (key[0], key[1], comp))
+    for name, bus in zip(("i2c0", "i2c1"), buses):
+        for child, props in merged.children(bus or "/nonexistent").items():
+            if set(strings(props.get("compatible", b""))) & set(SENSOR_POLLED) and (
+                    "interrupts" in props or "interrupts-extended" in props):
+                failures.append("%s %s: polled sensor must not have an interrupt" % (name, child))
     for key in sorted(set(SENSOR_AP_CLIENTS) - set(clients)):
         failures.append("%s 0x%02x: reviewed sensor client %s missing" % (key[0], key[1], SENSOR_AP_CLIENTS[key]))
     new, old = by_compatible(merged, "mediatek,scp"), by_compatible(stock, "mediatek,scp")
