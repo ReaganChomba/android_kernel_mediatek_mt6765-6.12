@@ -1,15 +1,34 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Read-only CPU clock and voltage report (platform/drivers/cpufreq). No DVFS: the
- * donor cluster OPP tables in the base DT are not X652 values (C65-like; X652 4.9 runs
+ * CPU clocks and voltage (platform/drivers/cpufreq).
+ *
+ * cpu-dvfs-monitor: read-only report, plus the raise-only VPROC/VSRAM step.
+ * x652-cpufreq: stage-1 DVFS with the 4.9 C62LY table (OPP9-15, at most 812.5 mV) and the
+ * 4.9 AP-side sequence; probe only reads, nothing changes until "enable" is written.
+ *
+ * The donor cluster OPP tables in the base DT are not X652 values (C65-like; X652 4.9 runs
  * the C62LY table) and nothing on 6.12 consumes them: the CPU nodes have no clocks or
- * supply, as in stock.
+ * supply, as in stock, so cpufreq-dt cannot bind.
  */
 / {
 	cpu_dvfs_monitor: cpu-dvfs-monitor {
 		compatible = "x652,mt6765-cpu-dvfs-monitor";
 		mediatek,apmixedsys = <&apmixed>;
 		mediatek,mcucfg = <&{/mcucfg@10200000}>;
+		vproc-supply = <&mt_pmic_vproc_buck_reg>;
+		vsram-proc-supply = <&mt_pmic_vsram_proc_ldo_reg>;
+		nvmem-cells = <&efuse_segment>, <&efuse_ly>;
+		nvmem-cell-names = "segment", "ly";
+	};
+
+	x652_cpufreq: x652-cpufreq {
+		compatible = "x652,mt6765-cpufreq";
+		/* ARMPLL_L/ARMPLL/CCIPLL CON1 0x220/0x210/0x230 (4.9 mtk_cpufreq_platform.c:39-41) */
+		mediatek,apmixedsys = <&apmixed>;
+		/* CKDIV1 0x7a0/0x7a4/0x7c0 (platform.c:43-45), SYNC_DCM_CONFIG 0x744 (dcm autogen.h:106) */
+		mediatek,mcucfg = <&{/mcucfg@10200000}>;
+		/* FHCTL_HP_EN 0x4, read only (4.9 mt_fhreg.h:40; node mt6765.dts fhctl@1000ce00) */
+		mediatek,fhctl = <&{/fhctl@1000ce00}>;
 		vproc-supply = <&mt_pmic_vproc_buck_reg>;
 		vsram-proc-supply = <&mt_pmic_vsram_proc_ldo_reg>;
 		nvmem-cells = <&efuse_segment>, <&efuse_ly>;

@@ -15,3 +15,14 @@ define_mgk_ddk_ko(
         "x652-cpu-dvfs-monitor.c",
     ],
 )
+
+# X652: stage-1 DVFS (4.9 C62LY OPP9-15, 4.9 AP-side voltage/PLL order). Probe only
+# reads; nothing changes until /sys/bus/platform/devices/x652-cpufreq/enable is written.
+define_mgk_ddk_ko(
+    name = "x652-cpufreq",
+    srcs = [
+        "x652-c62ly-table.h",
+        "x652-cpufreq-plan.h",
+        "x652-cpufreq.c",
+    ],
+)
