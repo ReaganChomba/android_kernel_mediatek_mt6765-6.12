@@ -405,14 +405,143 @@ UINT32 mtk_wcn_consys_jtag_flag_ctrl(UINT32 en)
 
 static INT32 consys_clk_get_from_dts(struct platform_device *pdev)
 {
-	clk_scp_conn_main = devm_clk_get(&pdev->dev, "conn");
-	if (IS_ERR(clk_scp_conn_main)) {
-		WMT_PLAT_pr_info("[CCF]cannot get clk_scp_conn_main clock.\n");
-		return PTR_ERR(clk_scp_conn_main);
-	}
-	WMT_PLAT_PR_DBG("[CCF]clk_scp_conn_main=%p\n", clk_scp_conn_main);
-
+	/*
+	 * X652 6.12: no "conn" clock. In 4.9 it was the clk-mt6765-pg.c gate SCP_SYS_CONN
+	 * (4.9 clk-mt6765-pg.c:2864); 6.12 MGK has that gate commented out (:2933) and the
+	 * CONN MTCMOS functions removed, and the 6.12 genpd uses other bus-protect bits.
+	 * consys_hw_power_ctrl() runs the 4.9 sequence itself (x652_conn_mtcmos_*()).
+	 */
 	return 0;
+}
+
+/*
+ * X652: the 4.9 "conn" clock prepare/unprepare = spm_mtcmos_ctrl_conn_pwr() and
+ * spm_mtcmos_ctrl_conn_bus_prot() of the X652 4.9 drivers/clk/mediatek/clk-mt6765-pg.c
+ * (:819-948; pg_prepare runs pwr then bus_prot, pg_unprepare the reverse, :2657-2731),
+ * the same steps x652-consys-probe.c runs (run 22: ON/ON_2ND acked, protection released).
+ * SPM = DT reg 3 (conn_reg.spm_base), INFRACFG_AO = DT reg 2 (conn_reg.topckgen_base).
+ * Polls are bounded to 10 ms (ours; 4.9 polls without a bound).
+ */
+#define X652_SPM_PWR_STATUS		0x180
+#define X652_SPM_PWR_STATUS_2ND		0x184
+#define X652_SPM_CONN_PWR_CON		0x32c
+#define X652_PWR_RST_B			(1U << 0)
+#define X652_PWR_ISO			(1U << 1)
+#define X652_PWR_ON			(1U << 2)
+#define X652_PWR_ON_2ND			(1U << 3)
+#define X652_PWR_CLK_DIS		(1U << 4)
+#define X652_CONN_PWR_STA		(1U << 1)
+#define X652_IFR_PROTECTEN_STA1		0x228
+#define X652_IFR_PROTECTEN_STA1_1	0x258
+#define X652_IFR_PROTECTEN_SET		0x2a0
+#define X652_IFR_PROTECTEN_CLR		0x2a4
+#define X652_IFR_PROTECTEN_1_SET	0x2a8
+#define X652_IFR_PROTECTEN_1_CLR	0x2ac
+#define X652_CONN_PROT_STEP1_0		(1U << 13)
+#define X652_CONN_PROT_STEP1_1		(1U << 18)
+#define X652_CONN_PROT_STEP2_0		((1U << 14) | (1U << 16))
+#define X652_POLL_US			10000
+
+static VOID x652_pwr_con(UINT32 set, UINT32 clr)
+{
+	SIZE_T r = conn_reg.spm_base + X652_SPM_CONN_PWR_CON;
+
+	CONSYS_REG_WRITE(r, (CONSYS_REG_READ(r) & ~clr) | set);
+}
+
+/* 0: CONN status bits in PWR_STATUS and PWR_STATUS_2ND both equal want */
+static INT32 x652_conn_sta_wait(UINT32 want)
+{
+	UINT32 us;
+
+	for (us = 0; us < X652_POLL_US; us++) {
+		UINT32 a = CONSYS_REG_READ(conn_reg.spm_base + X652_SPM_PWR_STATUS) & X652_CONN_PWR_STA;
+		UINT32 b = CONSYS_REG_READ(conn_reg.spm_base + X652_SPM_PWR_STATUS_2ND) & X652_CONN_PWR_STA;
+
+		if (a == want && b == want)
+			return 0;
+		udelay(1);
+	}
+	return -ETIMEDOUT;
+}
+
+/* 0: (STA & mask) == want */
+static INT32 x652_prot_wait(UINT32 off, UINT32 mask, UINT32 want)
+{
+	UINT32 us;
+
+	for (us = 0; us < X652_POLL_US; us++) {
+		if ((CONSYS_REG_READ(conn_reg.topckgen_base + off) & mask) == want)
+			return 0;
+		udelay(1);
+	}
+	return -ETIMEDOUT;
+}
+
+static INT32 x652_conn_mtcmos_on(VOID)
+{
+	SIZE_T ifr = conn_reg.topckgen_base;
+	INT32 ret;
+
+	if (!conn_reg.spm_base || !ifr)
+		return -ENODEV;
+	/* spm_mtcmos_ctrl_conn_pwr(STA_POWER_ON), clk-mt6765-pg.c:920-948 */
+	x652_pwr_con(X652_PWR_ON, 0);
+	x652_pwr_con(X652_PWR_ON_2ND, 0);
+	ret = x652_conn_sta_wait(X652_CONN_PWR_STA);
+	if (ret) {
+		WMT_PLAT_pr_info("X652 CONN MTCMOS on: no ack (pwr_con 0x%x)\n",
+				 CONSYS_REG_READ(conn_reg.spm_base + X652_SPM_CONN_PWR_CON));
+		return ret;
+	}
+	x652_pwr_con(0, X652_PWR_CLK_DIS);
+	x652_pwr_con(0, X652_PWR_ISO);
+	x652_pwr_con(X652_PWR_RST_B, 0);
+	/* spm_mtcmos_ctrl_conn_bus_prot(STA_POWER_ON), clk-mt6765-pg.c:851-876 */
+	CONSYS_REG_WRITE(ifr + X652_IFR_PROTECTEN_CLR, X652_CONN_PROT_STEP2_0);
+	CONSYS_REG_WRITE(ifr + X652_IFR_PROTECTEN_CLR, X652_CONN_PROT_STEP1_0);
+	CONSYS_REG_WRITE(ifr + X652_IFR_PROTECTEN_1_CLR, X652_CONN_PROT_STEP1_1);
+	/* 4.9 does not wait for the release; ours: no CONNSYS access before it shows */
+	ret = x652_prot_wait(X652_IFR_PROTECTEN_STA1,
+			     X652_CONN_PROT_STEP1_0 | X652_CONN_PROT_STEP2_0, 0);
+	if (!ret)
+		ret = x652_prot_wait(X652_IFR_PROTECTEN_STA1_1, X652_CONN_PROT_STEP1_1, 0);
+	if (ret)
+		WMT_PLAT_pr_info("X652 CONN bus protect not released\n");
+	return ret;
+}
+
+static INT32 x652_conn_mtcmos_off(VOID)
+{
+	SIZE_T ifr = conn_reg.topckgen_base;
+	INT32 ret, err = 0;
+
+	if (!conn_reg.spm_base || !ifr)
+		return -ENODEV;
+	/* spm_mtcmos_ctrl_conn_bus_prot(STA_POWER_DOWN), clk-mt6765-pg.c:819-850 */
+	CONSYS_REG_WRITE(ifr + X652_IFR_PROTECTEN_SET, X652_CONN_PROT_STEP1_0);
+	err = x652_prot_wait(X652_IFR_PROTECTEN_STA1, X652_CONN_PROT_STEP1_0,
+			     X652_CONN_PROT_STEP1_0);
+	CONSYS_REG_WRITE(ifr + X652_IFR_PROTECTEN_1_SET, X652_CONN_PROT_STEP1_1);
+	ret = x652_prot_wait(X652_IFR_PROTECTEN_STA1_1, X652_CONN_PROT_STEP1_1,
+			     X652_CONN_PROT_STEP1_1);
+	err = err ? err : ret;
+	CONSYS_REG_WRITE(ifr + X652_IFR_PROTECTEN_SET, X652_CONN_PROT_STEP2_0);
+	ret = x652_prot_wait(X652_IFR_PROTECTEN_STA1, X652_CONN_PROT_STEP2_0,
+			     X652_CONN_PROT_STEP2_0);
+	err = err ? err : ret;
+	if (err)
+		WMT_PLAT_pr_info("X652 CONN bus protect: no ack, powering off anyway\n");
+	/* spm_mtcmos_ctrl_conn_pwr(STA_POWER_DOWN), clk-mt6765-pg.c:893-919 */
+	x652_pwr_con(X652_PWR_ISO, 0);
+	x652_pwr_con(X652_PWR_CLK_DIS, 0);
+	x652_pwr_con(0, X652_PWR_RST_B);
+	x652_pwr_con(0, X652_PWR_ON);
+	x652_pwr_con(0, X652_PWR_ON_2ND);
+	ret = x652_conn_sta_wait(0);
+	if (ret)
+		WMT_PLAT_pr_info("X652 CONN MTCMOS off: status still on\n");
+	return err ? err : ret;
 }
 
 static INT32 consys_pmic_get_from_dts(struct platform_device *pdev)
@@ -528,10 +657,10 @@ static INT32 consys_hw_power_ctrl(MTK_WCN_BOOL enable)
 
 	if (enable) {
 #if CONSYS_PWR_ON_OFF_API_AVAILABLE
-		iRet = clk_prepare_enable(clk_scp_conn_main);
+		/* X652: was clk_prepare_enable(clk_scp_conn_main) */
+		iRet = x652_conn_mtcmos_on();
 		if (iRet)
-			WMT_PLAT_pr_info("clk_prepare_enable(clk_scp_conn_main) fail(%d)\n", iRet);
-		WMT_PLAT_PR_DBG("clk_prepare_enable(clk_scp_conn_main) ok\n");
+			WMT_PLAT_pr_info("X652 CONN MTCMOS on failed(%d)\n", iRet);
 #else
 		/* turn on SPM clock gating enable PWRON_CONFG_EN 0x10006000 32'h0b160001 */
 		CONSYS_REG_WRITE((conn_reg.spm_base + CONSYS_PWRON_CONFG_EN_OFFSET),
@@ -629,8 +758,8 @@ static INT32 consys_hw_power_ctrl(MTK_WCN_BOOL enable)
 #endif /* CONSYS_PWR_ON_OFF_API_AVAILABLE */
 	} else {
 #if CONSYS_PWR_ON_OFF_API_AVAILABLE
-		clk_disable_unprepare(clk_scp_conn_main);
-		WMT_PLAT_PR_DBG("clk_disable_unprepare(clk_scp_conn_main) calling\n");
+		/* X652: was clk_disable_unprepare(clk_scp_conn_main) */
+		iRet = x652_conn_mtcmos_off();
 #else
 		CONSYS_REG_WRITE(conn_reg.topckgen_base + CONSYS_AHBAXI_PROT_EN_OFFSET,
 				 CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_AHBAXI_PROT_EN_OFFSET) &
