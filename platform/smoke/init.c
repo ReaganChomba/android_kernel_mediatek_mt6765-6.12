@@ -1868,15 +1868,23 @@ static void report_sensors(void)
 }
 
 /*
- * Sensors stage 2: one reading of every channel of the AP IIO sensor drivers (mmc5633-x652
- * names its device after the DT client, "mmc5603"). Other IIO devices (AUXADC) are skipped.
+ * Sensors stage 2: one reading of every channel of the AP IIO sensor drivers. Each driver
+ * names its IIO device: mmc5633-x652 "mmc5603", mc3416-x652 "mc3416", stk3337-x652
+ * "stk3337". Other IIO devices (AUXADC) are skipped.
  */
 static void report_iio(void)
 {
-	static const char *const names[] = { "mmc5603" };
-	static const char *const chans[] = { "in_magn_x_raw", "in_magn_y_raw", "in_magn_z_raw",
-					     "in_temp_raw" };
-	char path[160], name[32], val[32];
+	static const struct {
+		const char *name;
+		const char *chans[6];
+	} devs[] = {
+		{ "mmc5603", { "in_magn_x_raw", "in_magn_y_raw", "in_magn_z_raw", "in_temp_raw" } },
+		{ "mc3416", { "in_accel_x_raw", "in_accel_y_raw", "in_accel_z_raw", "in_accel_scale",
+			      "in_accel_mount_matrix" } },
+		{ "stk3337", { "in_illuminance_raw", "in_illuminance_input", "in_intensity_raw",
+			       "in_proximity_raw" } },
+	};
+	char path[160], name[32], val[64];
 	struct dirent *e;
 	DIR *d = opendir("/sys/bus/iio/devices");
 	int found = 0;
@@ -1888,21 +1896,21 @@ static void report_iio(void)
 			continue;
 		snprintf(path, sizeof(path), "/sys/bus/iio/devices/%s/name", e->d_name);
 		get(path, name, sizeof(name));
-		for (i = 0; i < sizeof(names) / sizeof(names[0]) && strcmp(name, names[i]); i++)
+		for (i = 0; i < sizeof(devs) / sizeof(devs[0]) && strcmp(name, devs[i].name); i++)
 			;
-		if (i == sizeof(names) / sizeof(names[0]))
+		if (i == sizeof(devs) / sizeof(devs[0]))
 			continue;
 		found++;
-		for (k = 0; k < sizeof(chans) / sizeof(chans[0]); k++) {
-			snprintf(path, sizeof(path), "/sys/bus/iio/devices/%s/%s", e->d_name, chans[k]);
-			say("  iio: %s %s %s = %s\n", e->d_name, name, chans[k],
+		for (k = 0; k < sizeof(devs[i].chans) / sizeof(devs[i].chans[0]) && devs[i].chans[k]; k++) {
+			snprintf(path, sizeof(path), "/sys/bus/iio/devices/%s/%s", e->d_name, devs[i].chans[k]);
+			say("  iio: %s %s %s = %s\n", e->d_name, name, devs[i].chans[k],
 			    *get(path, val, sizeof(val)) ? val : "(unreadable)");
 		}
 	}
 	if (d)
 		closedir(d);
 	if (!found)
-		say("  iio: no sensor IIO device (%s)\n", d ? "none named mmc5603" : strerror(errno));
+		say("  iio: no sensor IIO device (%s)\n", d ? "none named mmc5603/mc3416/stk3337" : strerror(errno));
 }
 
 /* Stage 1b: once per boot; 4.9 CONN power-on to the chip-ID read, CPU reset held, all off again. */
