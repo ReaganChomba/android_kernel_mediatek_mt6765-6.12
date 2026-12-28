@@ -1969,6 +1969,54 @@ static void report_vibrator(void)
 	say("  vibrator: 200 ms buzz, on %d off %d\n", on, off);
 }
 
+/*
+ * The 4.9 vibrator files activate/duration/state (4.9 vibrator_drv.c:190-192) are the
+ * standard "transient" LED trigger in 6.12. One 200 ms buzz through it; afterwards
+ * activate must read 0 again (the trigger timer ended it).
+ */
+#define VIBR "/sys/class/leds/vibrator/"
+static void report_vibrator_transient(void)
+{
+	char act[16] = "";
+	int t = put(VIBR "trigger", "transient"), d = -1, s = -1, a = -1;
+
+	if (!t) {
+		d = put(VIBR "duration", "200");
+		s = put(VIBR "state", "1");
+		a = put(VIBR "activate", "1");
+		usleep(400000);
+		get(VIBR "activate", act, sizeof(act));
+		put(VIBR "trigger", "none");
+	}
+	say("  vibrator: transient 200 ms: trigger %d duration %d state %d activate %d, after: activate %s\n",
+	    t, d, s, a, act);
+}
+
+/*
+ * Rear flash, LED class flash "x652:flash" (x652-flash-probe.c): torch at the lowest 4.9
+ * torch level for 200 ms, then one flash at the lowest 4.9 flash level for 100 ms (the 4.9
+ * default timeout). flash_strobe must read 0 afterwards (the driver's timeout ended it).
+ */
+#define FLED "/sys/class/leds/x652:flash/"
+static void report_flash_led(void)
+{
+	char max[16] = "", fmax[16] = "", strobe[16] = "";
+	int on, off, b, t, s;
+
+	get(FLED "max_brightness", max, sizeof(max));
+	get(FLED "max_flash_brightness", fmax, sizeof(fmax));
+	on = put(FLED "brightness", "1");
+	usleep(200000);
+	off = put(FLED "brightness", "0");
+	b = put(FLED "flash_brightness", "1");
+	t = put(FLED "flash_timeout", "100000");
+	s = put(FLED "flash_strobe", "1");
+	usleep(300000);
+	get(FLED "flash_strobe", strobe, sizeof(strobe));
+	say("  flash led: max %s/%s, torch on %d off %d, flash level %d timeout %d strobe %d, after: strobe %s\n",
+	    max, fmax, on, off, b, t, s, strobe);
+}
+
 /* SD card: mmc1 with the stock detect pin (GPIO0, high = card). A card shows up as mmc1:NNNN. */
 static void report_sd(void)
 {
@@ -2031,8 +2079,10 @@ static void report(void)
 		if (n == 2) {
 			report_camera();	/* after the first report is out */
 			report_vibrator();
+			report_vibrator_transient();
 			report_identify("fingerprint", FP_DEV);
 			report_identify("flash", FLASH_DEV);
+			report_flash_led();
 			report_sd();
 			say("  audio: read-only check %d (kernel lines x652-audio)\n",
 			    put("/sys/module/x652_audio_probe/parameters/run", "1"));

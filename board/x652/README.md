@@ -612,13 +612,28 @@ the audio test after report 2; the CONNSYS chip-ID test last, after report 4.
 - SD card detect (gate `sd_detect`): stock GPIO0 active high (cd_level 1)
   instead of the donor GPIO1 active low.
 - Vibrator (gate `vibrator`): donor regulator-vibrator on the MT6357 VIBR LDO
-  at the stock 3.0 V (vib_vol 0x0b); one 200 ms buzz.
+  at the stock 3.0 V (vib_vol 0x0b); one 200 ms buzz. Userspace: LED class
+  `/sys/class/leds/vibrator` (`brightness`), and the 4.9 files `activate`,
+  `duration`, `state` through the built-in `transient` trigger (write
+  `transient` to `trigger` first); the smoke test does one 200 ms buzz each way.
+  Not as 4.9: no 25 ms minimum (vib_timer 0x19) and no 15 s cap
+  (4.9 vibrator_drv.c:89-96); the trigger has no default (the donor driver
+  registers without init_data, so `linux,default-trigger` is not read).
 - Fingerprint (`platform/drivers/fingerprint/x652-fp-probe.c`): Sunwave reset
   and the first 4.9 identify transfer (a0 5f, "SunW" expected); normal world
   only, no TEE.
 - Flash (`platform/drivers/flashlight/x652-flash-probe.c`, layer
-  `mt6765-x652-flashlight.dtsi`): AW3644 HWEN high, read registers 0x0c and
-  0x01, HWEN low; no chip register is written.
+  `mt6765-x652-flashlight.dtsi`): LED class flash `/sys/class/leds/x652:flash`
+  with the 4.9 X652 AW3644 sequence for the rear LED (stock channel 1): power up
+  HWEN high, 3 ms, (1,0) (7,9) (8,31); torch reg 5 = 0, reg 6 = 4.9 torch value,
+  reg 1 = 10; flash reg 3 = 0, reg 4 = 4.9 flash value, reg 1 = 14; off reg 1 = 0,
+  HWEN low. `brightness` 1..8 = 4.9 torch levels 0..7, `flash_brightness` 1..22 =
+  4.9 flash levels 8..29 (level indices, not currents), `flash_timeout`
+  1..350 ms (default 100 ms, the 4.9 default; 350 ms is the longest 4.9 flash),
+  `flash_strobe`. A strobe is refused while the torch is on (the 4.9 flash end
+  turns the whole chip off). The stage-1 `identify` (HWEN, read 0x0c/0x01) is
+  kept and refused while the LED is on. Smoke test: identify, then torch at
+  level 1 for 200 ms, then one 100 ms flash at flash level 1.
 - Connectivity stage 1b (`chipid_test`, gate `consys` stage 1b): once per boot
   and only if CONN was off at boot, the 4.9 WMT power-on order with co-clock:
   VCN18, VCN33_BT, GPIO113..121 to CONN (the 4.9 mode-register writes), VCN28
