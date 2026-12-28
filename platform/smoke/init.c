@@ -1867,6 +1867,44 @@ static void report_sensors(void)
 		fclose(f);
 }
 
+/*
+ * Sensors stage 2: one reading of every channel of the AP IIO sensor drivers (mmc5633-x652
+ * names its device after the DT client, "mmc5603"). Other IIO devices (AUXADC) are skipped.
+ */
+static void report_iio(void)
+{
+	static const char *const names[] = { "mmc5603" };
+	static const char *const chans[] = { "in_magn_x_raw", "in_magn_y_raw", "in_magn_z_raw",
+					     "in_temp_raw" };
+	char path[160], name[32], val[32];
+	struct dirent *e;
+	DIR *d = opendir("/sys/bus/iio/devices");
+	int found = 0;
+
+	while (d && (e = readdir(d))) {
+		size_t i, k;
+
+		if (strncmp(e->d_name, "iio:device", 10))
+			continue;
+		snprintf(path, sizeof(path), "/sys/bus/iio/devices/%s/name", e->d_name);
+		get(path, name, sizeof(name));
+		for (i = 0; i < sizeof(names) / sizeof(names[0]) && strcmp(name, names[i]); i++)
+			;
+		if (i == sizeof(names) / sizeof(names[0]))
+			continue;
+		found++;
+		for (k = 0; k < sizeof(chans) / sizeof(chans[0]); k++) {
+			snprintf(path, sizeof(path), "/sys/bus/iio/devices/%s/%s", e->d_name, chans[k]);
+			say("  iio: %s %s %s = %s\n", e->d_name, name, chans[k],
+			    *get(path, val, sizeof(val)) ? val : "(unreadable)");
+		}
+	}
+	if (d)
+		closedir(d);
+	if (!found)
+		say("  iio: no sensor IIO device (%s)\n", d ? "none named mmc5603" : strerror(errno));
+}
+
 /* Stage 1b: once per boot; 4.9 CONN power-on to the chip-ID read, CPU reset held, all off again. */
 static void report_consys_chipid(void)
 {
@@ -2042,6 +2080,7 @@ static void report(void)
 		}
 		if (n == 3) {
 			report_sensors();
+			report_iio();
 			report_gpu(1);
 		}
 		if (n == 4)	/* last: it powers the CONN domain */
