@@ -8,7 +8,8 @@
 #  - -I to dirs that do not exist in the DDK drop (generated/rgxinit_bridge,
 #    services/srvinit/*); 4.9 passed them but no file is there
 #  - obj-m (vendor module) instead of obj-y
-# NOT referenced by any build yet: see PORTING.md, section "Wiring".
+# Reference only: CI builds pvrsrvkm from platform/ddk/drivers_gpu_rgx.BUILD and
+# does not copy this file (PORTING.md, "Wiring").
 
 RGX_TOP := $(dir $(lastword $(MAKEFILE_LIST)))
 

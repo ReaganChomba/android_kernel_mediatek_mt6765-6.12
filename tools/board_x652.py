@@ -1136,7 +1136,16 @@ MODEM_WRITES = re.compile(r"\b(writel|writel_relaxed|writeb|writew|writeq|iowrit
 
 # X652 GPU stage-1 inputs. Stock: mt6765-stock-reference.dts:2604-2618, scpsys@10001000 :379-381.
 GPU = "/mfg_doma@13000000"
-GPU_PROBE = SOURCE / "platform/drivers/gpu/x652-gpu-probe.c"
+GPU_PROBE = SOURCE / "platform/drivers/gpu/x652-gpu-probe.c"   # stage-1 probe, no longer built
+# The built driver: DDK m1.10ED5130912 pvrsrvkm, power layer and build options
+GPU_DDK = SOURCE / "platform/drivers/gpu/rgx"
+GPU_MFGSYS = GPU_DDK / "services/system/rgx_x652/mtk_mfgsys.c"
+GPU_SYSINFO = GPU_DDK / "services/system/rgx_x652/sysinfo.h"
+GPU_CONFIG = GPU_DDK / "include/config_kernel_user_mt6765.h"
+# Power-path constants mtk_mfgsys.c must define (values from GPU_PROBE_REGS)
+GPU_POWER_REGS = {"SPM_BASE", "SPM_PWR_STATUS", "SPM_PWR_STATUS_2ND", "SPM_MFG_ASYNC_PWR_CON", "SPM_MFG_PWR_CON",
+                  "IFR_BASE", "IFR_PROTECTEN_STA1", "IFR_PROTECTEN_SET", "IFR_PROTECTEN_CLR",
+                  "MFG_CFG_OFFSET", "MFG_CFG_SIZE"}
 # 4.9 gpufreq clocks (mt6765.dts:2620-2625): MFG_SEL 100, MFGPLL 38 (same ids in 4.9 and 6.12 mt6765-clk.h)
 GPU_CLOCKS = [("clk_mux", "topckgen", [100]), ("clk_main_parent", "topckgen", [38]), ("clk_sub_parent", "clk26m", [])]
 # Every register constant of x652-gpu-probe.c, as cited there (clk-mt6765-pg.c, mtk_mfgsys.c, rgx_cr_defs_km.h)
@@ -1155,10 +1164,11 @@ GPU_HWAPM = [(0x504, 0x01a80000), (0x508, 0x00080010), (0x50c, 0x00100008), (0x5
 
 
 def gate_gpu(merged, stock):
-    """GE8320 node as stock (reg, interrupt); x652-gpu-probe inputs: the 4.9 gpufreq clocks, the
-    DVFSRC vcore (4.9 VCORE_OPP_0), MFG_CFG at RGX + 0xffe000, SPM and INFRACFG_AO at the 4.9
-    scpsys addresses; the probe's register constants and HWAPM table are the cited 4.9 ones and
-    it never writes an RGX register."""
+    """GE8320 node as stock (reg, interrupt); pvrsrvkm (rgx_x652 system layer) inputs: the 4.9
+    gpufreq clocks, the DVFSRC vcore (4.9 VCORE_OPP_0), MFG_CFG at RGX + 0xffe000, SPM and
+    INFRACFG_AO at the 4.9 scpsys addresses; mtk_mfgsys.c register constants and HWAPM table are
+    the cited 4.9 ones; the driver binds mediatek,doma for BVNC 22.87.104.18 and loads rgx.fw by
+    name; no firmware file is in the port tree."""
     failures = []
     new, old = merged.nodes.get(GPU), stock.nodes.get(GPU)
     if new is None or old is None:
@@ -1198,17 +1208,30 @@ def gate_gpu(merged, stock):
     sreg = u32s(stock.nodes["/scpsys@10001000"]["reg"])
     if sreg[1] != 0x10001000 or sreg[5] != 0x10006000:
         failures.append("stock scpsys reg 0/1 are not INFRACFG_AO/SPM")
-    src = GPU_PROBE.read_text()
+    src = GPU_MFGSYS.read_text()
     defs = {k: int(v, 16) for k, v in re.findall(r"^#define\s+((?:SPM|IFR|RGX|MFG_CFG)_\w+)\s+(0x[0-9a-fA-F]+)\b",
                                                  src, re.M)}
-    if defs != GPU_PROBE_REGS:
-        failures.append("probe register constants differ: %s" % sorted(set(defs.items()) ^ set(GPU_PROBE_REGS.items())))
+    wrong = sorted(k for k in defs if GPU_PROBE_REGS.get(k) != defs[k])
+    if wrong or not GPU_POWER_REGS <= set(defs):
+        failures.append("mtk_mfgsys.c register constants: differ %s, missing %s"
+                        % (wrong, sorted(GPU_POWER_REGS - set(defs))))
     table = [(int(o, 16), int(v, 16)) for o, v in re.findall(r"\{ (0x[0-9a-f]{3}), (0x[0-9a-f]{8}) \}", src)]
     if table != GPU_HWAPM:
-        failures.append("probe HWAPM table differs from mtk_mfgsys.c:315-327")
-    if re.search(r"(?:writel|wr|pwr_con)\(\s*[^;]*p->rgx", src):
-        failures.append("probe writes an RGX register")
-    return {"passed": not failures, "failures": failures, "clocks": [c[0] for c in GPU_CLOCKS]}
+        failures.append("mtk_mfgsys.c HWAPM table differs from 4.9 mtk_mfgsys.c:315-327")
+    if not re.search(r'^#define\s+SYS_RGX_OF_COMPATIBLE\s+"mediatek,doma"\s*$', GPU_SYSINFO.read_text(), re.M):
+        failures.append("sysinfo.h SYS_RGX_OF_COMPATIBLE is not mediatek,doma")
+    config = GPU_CONFIG.read_text()
+    for define in ('RGX_BVNC_CORE_KM_HEADER "cores/rgxcore_km_22.87.104.18.h"', 'RGX_FW_FILENAME "rgx.fw"'):
+        if not re.search(r"^#define\s+" + re.escape(define) + r"\s*$", config, re.M):
+            failures.append("config_kernel_user_mt6765.h lacks #define " + define)
+    if re.search(r"^#define\s+SUPPORT_ION\b", config, re.M):
+        failures.append("config_kernel_user_mt6765.h enables SUPPORT_ION (no ION in 6.12)")
+    blobs = sorted(p.relative_to(GPU_DDK).as_posix() for p in GPU_DDK.rglob("*")
+                   if p.is_file() and p.suffix.lower() in (".fw", ".bin"))
+    if blobs:
+        failures.append("firmware/binary files in the port tree: %s" % blobs)
+    return {"passed": not failures, "failures": failures, "clocks": [c[0] for c in GPU_CLOCKS],
+            "driver": "pvrsrvkm"}
 
 
 def gate_modem(merged, stock):

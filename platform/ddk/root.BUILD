@@ -36,7 +36,6 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/power/supply/x652:mt6357-gauge-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/cpufreq/x652:x652-cpu-dvfs-monitor.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/cpufreq/x652:x652-cpufreq.mgk_64_k612.6.12.user',
-        '//kernel_device_modules-6.12/drivers/gpu/x652_gpu:x652-gpu-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/sound/x652:x652-audio-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/sound/soc/mediatek/x652:mtk-auddrv-gpio.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/sound/soc/mediatek/x652:mtk-soc-speaker-amp.mgk_64_k612.6.12.user',
@@ -84,5 +83,6 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/regulator/x652:ktd2151-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/gpu/x652:x652-display.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/gpu/rgx:pvrsrvkm.mgk_64_k612.6.12.user',
     ],
 )

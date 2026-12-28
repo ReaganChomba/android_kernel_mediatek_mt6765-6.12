@@ -1,8 +1,8 @@
 # GE8320 DDK m1.10ED5130912 on the X652 6.12 port
 
-Status: **sources imported and ported toward 6.12, never compiled.** Nothing
-here is in the CI build yet (see "Wiring"). The GPU node is still handled by
-`platform/drivers/gpu/x652-gpu-probe.c`.
+Status: **ported toward 6.12 and wired into the CI build (pvrsrvkm.ko);
+not compiled yet.** `x652-gpu-probe` is no longer built (its source stays);
+pvrsrvkm binds the `mediatek,doma` node instead.
 
 ## What this is
 
@@ -15,8 +15,8 @@ here is in the CI build yet (see "Wiring"). The GPU node is still handled by
   holds the sha256 of every imported file against its 4.9 path (4.9 names,
   so `rgx_mtk/...` entries are the pre-move files).
 - `Makefile.mt6765-4.9`: the 4.9 Makefile, reference only (not used).
-- `Kbuild`: 6.12 kbuild for `pvrsrvkm.ko` (134 objects).
-- `../../ddk/drivers_gpu_rgx.BUILD`: draft kleaf target, not referenced.
+- `Kbuild`: reference 6.12 kbuild for `pvrsrvkm.ko` (134 objects); not copied to CI.
+- `../../ddk/drivers_gpu_rgx.BUILD`: kleaf target (wired, see "Wiring").
 - Build config: `include/config_kernel_user_mt6765.h` (4.9 user build header,
   `-include`d by every object), minus ION (see below).
 - Firmware `rgx.fw` is proprietary and is **not** in this repository. The
@@ -96,7 +96,7 @@ kept):
 ### kernel/drivers/staging/imgtec (6)
 
 - `pvr_drm.c` - drmP.h split (>=5.5); drm_mode_config_init return checked (>=5.8); DRM_UNLOCKED gone (6.12) -> PVR_DRM_UNLOCKED 0
-- `pvr_platform_drv.c` - drmP.h split; drm_dev_unref -> drm_dev_put; .remove returns void (>=6.11); error path deinit
+- `pvr_platform_drv.c` - drmP.h split; drm_dev_unref -> drm_dev_put; .remove returns void (>=6.11); error path deinit; MODULE_SOFTDEP("pre: x652-display")
 - `pvr_sync_file.c` - two-arg access_ok; strscpy
 - `pvr_sw_fence.c` - u64 seqno printed with %llu; strlcpy -> strscpy
 - `pvr_fence.c` - strlcpy -> strscpy; u64 seqno; local DMA_FENCE_WARN/ERR; flush_scheduled_work -> __flush_workqueue(system_wq) (>=5.19); trace header one-arg __assign_str (>=6.10)
@@ -140,36 +140,34 @@ kept):
 | ION heaps | no | dropped; buffers come through dma-buf import |
 | `mtk_pp` ring buffer, `/proc/gpulog` | optional | kept (proc_ops) |
 
-## Wiring (to do when CI may compile it)
+## Wiring (done)
 
-1. `tools/provider_gate.py`: `copy_port` copies single files flattened by
-   basename (`path.parent / Path(name).name`). The DDK needs its tree
-   layout, so add a tree copy (e.g. `copy_port_tree: ["platform/drivers/gpu/rgx"]`
-   copying the directory as-is next to the BUILD file), and a test in
-   `tools/test_ci.py`.
-2. `manifests/platform.json` "additions": path
-   `kernel_device_modules-6.12/drivers/gpu/rgx/BUILD.bazel`, `create: true`,
-   `append_file: platform/ddk/drivers_gpu_rgx.BUILD`, the tree copy of
-   `platform/drivers/gpu/rgx`.
-3. `manifests/platform.json` "providers": label
-   `//kernel_device_modules-6.12/drivers/gpu/rgx:pvrsrvkm.mgk_64_k612.6.12.user`,
-   out `pvrsrvkm.ko`, registration `new_native_ddk`, source_files of the
-   tree.
-4. `platform/ddk/root.BUILD`: add that label to `x652_platform.user`.
-5. Remove `x652-gpu-probe` (manifest addition + provider at
-   `manifests/platform.json:88-96,501-508`, `root.BUILD:38`) and point
-   `board/x652/providers.json:37` (`mfg_doma`) at the DDK. Both drivers bind
-   `mediatek,doma` and must not be loaded together. `tools/board_x652.py`
-   `gate_gpu` checks probe register constants and needs updating.
-6. Load `pvrsrvkm.ko` after `x652-display.ko`, so the display stays
-   `/dev/dri/card0` (pvr registers a second DRM device, name `pvr`,
-   `DRIVER_MODESET | DRIVER_RENDER`).
-7. Install `rgx.fw` on the test image from the phone's own partitions at test
-   time; never commit it.
-
-The checked-in `Kbuild` is for a plain kbuild build of the directory; kleaf
-`ddk_module` generates its own Kbuild from the BUILD target. If the copied
-`Kbuild` gets in the way of kleaf, leave it out of the tree copy.
+1. `tools/provider_gate.py` `copy_port_tree`: copies the regular files of
+   `platform/drivers/gpu/rgx` with their layout next to the generated
+   BUILD.bazel; refuses symlinks, binaries (`.fw`, `.bin`, `.ko`, `.o`, `.a`,
+   `.so`), overwrites and empty trees. `Kbuild`, `Makefile.mt6765-4.9`,
+   `PORTING.md` and `SOURCES.4.9` are excluded (kleaf generates its own
+   Kbuild).
+2. `manifests/platform.json`: addition
+   `kernel_device_modules-6.12/drivers/gpu/rgx/BUILD.bazel` from
+   `platform/ddk/drivers_gpu_rgx.BUILD`; provider
+   `//kernel_device_modules-6.12/drivers/gpu/rgx:pvrsrvkm.mgk_64_k612.6.12.user`
+   (out `pvrsrvkm.ko`), also in `platform/ddk/root.BUILD`.
+3. `x652-gpu-probe` removed from the manifest and `root.BUILD`;
+   `board/x652/providers.json` `mfg_doma` points at
+   `rgx_x652/sysinfo.h` (where `SYS_RGX_OF_COMPATIBLE` is defined).
+   `tools/board_x652.py` `gate_gpu` checks `mtk_mfgsys.c` constants and HWAPM
+   table against the 4.9 values, the compatible, BVNC header, `rgx.fw` name,
+   no ION, and no firmware file in the tree.
+4. Load order: `providers.json` `"load_after": {"pvrsrvkm": ["x652-display"]}`
+   orders `modules.load` (module_closure, ordering only, no dependency), and
+   `pvr_platform_drv.c` has `MODULE_SOFTDEP("pre: x652-display")`, so the
+   display keeps `/dev/dri/card0` (pvr registers a second DRM device, name
+   `pvr`, `DRIVER_MODESET | DRIVER_RENDER`).
+5. Firmware: the stock `vendor/firmware/rgx.fw` (1335296 bytes, built from
+   m1.10ED5130912) is workspace-only; install it on the test image at test
+   time (`/lib/firmware/rgx.fw` in recovery, `/vendor/firmware/rgx.fw` in
+   Android). Never commit it.
 
 ## Device tree
 
@@ -198,9 +196,9 @@ Blockers (cannot be resolved without a CI build or the phone):
    `request_firmware`, `drm_dev_alloc/register/put`, `drmm_mode_config_init`.
    Whether the CI vmlinux symbol list (KMI trimming) exports all of them is
    unknown; `modpost` in CI will list the missing ones.
-3. **Firmware.** `rgx.fw` must be on the device; its exact location in the
-   stock vendor image and whether it matches 5130912 has to be read from the
-   phone (4.9 `RGX_FW_FILENAME` is `rgx.fw`).
+3. **Firmware on the test image.** Stock `vendor/firmware/rgx.fw` is
+   confirmed (1335296 bytes, m1.10ED5130912; libsrv_um.so reports
+   1.10@5130912); it must be put on the test image at test time.
 
 Open questions (assumptions taken, to confirm):
 - `CONFIG_DEBUG_FS` is not set explicitly in ACK `gki_defconfig`; without it
@@ -221,7 +219,7 @@ Open questions (assumptions taken, to confirm):
 
 ## Smallest next CI gate
 
-Wire it (steps 1-5 above), build in CI, then on the phone in TWRP:
+Build in CI (pvrsrvkm.ko produced, closure/depmod clean), then on the phone in TWRP:
 `insmod pvrsrvkm.ko` in place of `x652-gpu-probe.ko` -> probe ok,
 `MTKRGXDeviceInit` power on/off ok and the core clock printed; on first
 device open (or with `rgx.fw` present at driver init) the firmware loads

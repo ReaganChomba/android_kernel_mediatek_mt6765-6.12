@@ -6,12 +6,12 @@ package(
     ],
 )
 
-# X652 6.12 DRAFT, NOT WIRED: GE8320 DDK m1.10ED5130912 (PVRVERSION_BUILD
-# 5130912) services module pvrsrvkm.ko for kernel_device_modules-6.12/drivers/gpu/rgx.
-# Same objects, flags and include dirs as platform/drivers/gpu/rgx/Kbuild (from
-# the 4.9 Makefile). Not referenced by manifests/platform.json or root.BUILD and
-# never compiled yet; see platform/drivers/gpu/rgx/PORTING.md "Wiring".
-# It binds mediatek,doma like x652-gpu-probe: the two must not be built together.
+# X652 6.12: GE8320 DDK m1.10ED5130912 (PVRVERSION_BUILD 5130912) services
+# module pvrsrvkm.ko, package kernel_device_modules-6.12/drivers/gpu/rgx (the
+# tree platform/drivers/gpu/rgx is copied there with its layout by
+# copy_port_tree). Same objects, flags and include dirs as the reference
+# platform/drivers/gpu/rgx/Kbuild (from the 4.9 Makefile).
+# It binds mediatek,doma and replaces x652-gpu-probe (no longer built).
 # Firmware rgx.fw is proprietary and loaded by name at runtime; it is not a source.
 define_mgk_ddk_ko(
     name = "pvrsrvkm",
