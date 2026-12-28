@@ -257,9 +257,10 @@
       "create": true,
       "append_file": "platform/ddk/drivers_sensors.BUILD",
       "copy_port": [
-        "platform/drivers/sensors/x652-sensor-probe.c"
+        "platform/drivers/sensors/x652-sensor-probe.c",
+        "platform/drivers/sensors/mmc5633-x652.c"
       ],
-      "reason": "Own package. Stage-1 read-only sensors report on request: SCP DT/clkctrl state and AP i2c0/i2c1 chip-ID reads at the SCP firmware's sensor addresses; the donor scp/cm4 and sensor 1.0 hub modules are not used."
+      "reason": "Own package. Stage-1 read-only sensors report on request: SCP DT/clkctrl state and AP i2c0/i2c1 chip-ID reads at the SCP firmware's sensor addresses; the donor scp/cm4 and sensor 1.0 hub modules are not used. mmc5633-x652: I2C-only backport of the mainline IIO mmc5633 driver (matches memsic,mmc5603); the pinned ACK has none."
     }
   ],
   "modifications": [
@@ -864,6 +865,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/sensors/x652-sensor-probe.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/sensor/x652:mmc5633-x652.mgk_64_k612.6.12.user",
+      "out": "mmc5633-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/sensors/mmc5633-x652.c"
       ]
     }
   ],

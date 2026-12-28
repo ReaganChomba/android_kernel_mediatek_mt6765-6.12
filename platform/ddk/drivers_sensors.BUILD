@@ -16,3 +16,13 @@ define_mgk_ddk_ko(
         "x652-sensor-probe.c",
     ],
 )
+
+# X652 MMC5603 magnetometer (AP I2C1 0x30): I2C-only backport of the mainline IIO driver
+# drivers/iio/magnetometer/mmc5633.c, which matches "memsic,mmc5603". The pinned 6.12 ACK
+# has no driver for this part. IIO and REGMAP_I2C are built into the GKI kernel.
+define_mgk_ddk_ko(
+    name = "mmc5633-x652",
+    srcs = [
+        "mmc5633-x652.c",
+    ],
+)
