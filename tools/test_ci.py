@@ -343,6 +343,24 @@ class ModuleClosureTest(unittest.TestCase):
             mmc = [c for c in report["compatible_coverage"] if c["label"] == "mmc0"][0]
             self.assertEqual(mmc["modules"], ["mtk_mmc"])
 
+    def test_load_after_orders_without_adding_a_dependency(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vm = "vermagic=6.12.0 SMP preempt mod_unload aarch64"
+            _fake_module(root / "pvrsrvkm.ko", ["name=pvrsrvkm", "depends=", vm])
+            _fake_module(root / "x652-display.ko", ["name=x652_display", "depends=", vm])
+            paths = ["pvrsrvkm.ko", "x652-display.ko"]
+            plain = mc.closure(root, paths, board=[], load_after={})
+            self.assertEqual([m["name"] for m in plain["load_order"]], ["pvrsrvkm", "x652_display"])
+            report = mc.closure(root, paths, board=[], load_after={"pvrsrvkm": ["x652-display", "absent"]})
+            self.assertTrue(report["passed"], report["failures"])
+            self.assertEqual([m["name"] for m in report["load_order"]], ["x652_display", "pvrsrvkm"])
+            self.assertEqual([m["depends"] for m in report["load_order"]], [[], []])
+            self.assertEqual(report["load_after"], {"pvrsrvkm": ["x652_display"]})
+            board = json.loads((Path(mc.BOARD) / "providers.json").read_text())
+            self.assertEqual(board["load_after"], {"pvrsrvkm": ["x652-display"]})
+
     def test_closure_fails_on_missing_dependency_and_vermagic(self):
         import module_closure as mc
         with tempfile.TemporaryDirectory() as tmp:

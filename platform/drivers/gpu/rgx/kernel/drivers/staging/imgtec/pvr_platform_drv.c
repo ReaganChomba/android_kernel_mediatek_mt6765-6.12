@@ -344,3 +344,12 @@ static void __exit pvr_exit(void)
 
 late_initcall(pvr_init);
 module_exit(pvr_exit);
+
+#if defined(MODULE)
+/*
+ * X652 6.12: pvr registers a second DRM device; load the display driver
+ * first so it keeps /dev/dri/card0 (modules.load orders them the same way,
+ * board/x652/providers.json "load_after"). Ordering only, no symbol use.
+ */
+MODULE_SOFTDEP("pre: x652-display");
+#endif

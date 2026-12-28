@@ -159,7 +159,10 @@ def resource_suppliers(nodes, path):
 
 
 def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bindings=None, dt_nodes=None,
-            builtin_image=None):
+            builtin_image=None, load_after=None):
+    """load_after ({module: [modules]}, default providers.json "load_after") only orders
+    modules.load: a listed module that is in the closure loads before the key module. It adds no
+    dependency, so it is not checked against depmod."""
     modules = index_modules(root)
     preferred = set(provider_paths)
     by_path = {rel: name for name, items in modules.items() for rel, _ in items}
@@ -196,6 +199,9 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
     if len(vermagic) != 1:
         failures.append("vermagic differs across the closure: %s" % vermagic)
 
+    if load_after is None:
+        load_after = json.loads((BOARD / "providers.json").read_text()).get("load_after", {})
+    after = {norm(k): sorted(norm(v) for v in vs) for k, vs in load_after.items()}
     order, state = [], {}
 
     def visit(name, stack):
@@ -205,7 +211,7 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
             failures.append("dependency cycle: " + " -> ".join(stack + [name]))
             return
         state[name] = "active"
-        for dep in sorted(edges.get(name, [])):
+        for dep in sorted(edges.get(name, [])) + after.get(name, []):
             if dep in chosen:
                 visit(dep, stack + [name])
         state[name] = "done"
@@ -322,6 +328,7 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
         "extra_modules": sorted(n for n, m in chosen.items() if not m["provider"]),
         "load_order": [{"name": n, "path": chosen[n]["path"], "depends": sorted(edges[n]),
                         "provider": chosen[n]["provider"]} for n in order],
+        "load_after": {k: [v for v in vs if v in chosen] for k, vs in after.items() if k in chosen},
         "compatible_coverage": coverage,
         "without_of_alias": [c["label"] for c in coverage if not c["of_alias"]],
         # Matched only by an embedded table without MODULE_DEVICE_TABLE: never autoloaded,
