@@ -67,13 +67,16 @@ static int wait_latch(struct x652_gauge *g, bool set)
 	return -ETIMEDOUT;
 }
 
-/* One latch for current and CAR: 4.9 step "(5) (Read other data)" (mt6357_gauge.c:366). */
+/*
+ * One latch for current and CAR: 4.9 step "(5) (Read other data)" (mt6357_gauge.c:366).
+ * The caller holds g->lock (gauge_read and probe), which serialises the handshake.
+ */
 static int gauge_latch(struct x652_gauge *g, int *ma01, int *car01)
 {
 	unsigned int cur = 0, lo = 0, hi = 0;
 	int ret, clear;
 
-	mutex_lock(&g->lock);
+	lockdep_assert_held(&g->lock);
 	ret = regmap_update_bits(g->map, X652_FGADC_CON1, READ_PRE | SW_CLEAR, READ_PRE) ?:
 	      wait_latch(g, true);
 	if (!ret)
@@ -85,7 +88,6 @@ static int gauge_latch(struct x652_gauge *g, int *ma01, int *car01)
 	clear = wait_latch(g, false);
 	ret = ret ?: clear;
 	regmap_update_bits(g->map, X652_FGADC_CON1, READ_PRE | SW_CLEAR, 0);
-	mutex_unlock(&g->lock);
 	if (ret)
 		return ret;
 	*ma01 = x652_fg_current(&g->cust, cur);
@@ -237,7 +239,8 @@ static int x652_gauge_probe(struct platform_device *pdev)
 	regmap_read(g->map, X652_AUXADC_ADC20, &pon);
 	if (!(con0 & BIT(0)))
 		dev_warn(dev, "gauge is off (FGADC_CON0 %#x); stage 1 does not switch it on\n", con0);
-	ret = gauge_latch(g, &ma01, &g->car0);
+	scoped_guard(mutex, &g->lock)
+		ret = gauge_latch(g, &ma01, &g->car0);
 	if (ret)
 		return dev_err_probe(dev, ret, "gauge latch\n");
 	/* REG_to_MV_value(): reg * 1800 * 10 * 3 / 32768 = 0.1 mV (mt6357_gauge.c:95-111) */
