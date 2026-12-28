@@ -754,6 +754,41 @@ mt6765_mcelsius_to_raw(&c, s, 117000)); } return 0; }
             self.assertTrue(seen["report"]["passed"])
             self.assertNotIn("mgk.user", seen["q"])
 
+    def test_port_tree_copy_keeps_layout_and_refuses_blobs(self):
+        import provider_gate
+        import types
+
+        def run(files, exclude):
+            tmp = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, tmp)
+            src, ws = Path(tmp, "src"), Path(tmp, "ws")
+            (src / "manifests").mkdir(parents=True)
+            ws.mkdir()
+            (src / "b.BUILD").write_text("define_mgk_ddk_ko(name = \"pvrsrvkm\")\n")
+            for rel, data in files.items():
+                (src / "port/rgx" / rel).parent.mkdir(parents=True, exist_ok=True)
+                (src / "port/rgx" / rel).write_text(data)
+            (src / "manifests/platform.json").write_text(json.dumps({
+                "source_repairs": [], "modifications": [],
+                "additions": [{"path": "dm/drivers/gpu/rgx/BUILD.bazel", "create": True, "append_file": "b.BUILD",
+                               "copy_port_tree": [{"source": "port/rgx", "exclude": exclude}]}]}))
+            fake = types.SimpleNamespace(SOURCE=src, WS=ws, META=ws, check_scope=ci.check_scope,
+                                         write_json=lambda p, v: None)
+            provider_gate.apply(fake)
+            return ws / "dm/drivers/gpu/rgx"
+
+        out = run({"a/b/c.c": "c", "a/b/c.h": "h", "include/x.h": "x", "Kbuild": "k", "doc/n.md": "n"},
+                  ["Kbuild", "doc"])
+        got = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+        self.assertEqual(got, ["BUILD.bazel", "a/b/c.c", "a/b/c.h", "include/x.h"])
+        self.assertIn("pvrsrvkm", (out / "BUILD.bazel").read_text())
+        with self.assertRaisesRegex(RuntimeError, "binary"):
+            run({"a.c": "c", "fw/rgx.fw": "blob"}, [])
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            run({"BUILD.bazel": "x"}, [])
+        with self.assertRaisesRegex(RuntimeError, "empty"):
+            run({"Kbuild": "k"}, ["Kbuild"])
+
 
 class PanelTests(unittest.TestCase):
     def test_builtin_driver_must_be_in_the_kernel_image(self):

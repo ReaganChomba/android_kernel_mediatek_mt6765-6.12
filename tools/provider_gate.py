@@ -4,6 +4,42 @@ import json
 from pathlib import Path
 
 
+# Firmware and other binaries never come from this repository (proprietary blobs stay out).
+TREE_FORBIDDEN_SUFFIXES = {".fw", ".bin", ".ko", ".o", ".a", ".so"}
+
+
+def copy_tree(ci, source, dest, exclude):
+    """Copy the regular files under source into dest, keeping relative paths.
+
+    exclude holds paths relative to source (files or directories). Symlinks, binaries and
+    files that would replace an existing one (for example the generated BUILD.bazel) are refused.
+    """
+    ci.check_scope(source, ci.SOURCE)
+    if not source.is_dir():
+        raise RuntimeError("Port tree missing: " + str(source))
+    copied = []
+    for item in sorted(source.rglob("*")):
+        rel = item.relative_to(source)
+        if any(rel == Path(e) or Path(e) in rel.parents for e in exclude):
+            continue
+        if item.is_symlink():
+            raise RuntimeError("Port tree contains a symlink: " + rel.as_posix())
+        if item.is_dir():
+            continue
+        if item.suffix.lower() in TREE_FORBIDDEN_SUFFIXES:
+            raise RuntimeError("Port tree contains a binary: " + rel.as_posix())
+        target = dest / rel
+        ci.check_scope(target, dest)
+        if target.exists():
+            raise RuntimeError("Port tree file already exists: " + rel.as_posix())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(item.read_bytes())
+        copied.append(rel.as_posix())
+    if not copied:
+        raise RuntimeError("Port tree is empty: " + str(source))
+    return copied
+
+
 def apply(ci):
     manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
     roots = {
@@ -32,6 +68,8 @@ def apply(ci):
                 (path.parent / source.name).write_bytes(source.read_bytes())
             for name in item.get("copy_port", []):   # sources that live in this repository
                 (path.parent / Path(name).name).write_bytes((ci.SOURCE / name).read_bytes())
+            for tree in item.get("copy_port_tree", []):   # a source tree whose layout must be kept
+                copy_tree(ci, ci.SOURCE / tree["source"], path.parent, set(tree.get("exclude", [])))
             continue
         text = path.read_text(encoding="utf-8")
         if hashlib.sha256(text.encode()).hexdigest() != item["source_text_sha256_lf"]:
