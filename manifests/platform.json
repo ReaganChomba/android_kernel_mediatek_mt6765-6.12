@@ -259,9 +259,10 @@
       "copy_port": [
         "platform/drivers/sensors/x652-sensor-probe.c",
         "platform/drivers/sensors/mmc5633-x652.c",
-        "platform/drivers/sensors/mc3416-x652.c"
+        "platform/drivers/sensors/mc3416-x652.c",
+        "platform/drivers/sensors/stk3337-x652.c"
       ],
-      "reason": "Own package. Stage-1 read-only sensors report on request: SCP DT/clkctrl state and AP i2c0/i2c1 chip-ID reads at the SCP firmware's sensor addresses; the donor scp/cm4 and sensor 1.0 hub modules are not used. mmc5633-x652: I2C-only backport of the mainline IIO mmc5633 driver (matches memsic,mmc5603); the pinned ACK has none. mc3416-x652: own IIO driver; register use recovered from the stock SCP firmware mc34xx overlay (no upstream or 4.9 driver for the part)."
+      "reason": "Own package. Stage-1 read-only sensors report on request: SCP DT/clkctrl state and AP i2c0/i2c1 chip-ID reads at the SCP firmware's sensor addresses; the donor scp/cm4 and sensor 1.0 hub modules are not used. mmc5633-x652: I2C-only backport of the mainline IIO mmc5633 driver (matches memsic,mmc5603); the pinned ACK has none. mc3416-x652: own IIO driver; register use recovered from the stock SCP firmware mc34xx overlay (no upstream or 4.9 driver for the part). stk3337-x652: own IIO driver; register use recovered from the stock SCP firmware stk3337_als/stk3337_ps overlays."
     }
   ],
   "modifications": [
@@ -882,6 +883,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/sensors/mc3416-x652.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/sensor/x652:stk3337-x652.mgk_64_k612.6.12.user",
+      "out": "stk3337-x652.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/sensors/stk3337-x652.c"
       ]
     }
   ],
