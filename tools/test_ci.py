@@ -892,5 +892,18 @@ class ChargerTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout)
 
 
+
+class CpufreqPlanTests(unittest.TestCase):
+    """C62LY tables and the 4.9 voltage/PLL write orders (x652-cpufreq-plan.h)."""
+
+    @unittest.skipUnless(shutil.which("gcc"), "needs gcc")
+    def test_cpufreq_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "plan"
+            subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-o", exe,
+                            Path(__file__).with_name("cpufreq_plan_test.c")], check=True)
+            out = subprocess.run([exe], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout)
+
 if __name__ == "__main__":
     unittest.main()
