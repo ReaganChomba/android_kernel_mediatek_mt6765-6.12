@@ -396,10 +396,14 @@ static struct drm_driver x652_driver_named;
 
 /* ---------------------------------------------------------------- backlight */
 
-/* LK's order (its log): duty, enable, then commit 1 and 0. */
+/*
+ * LK's order (its log): duty, enable, then commit 1 and 0. bl_power counts
+ * (backlight_get_brightness): Android's drm_hwcomposer switches the backlight off
+ * by writing 4 (FB_BLANK_POWERDOWN) to bl_power, not 0 to brightness.
+ */
 static void x652_backlight_apply(struct x652 *d)
 {
-	unsigned int level = d->blanked ? 0 : d->bl->props.brightness;
+	unsigned int level = d->blanked ? 0 : backlight_get_brightness(d->bl);
 	u32 con1 = readl(d->pwm + PWM_CON_1);
 
 	if (level)
