@@ -359,7 +359,7 @@ class ModuleClosureTest(unittest.TestCase):
             self.assertEqual([m["depends"] for m in report["load_order"]], [[], []])
             self.assertEqual(report["load_after"], {"pvrsrvkm": ["x652_display"]})
             board = json.loads((Path(mc.BOARD) / "providers.json").read_text())
-            self.assertEqual(board["load_after"], {"pvrsrvkm": ["x652-display"], "ion-compat": ["x652-system-heap"]})
+            self.assertEqual(board["load_after"], {"pvrsrvkm": ["x652-display", "ged"], "ged": ["ion-compat"], "ion-compat": ["x652-system-heap"]})
 
     def test_closure_fails_on_missing_dependency_and_vermagic(self):
         import module_closure as mc

@@ -108,6 +108,27 @@
       "reason": "Own package. GE8320 services driver pvrsrvkm, DDK 1.13@5776728 (PVRVERSION_BUILD 5776728, the MT6765 4.19 drop for doma; user decision 2026-12-29, the 1.10 port is tag x652-gpu-ddk1.10-8411cbf), ported to 6.12; binds mediatek,doma. Firmware rgx.fw and rgx.sh are not in the repository; the driver loads them by name at runtime."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/gpu/x652-ged/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_gpu_ged.BUILD",
+      "copy_port_tree": [
+        {
+          "source": "platform/drivers/gpu/mediatek-ged",
+          "exclude": [
+            "ged/Makefile",
+            "SOURCES.oneplus"
+          ],
+          "upstream": [
+            {"repo": "OnePlusOSS/android_kernel_4.19_oneplus_mt6765", "commit": "d178aca45689ff6438f0cf803c8a8978fab621bb",
+             "path": "drivers/gpu/mediatek (ged/, hal/mtk_gpu_utility.c, mt-plat/mtk_gpu_utility.h, gpufreq/include/mtk_gpufreq.h)", "use": "verbatim import (SOURCES.oneplus)"},
+            {"repo": "kelexine/android_kernel_cubot_mt6765-7.3", "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
+             "path": "drivers/gpu/mediatek (same files)", "use": "Linux 7.3 port changes taken over, then adapted to 6.12"}
+          ]
+        }
+      ],
+      "reason": "Own package. MediaTek GED, /proc/ged, for the DDK 1.13 userspace (libgralloc_extra GE alloc/get/set, libged, libsrv_um); device run 38: gralloc allocation fails without it. Built without MTK gpufreq/DVFS/KPI (MediaTek's own fake gpufreq API set in ged.c); the GPU HAL mtk_*_fp registry is part of the module."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/misc/x652/ion-compat/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_ion_compat.BUILD",
@@ -563,6 +584,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/gpu/rgx"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/gpu/x652-ged:ged.mgk_64_k612.6.12.user",
+      "out": "ged.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/gpu/mediatek-ged"
       ]
     },
     {

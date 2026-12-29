@@ -10,7 +10,7 @@
 #include <linux/slab.h>
 #include <linux/sched.h>
 
-#include <mt-plat/mtk_boot.h>
+/* X652 6.12: <mt-plat/mtk_boot.h> not included: nothing from it is used. */
 #ifdef MTK_GPU_DVFS
 #include <mtk_gpufreq.h>
 #else
@@ -29,7 +29,12 @@
 #include <linux/sched/signal.h>
 #include <linux/vmalloc.h>
 
+/* X652 6.12: disp_session.h is only needed by the MT6755/MT6757/MT6797 branch
+ * of ged_query_info(GED_FPS); MT6765 takes the 'return 0' branch. */
+#if defined(CONFIG_ARCH_MT6755) || defined(CONFIG_ARCH_MT6757) || \
+	defined(CONFIG_ARCH_MT6797)
 #include "disp_session.h"
+#endif
 #include "ged_dvfs.h"
 #include "ged_monitor_3D_fence.h"
 #include <ged_notify_sw_vsync.h>

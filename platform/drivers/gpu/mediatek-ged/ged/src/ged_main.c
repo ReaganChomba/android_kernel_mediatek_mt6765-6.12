@@ -25,7 +25,8 @@
 #include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
-#include <mt-plat/aee.h>
+/* X652 6.12: <mt-plat/aee.h> not included: nothing from it is used here and
+ * the MTK AEE driver does not exist on this kernel. */
 
 #ifdef GED_DEBUG_FS
 #include "ged_debugFS.h"
