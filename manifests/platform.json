@@ -116,6 +116,7 @@
           "source": "platform/drivers/gpu/mediatek-ged",
           "exclude": [
             "ged/Makefile",
+            "PORTING.md",
             "SOURCES.oneplus"
           ],
           "upstream": [
