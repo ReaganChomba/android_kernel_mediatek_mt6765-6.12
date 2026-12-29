@@ -41,15 +41,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 
 #include <linux/version.h>
-#include <asm/io.h>
 #include <asm/page.h>
 #include <asm/div64.h>
+#include <linux/atomic.h>
 #include <linux/device.h>
 #include <linux/dma-mapping.h>
+#include <linux/io.h>
 #include <linux/mm.h>
-#include <linux/kernel.h>
 #include <linux/pagemap.h>
-#include <linux/hugetlb.h> 
+#include <linux/hugetlb.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/delay.h>
@@ -64,7 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/spinlock.h>
 #include <linux/workqueue.h>
 #include <linux/kthread.h>
-#include <asm/atomic.h>
+#include <linux/utsname.h>
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
 #include <linux/pfn_t.h>
 #include <linux/pfn.h>
@@ -79,10 +79,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "log2.h"
 #include "osfunc.h"
 #include "cache_km.h"
+#include "img_defs.h"
 #include "img_types.h"
 #include "allocmem.h"
 #include "devicemem_server_utils.h"
-#include "pvr_debugfs.h"
 #include "event.h"
 #include "linkage.h"
 #include "pvr_uaccess.h"
@@ -106,48 +106,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #endif /* EMULATOR */
 #endif
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-/*
- * X652 6.12: MTK GED "OwnerLog" ring buffer. Its only writers are
- * OSAcquireBridgeLock/OSReleaseBridgeLock, which exist only with
- * PVRSRV_USE_BRIDGE_LOCK (not set in this build), and GED is not ported.
- */
-#include "ged_log.h"
-#endif
-
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-/*
- * Main driver lock, used to ensure driver code is single threaded. There are
- * some places where this lock must not be taken, such as in the mmap related
- * driver entry points.
- */
-static DEFINE_MUTEX(gPVRSRVLock);
-
-static void *g_pvBridgeBuffers;
-
-struct task_struct *BridgeLockGetOwner(void);
-IMG_BOOL BridgeLockIsLocked(void);
-#endif
-
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-unsigned int _ged_log_owner;
-#endif
-
-typedef void (*PFN_DEBUG_DUMP)(IMG_HANDLE hDbgReqestHandle,
-			       DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
-			       void *pvDumpDebugFile);
 
 typedef struct {
 	struct task_struct *kthread;
 	PFN_THREAD pfnThread;
 	void *hData;
-	OS_THREAD_LEVEL eThreadPriority;
 	IMG_CHAR *pszThreadName;
 	IMG_BOOL   bIsThreadRunning;
 	IMG_BOOL   bIsSupportingThread;
-	PFN_DEBUG_DUMP pfnDebugDumpCB;
+	PFN_THREAD_DEBUG_DUMP pfnDebugDumpCB;
 	DLLIST_NODE sNode;
 } OSThreadData;
+
+void OSSuspendTaskInterruptible(void)
+{
+	set_current_state(TASK_INTERRUPTIBLE);
+	schedule();
+}
 
 static DLLIST_NODE gsThreadListHead;
 
@@ -171,8 +146,7 @@ static void _OSInitThreadList(void)
 	dllist_init(&gsThreadListHead);
 }
 
-void OSThreadDumpInfo(IMG_HANDLE hDbgReqestHandle,
-                      DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
+void OSThreadDumpInfo(DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
                       void *pvDumpDebugFile)
 {
 	PDLLIST_NODE psNodeCurr, psNodeNext;
@@ -186,11 +160,9 @@ void OSThreadDumpInfo(IMG_HANDLE hDbgReqestHandle,
 				  psThreadListNode->pszThreadName,
 				  (psThreadListNode->bIsThreadRunning) ? "Running" : "Stopped");
 
-		if(psThreadListNode->pfnDebugDumpCB)
+		if (psThreadListNode->pfnDebugDumpCB)
 		{
-			psThreadListNode->pfnDebugDumpCB(hDbgReqestHandle,
-							 pfnDumpDebugPrintf,
-							 pvDumpDebugFile);
+			psThreadListNode->pfnDebugDumpCB(pfnDumpDebugPrintf, pvDumpDebugFile);
 		}
 	}
 }
@@ -241,12 +213,8 @@ PVRSRV_ERROR OSPhyContigPagesAlloc(PVRSRV_DEVICE_NODE *psDevNode, size_t uiSize,
 	uiSize = (1 << ui32Order) * PAGE_SIZE;
 
 	psMemHandle->u.pvHandle = psPage;
-	psMemHandle->ui32Order = ui32Order;
-#if defined(CONFIG_L4)
-	sCpuPAddr.uiAddr = l4x_virt_to_phys((void *)((phys_addr_t)page_to_pfn(psPage) << PAGE_SHIFT));
-#else
-	sCpuPAddr.uiAddr =  IMG_CAST_TO_CPUPHYADDR_UINT(page_to_phys(psPage));
-#endif
+	psMemHandle->uiOrder = ui32Order;
+	sCpuPAddr.uiAddr = IMG_CAST_TO_CPUPHYADDR_UINT(page_to_phys(psPage));
 
 	/*
 	 * Even when more pages are allocated as base MMU object we still need one single physical address because
@@ -266,7 +234,8 @@ PVRSRV_ERROR OSPhyContigPagesAlloc(PVRSRV_DEVICE_NODE *psDevNode, size_t uiSize,
 								 sCpuPAddr,
 								 uiSize,
 								 NULL,
-								 OSGetCurrentClientProcessIDKM());
+								 OSGetCurrentClientProcessIDKM()
+								 DEBUG_MEMSTATS_VALUES);
 #endif
 #endif
 
@@ -276,9 +245,10 @@ PVRSRV_ERROR OSPhyContigPagesAlloc(PVRSRV_DEVICE_NODE *psDevNode, size_t uiSize,
 void OSPhyContigPagesFree(PVRSRV_DEVICE_NODE *psDevNode, PG_HANDLE *psMemHandle)
 {
 	struct page *psPage = (struct page*) psMemHandle->u.pvHandle;
-	IMG_UINT32	uiSize, uiPageCount=0;
+	IMG_UINT32	uiSize, uiPageCount=0, ui32Order;
 
-	uiPageCount = (1 << psMemHandle->ui32Order);
+	ui32Order = psMemHandle->uiOrder;
+	uiPageCount = (1 << ui32Order);
 	uiSize = (uiPageCount * PAGE_SIZE);
 
 #if defined(PVRSRV_ENABLE_PROCESS_STATS)
@@ -292,15 +262,15 @@ void OSPhyContigPagesFree(PVRSRV_DEVICE_NODE *psDevNode, PG_HANDLE *psMemHandle)
 #endif
 #endif
 
-	__free_pages(psPage, psMemHandle->ui32Order);
-	psMemHandle->ui32Order = 0;
+	__free_pages(psPage, ui32Order);
+	psMemHandle->uiOrder = 0;
 }
 
 PVRSRV_ERROR OSPhyContigPagesMap(PVRSRV_DEVICE_NODE *psDevNode, PG_HANDLE *psMemHandle,
 						size_t uiSize, IMG_DEV_PHYADDR *psDevPAddr,
 						void **pvPtr)
 {
-	size_t actualSize = 1 << (PAGE_SHIFT + psMemHandle->ui32Order);
+	size_t actualSize = 1 << (PAGE_SHIFT + psMemHandle->uiOrder);
 	*pvPtr = kmap((struct page*)psMemHandle->u.pvHandle);
 
 	PVR_UNREFERENCED_PARAMETER(psDevPAddr);
@@ -322,7 +292,8 @@ PVRSRV_ERROR OSPhyContigPagesMap(PVRSRV_DEVICE_NODE *psDevNode, PG_HANDLE *psMem
 									 sCpuPAddr,
 									 actualSize,
 									 NULL,
-									 OSGetCurrentClientProcessIDKM());
+									 OSGetCurrentClientProcessIDKM()
+									 DEBUG_MEMSTATS_VALUES);
 	}
 #endif
 #endif
@@ -336,7 +307,7 @@ void OSPhyContigPagesUnmap(PVRSRV_DEVICE_NODE *psDevNode, PG_HANDLE *psMemHandle
 #if !defined(PVRSRV_ENABLE_MEMORY_STATS)
 	/* Mapping is done a page at a time */
 	PVRSRVStatsDecrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE_VMAP_PT_UMA,
-	                            (1 << (PAGE_SHIFT + psMemHandle->ui32Order)),
+	                            (1 << (PAGE_SHIFT + psMemHandle->uiOrder)),
 	                            OSGetCurrentClientProcessIDKM());
 #else
 	PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE_VMAP_PT_UMA,
@@ -362,27 +333,26 @@ PVRSRV_ERROR OSPhyContigPagesClean(PVRSRV_DEVICE_NODE *psDevNode,
 	void* pvVirtAddrStart = kmap(psPage) + uiOffset;
 	IMG_CPU_PHYADDR sPhysStart, sPhysEnd;
 
+	IMG_UINT32 ui32Order;
+
 	if (uiLength == 0)
 	{
 		goto e0;
 	}
 
-	if ((uiOffset + uiLength) > ((1 << psMemHandle->ui32Order) * PAGE_SIZE))
+	ui32Order = psMemHandle->uiOrder;
+	if ((uiOffset + uiLength) > ((1 << ui32Order) * PAGE_SIZE))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
 				"%s: Invalid size params, uiOffset %u, uiLength %u",
-				__FUNCTION__,
+				__func__,
 				uiOffset,
 				uiLength));
 		eError = PVRSRV_ERROR_INVALID_PARAMS;
 		goto e0;
 	}
 
-#if defined(CONFIG_L4)
-	sPhysStart.uiAddr = l4x_virt_to_phys((void *)((phys_addr_t)page_to_pfn(psPage) << PAGE_SHIFT)) + uiOffset;
-#else
 	sPhysStart.uiAddr = page_to_phys(psPage) + uiOffset;
-#endif
 	sPhysEnd.uiAddr = sPhysStart.uiAddr + uiLength;
 
 	CacheOpExec(psDevNode,
@@ -405,19 +375,19 @@ e0:
 #error "PVRSRV Alignment macros need to be defined for this compiler"
 #endif
 
-IMG_UINT32 OSCPUCacheAttributeSize(IMG_DCACHE_ATTRIBUTE eCacheAttribute)
+IMG_UINT32 OSCPUCacheAttributeSize(OS_CPU_CACHE_ATTRIBUTE eCacheAttribute)
 {
 	IMG_UINT32 uiSize = 0;
 
-	switch(eCacheAttribute)
+	switch (eCacheAttribute)
 	{
-		case PVR_DCACHE_LINE_SIZE:
+		case OS_CPU_CACHE_ATTRIBUTE_LINE_SIZE:
 			uiSize = cache_line_size();
 			break;
 
 		default:
 			PVR_DPF((PVR_DBG_ERROR, "%s: Invalid cache attribute type %d",
-					__FUNCTION__, (IMG_UINT32)eCacheAttribute));
+					__func__, (IMG_UINT32)eCacheAttribute));
 			PVR_ASSERT(0);
 			break;
 	}
@@ -425,7 +395,7 @@ IMG_UINT32 OSCPUCacheAttributeSize(IMG_DCACHE_ATTRIBUTE eCacheAttribute)
 	return uiSize;
 }
 
-IMG_UINT32 OSVSScanf(IMG_CHAR *pStr, const IMG_CHAR *pszFormat, ...)
+IMG_UINT32 OSVSScanf(const IMG_CHAR *pStr, const IMG_CHAR *pszFormat, ...)
 {
 	va_list argList;
 	IMG_INT32 iCount = 0;
@@ -439,36 +409,29 @@ IMG_UINT32 OSVSScanf(IMG_CHAR *pStr, const IMG_CHAR *pszFormat, ...)
 
 IMG_INT OSMemCmp(void *pvBufA, void *pvBufB, size_t uiLen)
 {
-	return (IMG_INT) memcmp(pvBufA, pvBufB, uiLen);
+	return (IMG_INT)memcmp(pvBufA, pvBufB, uiLen);
 }
 
-size_t OSStringLCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uSize)
+size_t OSStringLCat(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uDstSize)
 {
-	size_t	uSrcSize = strlcpy(pszDest, pszSrc, uSize);
+	/*
+	 * Let strlcat handle any truncation cases correctly.
+	 * We will definitely get a NUL-terminated string set in pszDest
+	 */
+	size_t uSrcSize = strlcat(pszDest, pszSrc, uDstSize);
 
 #if defined(PVR_DEBUG_STRLCPY) && defined(DEBUG)
 	/* Handle truncation by dumping calling stack if debug allows */
-	if (uSrcSize >= uSize)
+	if (uSrcSize >= uDstSize)
 	{
 		PVR_DPF((PVR_DBG_WARNING,
 			"%s: String truncated Src = '<%s>' %ld bytes, Dest = '%s'",
-			__FUNCTION__, pszSrc, (long)uSize, pszDest));
+			__func__, pszSrc, (long)uDstSize, pszDest));
 		OSDumpStack();
 	}
-#endif	/* defined (PVR_DEBUG_STRLCPY) && defined(DEBUG) */
+#endif /* defined(PVR_DEBUG_STRLCPY) && defined(DEBUG) */
 
 	return uSrcSize;
-}
-
-IMG_CHAR *OSStringNCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uSize)
-{
-	/*
-	 * Let strlcpy handle any truncation cases correctly.
-	 * We will definitely get a NUL-terminated string set in pszDest
-	 */
-	(void) OSStringLCopy(pszDest, pszSrc, uSize);
-
-	return pszDest;
 }
 
 IMG_INT32 OSSNPrintf(IMG_CHAR *pStr, size_t ui32Size, const IMG_CHAR *pszFormat, ...)
@@ -483,6 +446,11 @@ IMG_INT32 OSSNPrintf(IMG_CHAR *pStr, size_t ui32Size, const IMG_CHAR *pszFormat,
 	return iCount;
 }
 
+IMG_INT32 OSVSNPrintf(IMG_CHAR *pStr, size_t ui32Size, const IMG_CHAR* pszFormat, va_list vaArgs)
+{
+	return vsnprintf(pStr, ui32Size, pszFormat, vaArgs);
+}
+
 size_t OSStringLength(const IMG_CHAR *pStr)
 {
 	return strlen(pStr);
@@ -491,11 +459,6 @@ size_t OSStringLength(const IMG_CHAR *pStr)
 size_t OSStringNLength(const IMG_CHAR *pStr, size_t uiCount)
 {
 	return strnlen(pStr, uiCount);
-}
-
-IMG_INT32 OSStringCompare(const IMG_CHAR *pStr1, const IMG_CHAR *pStr2)
-{
-	return strcmp(pStr1, pStr2);
 }
 
 IMG_INT32 OSStringNCompare(const IMG_CHAR *pStr1, const IMG_CHAR *pStr2,
@@ -513,22 +476,38 @@ PVRSRV_ERROR OSStringToUINT32(const IMG_CHAR *pStr, IMG_UINT32 ui32Base,
 	return PVRSRV_OK;
 }
 
+IMG_UINT32 OSStringUINT32ToStr(IMG_CHAR *pszBuf, size_t uSize,
+							IMG_UINT32 ui32Num)
+{
+	IMG_UINT32 ui32i, ui32Len = 0, ui32NumCopy = ui32Num;
+
+	/* calculate string length required to hold the number string */
+	do
+	{
+		ui32Len++;
+		ui32NumCopy /= 10;
+	} while (ui32NumCopy != 0);
+
+	if (unlikely(ui32Len >= uSize))
+	{
+		/* insufficient buffer */
+		return 0;
+	}
+
+	for (ui32i = 0; ui32i < ui32Len; ui32i++)
+	{
+		pszBuf[ui32Len - (ui32i + 1)] = '0' + ui32Num % 10;
+		ui32Num = ui32Num / 10;
+	}
+
+	pszBuf[ui32Len] = '\0';
+	return ui32Len;
+}
+
 PVRSRV_ERROR OSInitEnvData(void)
 {
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	/* allocate memory for the bridge buffers to be used during an ioctl */
-	g_pvBridgeBuffers = OSAllocMem(PVRSRV_MAX_BRIDGE_IN_SIZE + PVRSRV_MAX_BRIDGE_OUT_SIZE);
-	if (g_pvBridgeBuffers == NULL)
-	{
-		return PVRSRV_ERROR_OUT_OF_MEMORY;
-	}
-#endif
 
 	LinuxInitPhysmem();
-
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	_ged_log_owner = ged_log_buf_alloc(128, 128 * 32, GED_LOG_BUF_TYPE_RINGBUFFER, "OwnerLog", "oL");
-#endif
 
 	_OSInitThreadList();
 
@@ -540,28 +519,8 @@ void OSDeInitEnvData(void)
 {
 
 	LinuxDeinitPhysmem();
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	if (g_pvBridgeBuffers)
-	{
-		/* free-up the memory allocated for bridge buffers */
-		OSFreeMem(g_pvBridgeBuffers);
-		g_pvBridgeBuffers = NULL;
-	}
-#endif
 }
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-PVRSRV_ERROR OSGetGlobalBridgeBuffers(void **ppvBridgeInBuffer,
-									  void **ppvBridgeOutBuffer)
-{
-	PVR_ASSERT (ppvBridgeInBuffer && ppvBridgeOutBuffer);
-
-	*ppvBridgeInBuffer = g_pvBridgeBuffers;
-	*ppvBridgeOutBuffer = *ppvBridgeInBuffer + PVRSRV_MAX_BRIDGE_IN_SIZE;
-
-	return PVRSRV_OK;
-}
-#endif
 
 void OSReleaseThreadQuanta(void)
 {
@@ -575,8 +534,8 @@ static inline IMG_UINT64 Clockns64(void)
 {
 	IMG_UINT64 timenow;
 
-	/* Kernel thread preempt protection. Some architecture implementations 
-	 * (ARM) of sched_clock are not preempt safe when the kernel is configured 
+	/* Kernel thread preempt protection. Some architecture implementations
+	 * (ARM) of sched_clock are not preempt safe when the kernel is configured
 	 * as such e.g. CONFIG_PREEMPT and others.
 	 */
 	preempt_disable();
@@ -593,7 +552,7 @@ static inline IMG_UINT64 Clockns64(void)
 
 IMG_UINT64 OSClockns64(void)
 {
-	return Clockns64();	
+	return Clockns64();
 }
 
 IMG_UINT64 OSClockus64(void)
@@ -643,19 +602,23 @@ PVRSRV_ERROR OSClockMonotonicus64(IMG_UINT64 *pui64Time)
 	return PVRSRV_OK;
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
 IMG_UINT64 OSClockMonotonicRawns64(void)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
-	/* X652 6.12: getrawmonotonic()/struct timespec are gone (y2038);
-	 * same clock (CLOCK_MONOTONIC_RAW), timekeeping.h:203-210 */
-	return (IMG_UINT64) ktime_get_raw_ns();
+	struct timespec64 ts;
+
+	ktime_get_raw_ts64(&ts);
+	return ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
 #else
+IMG_UINT64 OSClockMonotonicRawns64(void)
+{
 	struct timespec ts;
 
 	getrawmonotonic(&ts);
 	return (IMG_UINT64) ts.tv_sec * 1000000000 + ts.tv_nsec;
-#endif
 }
+#endif
 
 IMG_UINT64 OSClockMonotonicRawus64(void)
 {
@@ -694,6 +657,16 @@ INLINE IMG_PID OSGetCurrentProcessID(void)
 	}
 
 	return (IMG_PID)task_tgid_nr(current);
+}
+
+INLINE IMG_PID OSGetCurrentVirtualProcessID(void)
+{
+	if (in_interrupt())
+	{
+		return KERNEL_ID;
+	}
+
+	return (IMG_PID)task_tgid_vnr(current);
 }
 
 INLINE IMG_CHAR *OSGetCurrentProcessName(void)
@@ -777,13 +750,12 @@ static const error_map_t asErrorMap[] =
 	{0,       PVRSRV_OK}
 };
 
-#define num_rows(a) (sizeof(a)/sizeof(a[0]))
-
 int PVRSRVToNativeError(PVRSRV_ERROR e)
 {
 	int os_error = -EFAULT;
 	int i;
-	for (i = 0; i < num_rows(asErrorMap); i++)
+
+	for (i = 0; i < ARRAY_SIZE(asErrorMap); i++)
 	{
 		if (e == asErrorMap[i].pvr_error)
 		{
@@ -797,6 +769,7 @@ int PVRSRVToNativeError(PVRSRV_ERROR e)
 typedef struct  _MISR_DATA_ {
 	struct workqueue_struct *psWorkQueue;
 	struct work_struct sMISRWork;
+	const IMG_CHAR* pszName;
 	PFN_MISR pfnMISR;
 	void *hData;
 } MISR_DATA;
@@ -808,6 +781,8 @@ static void MISRWrapper(struct work_struct *data)
 {
 	MISR_DATA *psMISRData = container_of(data, MISR_DATA, sMISRWork);
 
+	PVR_DPF((PVR_DBG_MESSAGE, "Waking up '%s' MISR %p", psMISRData->pszName, psMISRData));
+
 	psMISRData->pfnMISR(psMISRData->hData);
 }
 
@@ -815,20 +790,18 @@ static void MISRWrapper(struct work_struct *data)
 	OSInstallMISR
 */
 PVRSRV_ERROR OSInstallMISR(IMG_HANDLE *hMISRData, PFN_MISR pfnMISR,
-							void *hData)
+							void *hData, const IMG_CHAR *pszMisrName)
 {
 	MISR_DATA *psMISRData;
 
 	psMISRData = OSAllocMem(sizeof(*psMISRData));
-	if (psMISRData == NULL)
-	{
-		return PVRSRV_ERROR_OUT_OF_MEMORY;
-	}
+	PVR_LOG_RETURN_IF_NOMEM(psMISRData, "psMISRData");
 
 	psMISRData->hData = hData;
 	psMISRData->pfnMISR = pfnMISR;
+	psMISRData->pszName = pszMisrName;
 
-	PVR_TRACE(("Installing MISR with cookie %p", psMISRData));
+	PVR_DPF((PVR_DBG_MESSAGE, "Installing MISR with cookie %p", psMISRData));
 
 	psMISRData->psWorkQueue = create_singlethread_workqueue("pvr_misr");
 
@@ -853,7 +826,7 @@ PVRSRV_ERROR OSUninstallMISR(IMG_HANDLE hMISRData)
 {
 	MISR_DATA *psMISRData = (MISR_DATA *) hMISRData;
 
-	PVR_TRACE(("Uninstalling MISR with cookie %p", psMISRData));
+	PVR_DPF((PVR_DBG_MESSAGE, "Uninstalling MISR with cookie %p", psMISRData));
 
 	destroy_workqueue(psMISRData->psWorkQueue);
 	OSFreeMem(psMISRData);
@@ -889,12 +862,12 @@ PVRSRV_ERROR OSScheduleMISR(IMG_HANDLE hMISRData)
 /* OS specific values for thread priority */
 static const IMG_INT32 ai32OSPriorityValues[OS_THREAD_LAST_PRIORITY] =
 {
+	  0, /* OS_THREAD_NOSET_PRIORITY */
 	-20, /* OS_THREAD_HIGHEST_PRIORITY */
 	-10, /* OS_THREAD_HIGH_PRIORITY */
 	  0, /* OS_THREAD_NORMAL_PRIORITY */
 	  9, /* OS_THREAD_LOW_PRIORITY */
 	 19, /* OS_THREAD_LOWEST_PRIORITY */
-	-22, /* OS_THREAD_NOSET_PRIORITY */
 };
 
 static int OSThreadRun(void *data)
@@ -904,19 +877,16 @@ static int OSThreadRun(void *data)
 	/* count freezable threads */
 	LinuxBridgeNumActiveKernelThreadsIncrement();
 
-	/* If i32NiceValue is acceptable, set the nice value for the new thread */
-	if (psOSThreadData->eThreadPriority != OS_THREAD_NOSET_PRIORITY &&
-	         psOSThreadData->eThreadPriority < OS_THREAD_LAST_PRIORITY)
-		set_user_nice(current, ai32OSPriorityValues[psOSThreadData->eThreadPriority]);
-
 	/* Returns true if the thread was frozen, should we do anything with this
 	 * information? What do we return? Which one is the error case? */
 	set_freezable();
 
+	PVR_DPF((PVR_DBG_MESSAGE, "Starting Thread '%s'...", psOSThreadData->pszThreadName));
+
 	/* Call the client's kernel thread with the client's data pointer */
 	psOSThreadData->pfnThread(psOSThreadData->hData);
 
-	if(psOSThreadData->bIsSupportingThread)
+	if (psOSThreadData->bIsSupportingThread)
 	{
 		_ThreadSetStopped(psOSThreadData);
 	}
@@ -935,17 +905,19 @@ static int OSThreadRun(void *data)
 PVRSRV_ERROR OSThreadCreate(IMG_HANDLE *phThread,
                             IMG_CHAR *pszThreadName,
                             PFN_THREAD pfnThread,
-                            IMG_HANDLE pfnDebugDumpCB,
+                            PFN_THREAD_DEBUG_DUMP pfnDebugDumpCB,
                             IMG_BOOL bIsSupportingThread,
                             void *hData)
 {
-	return OSThreadCreatePriority(phThread, pszThreadName, pfnThread, pfnDebugDumpCB, bIsSupportingThread, hData, OS_THREAD_NOSET_PRIORITY);
+	return OSThreadCreatePriority(phThread, pszThreadName, pfnThread,
+	                              pfnDebugDumpCB, bIsSupportingThread, hData,
+	                              OS_THREAD_NOSET_PRIORITY);
 }
 
 PVRSRV_ERROR OSThreadCreatePriority(IMG_HANDLE *phThread,
                                     IMG_CHAR *pszThreadName,
                                     PFN_THREAD pfnThread,
-                                    IMG_HANDLE pfnDebugDumpCB,
+                                    PFN_THREAD_DEBUG_DUMP pfnDebugDumpCB,
                                     IMG_BOOL bIsSupportingThread,
                                     void *hData,
                                     OS_THREAD_LEVEL eThreadPriority)
@@ -954,15 +926,10 @@ PVRSRV_ERROR OSThreadCreatePriority(IMG_HANDLE *phThread,
 	PVRSRV_ERROR eError;
 
 	psOSThreadData = OSAllocZMem(sizeof(*psOSThreadData));
-	if (psOSThreadData == NULL)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto fail_alloc;
-	}
+	PVR_LOG_GOTO_IF_NOMEM(psOSThreadData, eError, fail_alloc);
 
 	psOSThreadData->pfnThread = pfnThread;
 	psOSThreadData->hData = hData;
-	psOSThreadData->eThreadPriority= eThreadPriority;
 	psOSThreadData->kthread = kthread_run(OSThreadRun, psOSThreadData, "%s", pszThreadName);
 
 	if (IS_ERR(psOSThreadData->kthread))
@@ -971,7 +938,7 @@ PVRSRV_ERROR OSThreadCreatePriority(IMG_HANDLE *phThread,
 		goto fail_kthread;
 	}
 
-	if(bIsSupportingThread)
+	if (bIsSupportingThread)
 	{
 		psOSThreadData->pszThreadName = pszThreadName;
 		psOSThreadData->pfnDebugDumpCB = pfnDebugDumpCB;
@@ -979,6 +946,13 @@ PVRSRV_ERROR OSThreadCreatePriority(IMG_HANDLE *phThread,
 		psOSThreadData->bIsSupportingThread = IMG_TRUE;
 
 		_ThreadListAddEntry(psOSThreadData);
+	}
+
+	if (eThreadPriority != OS_THREAD_NOSET_PRIORITY &&
+	    eThreadPriority < OS_THREAD_LAST_PRIORITY)
+	{
+		set_user_nice(psOSThreadData->kthread,
+		              ai32OSPriorityValues[eThreadPriority]);
 	}
 
 	*phThread = psOSThreadData;
@@ -1005,7 +979,7 @@ PVRSRV_ERROR OSThreadDestroy(IMG_HANDLE hThread)
 		return PVRSRV_ERROR_RETRY;
 	}
 
-	if(psOSThreadData->bIsSupportingThread)
+	if (psOSThreadData->bIsSupportingThread)
 	{
 		_ThreadListRemoveEntry(psOSThreadData);
 	}
@@ -1020,21 +994,9 @@ void OSPanic(void)
 	BUG();
 
 #if defined(__KLOCWORK__)
-	/* Klocworks does not understand that BUG is terminal... */
+	/* Klocwork does not understand that BUG is terminal... */
 	abort();
 #endif
-}
-
-PVRSRV_ERROR OSSetThreadPriority(IMG_HANDLE hThread,
-								 IMG_UINT32  nThreadPriority,
-								 IMG_UINT32  nThreadWeight)
-{
-	PVR_UNREFERENCED_PARAMETER(hThread);
-	PVR_UNREFERENCED_PARAMETER(nThreadPriority);
-	PVR_UNREFERENCED_PARAMETER(nThreadWeight);
- 	/* Default priorities used on this platform */
-	
-	return PVRSRV_OK;
 }
 
 void *
@@ -1050,7 +1012,7 @@ OSMapPhysToLin(IMG_CPU_PHYADDR BasePAddr,
 		return NULL;
 	}
 
-	if (! PVRSRV_VZ_MODE_IS(DRIVER_MODE_NATIVE))
+	if (! PVRSRV_VZ_MODE_IS(NATIVE))
 	{
 		/*
 		  This is required to support DMA physheaps for GPU virtualization.
@@ -1062,7 +1024,7 @@ OSMapPhysToLin(IMG_CPU_PHYADDR BasePAddr,
 		  two conflicting mappings for the same memory region and will have
 		  "undefined behaviour" for most processors notably ARMv6 onwards
 		  and some x86 micro-architectures. As a result, perform ioremapping
-		  manually for DMA physheap allocations by translating from CPU/VA 
+		  manually for DMA physheap allocations by translating from CPU/VA
 		  to BUS/PA thereby preventing the creation of conflicting mappings.
 		*/
 		pvLinAddr = (void __iomem *) SysDmaDevPAddrToCpuVAddr(BasePAddr.uiAddr, ui32Bytes);
@@ -1075,20 +1037,13 @@ OSMapPhysToLin(IMG_CPU_PHYADDR BasePAddr,
 	switch (ui32MappingFlags)
 	{
 		case PVRSRV_MEMALLOCFLAG_CPU_UNCACHED:
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-			/* X652 6.12: ioremap_nocache() removed (5.6); ioremap() is uncached */
 			pvLinAddr = (void __iomem *)ioremap(BasePAddr.uiAddr, ui32Bytes);
-#else
-			pvLinAddr = (void __iomem *)ioremap_nocache(BasePAddr.uiAddr, ui32Bytes);
-#endif
 			break;
 		case PVRSRV_MEMALLOCFLAG_CPU_WRITE_COMBINE:
 #if defined(CONFIG_X86) || defined(CONFIG_ARM) || defined(CONFIG_ARM64)
 			pvLinAddr = (void __iomem *)ioremap_wc(BasePAddr.uiAddr, ui32Bytes);
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-			pvLinAddr = (void __iomem *)ioremap(BasePAddr.uiAddr, ui32Bytes);
 #else
-			pvLinAddr = (void __iomem *)ioremap_nocache(BasePAddr.uiAddr, ui32Bytes);
+			pvLinAddr = (void __iomem *)ioremap(BasePAddr.uiAddr, ui32Bytes);
 #endif
 			break;
 		case PVRSRV_MEMALLOCFLAG_CPU_CACHED:
@@ -1124,7 +1079,7 @@ OSUnMapPhysToLin(void *pvLinAddr, size_t ui32Bytes, IMG_UINT32 ui32MappingFlags)
 		return IMG_FALSE;
 	}
 
-	if (! PVRSRV_VZ_MODE_IS(DRIVER_MODE_NATIVE))
+	if (!PVRSRV_VZ_MODE_IS(NATIVE))
 	{
 		if (SysDmaCpuVAddrToDevPAddr(pvLinAddr))
 		{
@@ -1137,9 +1092,9 @@ OSUnMapPhysToLin(void *pvLinAddr, size_t ui32Bytes, IMG_UINT32 ui32MappingFlags)
 	return IMG_TRUE;
 }
 
-#define	OS_MAX_TIMERS	8
+#define OS_MAX_TIMERS	8
 
-/* Timer callback strucure used by OSAddTimer */
+/* Timer callback structure used by OSAddTimer */
 typedef struct TIMER_CALLBACK_DATA_TAG
 {
 	IMG_BOOL			bInUse;
@@ -1151,7 +1106,7 @@ typedef struct TIMER_CALLBACK_DATA_TAG
 	struct work_struct	sWork;
 }TIMER_CALLBACK_DATA;
 
-static struct workqueue_struct	*psTimerWorkQueue;
+static struct workqueue_struct *psTimerWorkQueue;
 
 static TIMER_CALLBACK_DATA sTimers[OS_MAX_TIMERS];
 
@@ -1166,7 +1121,7 @@ static void OSTimerCallbackBody(TIMER_CALLBACK_DATA *psTimerCBData)
 	psTimerCBData->pfnTimerFunc(psTimerCBData->pvData);
 
 	/* reset timer */
-	mod_timer(&psTimerCBData->sTimer, psTimerCBData->ui32Delay + jiffies);
+	mod_timer(&psTimerCBData->sTimer, psTimerCBData->sTimer.expires + psTimerCBData->ui32Delay);
 }
 
 
@@ -1187,7 +1142,7 @@ static void OSTimerCallbackWrapper(struct timer_list *psTimer)
 */ /**************************************************************************/
 static void OSTimerCallbackWrapper(uintptr_t uData)
 {
-	TIMER_CALLBACK_DATA	*psTimerCBData = (TIMER_CALLBACK_DATA*)uData;
+	TIMER_CALLBACK_DATA *psTimerCBData = (TIMER_CALLBACK_DATA*)uData;
 #endif
 	int res;
 
@@ -1208,11 +1163,11 @@ static void OSTimerWorkQueueCallBack(struct work_struct *psWork)
 
 IMG_HANDLE OSAddTimer(PFN_TIMER_FUNC pfnTimerFunc, void *pvData, IMG_UINT32 ui32MsTimeout)
 {
-	TIMER_CALLBACK_DATA	*psTimerCBData;
+	TIMER_CALLBACK_DATA *psTimerCBData;
 	IMG_UINT32		ui32i;
 
 	/* check callback */
-	if(!pfnTimerFunc)
+	if (!pfnTimerFunc)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "OSAddTimer: passed invalid callback"));
 		return NULL;
@@ -1325,7 +1280,7 @@ PVRSRV_ERROR OSDisableTimer (IMG_HANDLE hTimer)
 	/*
 	 * This second flush is to catch the case where the timer ran
 	 * before we managed to delete it, in which case, it will have
-	 * queued more work for the workqueue.	Since the bActive flag
+	 * queued more work for the workqueue. Since the bActive flag
 	 * has been cleared, this second flush won't result in the
 	 * timer being rearmed.
 	 */
@@ -1337,42 +1292,19 @@ PVRSRV_ERROR OSDisableTimer (IMG_HANDLE hTimer)
 
 PVRSRV_ERROR OSEventObjectCreate(const IMG_CHAR *pszName, IMG_HANDLE *hEventObject)
 {
-	PVRSRV_ERROR eError = PVRSRV_OK;
 	PVR_UNREFERENCED_PARAMETER(pszName);
 
-	if(hEventObject)
-	{
-		if(LinuxEventObjectListCreate(hEventObject) != PVRSRV_OK)
-		{
-			 eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(hEventObject, "hEventObject");
 
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectCreate: hEventObject is not a valid pointer"));
-		eError = PVRSRV_ERROR_UNABLE_TO_CREATE_EVENT;
-	}
-
-	return eError;
+	return LinuxEventObjectListCreate(hEventObject);
 }
 
 
 PVRSRV_ERROR OSEventObjectDestroy(IMG_HANDLE hEventObject)
 {
-	PVRSRV_ERROR eError = PVRSRV_OK;
+	PVR_LOG_RETURN_IF_INVALID_PARAM(hEventObject, "hEventObject");
 
-	if(hEventObject)
-	{
-		LinuxEventObjectListDestroy(hEventObject);
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectDestroy: hEventObject is not a valid pointer"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
-	return eError;
+	return LinuxEventObjectListDestroy(hEventObject);
 }
 
 #define _FREEZABLE IMG_TRUE
@@ -1382,14 +1314,13 @@ PVRSRV_ERROR OSEventObjectDestroy(IMG_HANDLE hEventObject)
  * EventObjectWaitTimeout()
  */
 static PVRSRV_ERROR EventObjectWaitTimeout(IMG_HANDLE hOSEventKM,
-										   IMG_UINT64 uiTimeoutus,
-										   IMG_BOOL bHoldBridgeLock)
+										   IMG_UINT64 uiTimeoutus)
 {
 	PVRSRV_ERROR eError;
 
-	if(hOSEventKM && uiTimeoutus > 0)
+	if (hOSEventKM && uiTimeoutus > 0)
 	{
-		eError = LinuxEventObjectWait(hOSEventKM, uiTimeoutus, bHoldBridgeLock, _NON_FREEZABLE);
+		eError = LinuxEventObjectWait(hOSEventKM, uiTimeoutus, _NON_FREEZABLE);
 	}
 	else
 	{
@@ -1402,7 +1333,7 @@ static PVRSRV_ERROR EventObjectWaitTimeout(IMG_HANDLE hOSEventKM,
 
 PVRSRV_ERROR OSEventObjectWaitTimeout(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeoutus)
 {
-	return EventObjectWaitTimeout(hOSEventKM, uiTimeoutus, IMG_FALSE);
+	return EventObjectWaitTimeout(hOSEventKM, uiTimeoutus);
 }
 
 PVRSRV_ERROR OSEventObjectWait(IMG_HANDLE hOSEventKM)
@@ -1410,95 +1341,71 @@ PVRSRV_ERROR OSEventObjectWait(IMG_HANDLE hOSEventKM)
 	return OSEventObjectWaitTimeout(hOSEventKM, EVENT_OBJECT_TIMEOUT_US);
 }
 
-PVRSRV_ERROR OSEventObjectWaitTimeoutAndHoldBridgeLock(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeoutus)
-{
-	return EventObjectWaitTimeout(hOSEventKM, uiTimeoutus, IMG_TRUE);
-}
-
-PVRSRV_ERROR OSEventObjectWaitAndHoldBridgeLock(IMG_HANDLE hOSEventKM)
-{
-	return OSEventObjectWaitTimeoutAndHoldBridgeLock(hOSEventKM, EVENT_OBJECT_TIMEOUT_US);
-}
-
 PVRSRV_ERROR OSEventObjectWaitKernel(IMG_HANDLE hOSEventKM,
                                      IMG_UINT64 uiTimeoutus)
 {
 	PVRSRV_ERROR eError;
 
-	if(hOSEventKM && uiTimeoutus > 0)
+#if defined(PVRSRV_SERVER_THREADS_INDEFINITE_SLEEP)
+	if (hOSEventKM)
 	{
-		eError = LinuxEventObjectWait(hOSEventKM, uiTimeoutus, IMG_FALSE,
+		if (uiTimeoutus > 0)
+			eError = LinuxEventObjectWait(hOSEventKM, uiTimeoutus,
+			                              _FREEZABLE);
+		else
+			eError = LinuxEventObjectWaitUntilSignalled(hOSEventKM);
+	}
+#else /* defined(PVRSRV_SERVER_THREADS_INDEFINITE_SLEEP) */
+	if (hOSEventKM && uiTimeoutus > 0)
+	{
+		eError = LinuxEventObjectWait(hOSEventKM, uiTimeoutus,
 		                              _FREEZABLE);
 	}
+#endif /* defined(PVRSRV_SERVER_THREADS_INDEFINITE_SLEEP) */
 	else
 	{
-		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectWait: invalid arguments %p, %lld",
-		        hOSEventKM, uiTimeoutus));
+		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectWaitKernel: invalid arguments %p",
+		        hOSEventKM));
 		eError = PVRSRV_ERROR_INVALID_PARAMS;
 	}
 
 	return eError;
 }
 
-PVRSRV_ERROR OSEventObjectOpen(IMG_HANDLE hEventObject,
-											IMG_HANDLE *phOSEvent)
+void OSEventObjectDumpDebugInfo(IMG_HANDLE hOSEventKM)
 {
-	PVRSRV_ERROR eError = PVRSRV_OK;
+	LinuxEventObjectDumpDebugInfo(hOSEventKM);
+}
 
-	if(hEventObject)
-	{
-		if(LinuxEventObjectAdd(hEventObject, phOSEvent) != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "LinuxEventObjectAdd: failed"));
-			eError = PVRSRV_ERROR_INVALID_PARAMS;
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectOpen: hEventObject is not a valid pointer"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-	}
+PVRSRV_ERROR OSEventObjectOpen(IMG_HANDLE hEventObject, IMG_HANDLE *phOSEvent)
+{
+	PVRSRV_ERROR eError;
 
+	PVR_LOG_RETURN_IF_INVALID_PARAM(phOSEvent, "phOSEvent");
+	PVR_LOG_GOTO_IF_INVALID_PARAM(hEventObject, eError, error);
+
+	eError = LinuxEventObjectAdd(hEventObject, phOSEvent);
+	PVR_LOG_GOTO_IF_ERROR(eError, "LinuxEventObjectAdd", error);
+
+	return PVRSRV_OK;
+
+error:
+	*phOSEvent = NULL;
 	return eError;
 }
 
 PVRSRV_ERROR OSEventObjectClose(IMG_HANDLE hOSEventKM)
 {
-	PVRSRV_ERROR eError = PVRSRV_OK;
+	PVR_LOG_RETURN_IF_INVALID_PARAM(hOSEventKM, "hOSEventKM");
 
-	if(hOSEventKM)
-	{
-		if(LinuxEventObjectDelete(hOSEventKM) != PVRSRV_OK)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "LinuxEventObjectDelete: failed"));
-			eError = PVRSRV_ERROR_INVALID_PARAMS;
-		}
-
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectDestroy: hEventObject is not a valid pointer"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
-	return eError;
+	return LinuxEventObjectDelete(hOSEventKM);
 }
 
 PVRSRV_ERROR OSEventObjectSignal(IMG_HANDLE hEventObject)
 {
-	PVRSRV_ERROR eError;
+	PVR_LOG_RETURN_IF_INVALID_PARAM(hEventObject, "hEventObject");
 
-	if(hEventObject)
-	{
-		eError = LinuxEventObjectSignal(hEventObject);
-	}
-	else
-	{
-		PVR_DPF((PVR_DBG_ERROR, "OSEventObjectSignal: hOSEventKM is not a valid handle"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
-	return eError;
+	return LinuxEventObjectSignal(hEventObject);
 }
 
 PVRSRV_ERROR OSCopyToUser(void *pvProcess,
@@ -1508,7 +1415,7 @@ PVRSRV_ERROR OSCopyToUser(void *pvProcess,
 {
 	PVR_UNREFERENCED_PARAMETER(pvProcess);
 
-	if(pvr_copy_to_user(pvDest, pvSrc, ui32Bytes)==0)
+	if (pvr_copy_to_user(pvDest, pvSrc, ui32Bytes)==0)
 		return PVRSRV_OK;
 	else
 		return PVRSRV_ERROR_FAILED_TO_COPY_VIRT_MEMORY;
@@ -1521,7 +1428,7 @@ PVRSRV_ERROR OSCopyFromUser(void *pvProcess,
 {
 	PVR_UNREFERENCED_PARAMETER(pvProcess);
 
-	if(pvr_copy_from_user(pvDest, pvSrc, ui32Bytes)==0)
+	if (likely(pvr_copy_from_user(pvDest, pvSrc, ui32Bytes)==0))
 		return PVRSRV_OK;
 	else
 		return PVRSRV_ERROR_FAILED_TO_COPY_VIRT_MEMORY;
@@ -1550,7 +1457,8 @@ PVRSRV_ERROR PVROSFuncInit(void)
 		psTimerWorkQueue = create_freezable_workqueue("pvr_timer");
 		if (psTimerWorkQueue == NULL)
 		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: couldn't create timer workqueue", __FUNCTION__));
+			PVR_DPF((PVR_DBG_ERROR, "%s: couldn't create timer workqueue",
+					 __func__));
 			return PVRSRV_ERROR_UNABLE_TO_CREATE_THREAD;
 		}
 	}
@@ -1586,140 +1494,6 @@ void OSDumpStack(void)
 	dump_stack();
 }
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-
-static struct task_struct *gsOwner;
-
-/* MTK { */
-int g_pid[2];
-/* MTK } */
-
-void OSAcquireBridgeLock(void)
-{
-	mutex_lock(&gPVRSRVLock);
-	gsOwner = current;
-
-	g_pid[0] = gsOwner->pid;
-	g_pid[1] = gsOwner->tgid;
-	ged_log_buf_print2(_ged_log_owner, GED_LOG_ATTR_TIME, "%d / %d [+]", gsOwner->pid, gsOwner->tgid);
-}
-
-void OSReleaseBridgeLock(void)
-{
-	ged_log_buf_print2(_ged_log_owner, GED_LOG_ATTR_TIME, "%d / %d [-]", gsOwner->pid, gsOwner->tgid);
-	gsOwner = NULL;
-	g_pid[0] = -1;
-	g_pid[1] = -1;
-	mutex_unlock(&gPVRSRVLock);
-}
-
-struct task_struct *BridgeLockGetOwner(void)
-{
-	return gsOwner;
-}
-
-IMG_BOOL BridgeLockIsLocked(void)
-{
-	return OSLockIsLocked(&gPVRSRVLock);
-}
-
-/* MTK { */
-int * OSGetBridgeLockOwnerID(void)
-{
-	return g_pid;
-}
-/* MTK } */
-#endif
-
-/*************************************************************************/ /*!
-@Function		OSCreateStatisticEntry
-@Description	Create a statistic entry in the specified folder.
-@Input			pszName		   String containing the name for the entry.
-@Input			pvFolder	   Reference from OSCreateStatisticFolder() of the
-							   folder to create the entry in, or NULL for the
-							   root.
-@Input			pfnStatsPrint  Pointer to function that can be used to print the
-							   values of all the statistics.
-@Input			pfnIncMemRefCt Pointer to function that can be used to take a
-							   reference on the memory backing the statistic
-							   entry.
-@Input			pfnDecMemRefCt Pointer to function that can be used to drop a
-							   reference on the memory backing the statistic
-							   entry.
-@Input			pvData		   OS specific reference that can be used by
-							   pfnGetElement.
-@Return			Pointer void reference to the entry created, which can be
-				passed to OSRemoveStatisticEntry() to remove the entry.
-*/ /**************************************************************************/
-void *OSCreateStatisticEntry(IMG_CHAR* pszName, void *pvFolder,
-							 OS_STATS_PRINT_FUNC* pfnStatsPrint,
-							 OS_INC_STATS_MEM_REFCOUNT_FUNC* pfnIncMemRefCt,
-							 OS_DEC_STATS_MEM_REFCOUNT_FUNC* pfnDecMemRefCt,
-							 void *pvData)
-{
-	return (void *)PVRDebugFSCreateStatisticEntry(pszName, (PPVR_DEBUGFS_DIR_DATA)pvFolder, pfnStatsPrint, pfnIncMemRefCt, pfnDecMemRefCt, pvData);
-} /* OSCreateStatisticEntry */
-
-
-/*************************************************************************/ /*!
-@Function		OSRemoveStatisticEntry
-@Description	Removes a statistic entry.
-@Input			pvEntry  Pointer void reference to the entry created by
-						 OSCreateStatisticEntry().
-*/ /**************************************************************************/
-void OSRemoveStatisticEntry(void *pvEntry)
-{
-	PVRDebugFSRemoveStatisticEntry((PPVR_DEBUGFS_DRIVER_STAT)pvEntry);
-} /* OSRemoveStatisticEntry */
-
-#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-void *OSCreateRawStatisticEntry(const IMG_CHAR *pszFileName, void *pvParentDir,
-                                OS_STATS_PRINT_FUNC *pfStatsPrint)
-{
-	return (void *) PVRDebugFSCreateRawStatisticEntry(pszFileName, pvParentDir,
-	                                                  pfStatsPrint);
-}
-
-void OSRemoveRawStatisticEntry(void *pvEntry)
-{
-	PVRDebugFSRemoveRawStatisticEntry(pvEntry);
-}
-#endif
-
-/*************************************************************************/ /*!
-@Function		OSCreateStatisticFolder
-@Description	Create a statistic folder to hold statistic entries.
-@Input			pszName   String containing the name for the folder.
-@Input			pvFolder  Reference from OSCreateStatisticFolder() of the folder
-						  to create the folder in, or NULL for the root.
-@Return			Pointer void reference to the folder created, which can be
-				passed to OSRemoveStatisticFolder() to remove the folder.
-*/ /**************************************************************************/
-void *OSCreateStatisticFolder(IMG_CHAR *pszName, void *pvFolder)
-{
-	PPVR_DEBUGFS_DIR_DATA psNewStatFolder = NULL;
-	int iResult;
-
-	iResult = PVRDebugFSCreateEntryDir(pszName, (PPVR_DEBUGFS_DIR_DATA)pvFolder, &psNewStatFolder);
-	return (iResult == 0) ? (void *)psNewStatFolder : NULL;
-} /* OSCreateStatisticFolder */
-
-
-/*************************************************************************/ /*!
-@Function		OSRemoveStatisticFolder
-@Description	Removes a statistic folder.
-@Input          ppvFolder  Reference from OSCreateStatisticFolder() of the
-                           folder that should be removed.
-                           This needs to be double pointer because it has to
-                           be NULLed right after memory is freed to avoid
-                           possible races and use-after-free situations.
-*/ /**************************************************************************/
-void OSRemoveStatisticFolder(void **ppvFolder)
-{
-	PVRDebugFSRemoveEntryDir((PPVR_DEBUGFS_DIR_DATA *)ppvFolder);
-} /* OSRemoveStatisticFolder */
-
-
 PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
                                          IMG_UINT64 sCpuVAddrBase,
                                          IMG_CPU_PHYADDR sCpuPAHeapBase,
@@ -1737,7 +1511,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	PVRSRV_ERROR eError;
 
-	struct mm_struct  *psMM = current->mm;
+	struct mm_struct *psMM = current->mm;
 	struct vm_area_struct *psVMA = NULL;
 	struct address_space *psMapping = NULL;
 	struct page *psPage = NULL;
@@ -1756,22 +1530,6 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 	 * to be acquired in conjunction with this to disable page swapping.
 	 */
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
-	/*
-	 * X652 6.12: mmap_sem became mmap_lock (5.8), and find_vma() must be
-	 * called with it held (mmap_assert_locked), so it is taken first here.
-	 */
-	mmap_write_lock(psMM);
-
-	/* Find the Virtual Memory Area associated with the user base address */
-	psVMA = find_vma(psMM, (uintptr_t)sCpuVAddrBase);
-	if (NULL == psVMA)
-	{
-		mmap_write_unlock(psMM);
-		eError = PVRSRV_ERROR_PMR_NO_CPU_MAP_FOUND;
-		return eError;
-	}
-#else
 	/* Find the Virtual Memory Area associated with the user base address */
 	psVMA = find_vma(psMM, (uintptr_t)sCpuVAddrBase);
 	if (NULL == psVMA)
@@ -1782,10 +1540,9 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	/* Acquire the memory sem */
 	down_write(&psMM->mmap_sem);
-#endif
 
 	psMapping = psVMA->vm_file->f_mapping;
-	
+
 	/* Set the page offset to the correct value as this is disturbed in MMAP_PMR func */
 	psVMA->vm_pgoff = (psVMA->vm_start >>  PAGE_SHIFT);
 
@@ -1810,11 +1567,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	if ((psVMA->vm_flags & VM_MIXEDMAP) || bIsLMA)
 	{
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0))
-		vm_flags_set(psVMA, VM_MIXEDMAP);	/* X652 6.12: vm_flags is const (mm.h:996) */
-#else
-		psVMA->vm_flags |=  VM_MIXEDMAP;
-#endif
+		psVMA->vm_flags |= VM_MIXEDMAP;
 		bMixedMap = IMG_TRUE;
 	}
 	else
@@ -1836,11 +1589,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
 				{
 					bMixedMap = IMG_TRUE;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0))
-					vm_flags_set(psVMA, VM_MIXEDMAP);
-#else
 					psVMA->vm_flags |= VM_MIXEDMAP;
-#endif
 					break;
 				}
 			}
@@ -1882,16 +1631,22 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 			if (bMixedMap)
 			{
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
-				/* X652 6.12: vm_insert_mixed() became vmf_insert_mixed() (mm.h:3718),
-				 * which returns VM_FAULT_NOPAGE on success */
-				vm_fault_t vmf = vmf_insert_mixed(psVMA, uiCPUVirtAddr, sPFN);
+				vm_fault_t vmf;
 
-				err = (vmf == VM_FAULT_NOPAGE) ? 0 : -EFAULT;
+				vmf = vmf_insert_mixed(psVMA, uiCPUVirtAddr, sPFN);
+				if (vmf & VM_FAULT_ERROR)
+				{
+					err = vm_fault_to_errno(vmf, 0);
+				}
+				else
+				{
+					err = 0;
+				}
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
 				err = vm_insert_mixed(psVMA, uiCPUVirtAddr, sPFN);
 #else
 				err = vm_insert_mixed(psVMA, uiCPUVirtAddr, uiPFN);
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
+#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)) */
 			}
 			else
 			{
@@ -1908,12 +1663,8 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 	}
 
 	eError = PVRSRV_OK;
-	eFailed:
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
-	mmap_write_unlock(psMM);
-#else
+eFailed:
 	up_write(&psMM->mmap_sem);
-#endif
 
 	return eError;
 }
@@ -1949,4 +1700,31 @@ PVRSRV_ERROR OSDebugSignalPID(IMG_UINT32 ui32PID)
 	}
 
 	return PVRSRV_OK;
+}
+
+/*************************************************************************/ /*!
+@Function       OSIsKernelThread
+@Description    This API determines if the current running thread is a kernel
+                thread (i.e. one not associated with any userland process,
+                typically an MISR handler.)
+@Return         IMG_TRUE if it is a kernel thread, otherwise IMG_FALSE.
+*/ /**************************************************************************/
+IMG_BOOL OSIsKernelThread(void)
+{
+	/*
+	 * Kernel threads have a NULL memory descriptor.
+	 *
+	 * See https://www.kernel.org/doc/Documentation/vm/active_mm.txt
+	 */
+	return current->mm == NULL;
+}
+
+void OSDumpVersionInfo(DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
+					   void *pvDumpDebugFile)
+{
+	PVR_DUMPDEBUG_LOG("OS kernel info: %s %s %s %s",
+					utsname()->sysname,
+					utsname()->release,
+					utsname()->version,
+					utsname()->machine);
 }

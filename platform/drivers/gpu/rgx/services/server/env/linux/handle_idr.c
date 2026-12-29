@@ -1,8 +1,8 @@
 /*************************************************************************/ /*!
 @File
-@Title		Resource Handle Manager - IDR Back-end
+@Title          Resource Handle Manager - IDR Back-end
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
-@Description	Provide IDR based resource handle management back-end
+@Description    Provide IDR based resource handle management back-end
 @License        Dual MIT/GPLv2
 
 The contents of this file are subject to the MIT license as set out below.
@@ -99,8 +99,8 @@ static int HandleIterFuncWrapper(int id, void *data, void *iter_data)
  @Return	Error code or PVRSRV_OK
 
 ******************************************************************************/
-static PVRSRV_ERROR AcquireHandle(HANDLE_IMPL_BASE *psBase, 
-				  IMG_HANDLE *phHandle, 
+static PVRSRV_ERROR AcquireHandle(HANDLE_IMPL_BASE *psBase,
+				  IMG_HANDLE *phHandle,
 				  void *pvData)
 {
 	int id;
@@ -138,8 +138,8 @@ static PVRSRV_ERROR AcquireHandle(HANDLE_IMPL_BASE *psBase,
 	{
 		if (result == -ENOSPC)
 		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: Limit of %u handles reached", 
-				 __FUNCTION__, psBase->ui32MaxHandleValue));
+			PVR_DPF((PVR_DBG_ERROR, "%s: Limit of %u handles reached",
+				 __func__, psBase->ui32MaxHandleValue));
 
 			return PVRSRV_ERROR_UNABLE_TO_ADD_HANDLE;
 		}
@@ -170,8 +170,8 @@ static PVRSRV_ERROR AcquireHandle(HANDLE_IMPL_BASE *psBase,
  @Return	PVRSRV_OK or PVRSRV_ERROR
 
 ******************************************************************************/
-static PVRSRV_ERROR ReleaseHandle(HANDLE_IMPL_BASE *psBase, 
-				  IMG_HANDLE hHandle, 
+static PVRSRV_ERROR ReleaseHandle(HANDLE_IMPL_BASE *psBase,
+				  IMG_HANDLE hHandle,
 				  void **ppvData)
 {
 	int id = HANDLE_TO_ID(hHandle);
@@ -179,20 +179,20 @@ static PVRSRV_ERROR ReleaseHandle(HANDLE_IMPL_BASE *psBase,
 
 	PVR_ASSERT(psBase);
 
-	/* Get the data associated with the handle. If we get back NULL then 
+	/* Get the data associated with the handle. If we get back NULL then
 	   it's an invalid handle */
 
 	pvData = idr_find(&psBase->sIdr, id);
-	if (pvData)
+	if (likely(pvData))
 	{
 		idr_remove(&psBase->sIdr, id);
 		psBase->ui32TotalHandCount--;
 	}
 
-	if (pvData == NULL)
+	if (unlikely(pvData == NULL))
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Handle out of range (%u > %u)", 
-			 __FUNCTION__, id, psBase->ui32TotalHandCount));
+		PVR_DPF((PVR_DBG_ERROR, "%s: Handle out of range (%u > %u)",
+			 __func__, id, psBase->ui32TotalHandCount));
 		return PVRSRV_ERROR_HANDLE_INDEX_OUT_OF_RANGE;
 	}
 
@@ -213,15 +213,15 @@ static PVRSRV_ERROR ReleaseHandle(HANDLE_IMPL_BASE *psBase,
 
  @Input		psBase - Pointer to handle base structure
 		hHandle - Handle from which data should be retrieved
-                ppvData - Points to a void data pointer
+		ppvData - Points to a void data pointer
 
  @Output	ppvData - Points to a void data pointer
 
  @Return	Error code or PVRSRV_OK
 
 ******************************************************************************/
-static PVRSRV_ERROR GetHandleData(HANDLE_IMPL_BASE *psBase, 
-				  IMG_HANDLE hHandle, 
+static PVRSRV_ERROR GetHandleData(HANDLE_IMPL_BASE *psBase,
+				  IMG_HANDLE hHandle,
 				  void **ppvData)
 {
 	int id = HANDLE_TO_ID(hHandle);
@@ -231,7 +231,7 @@ static PVRSRV_ERROR GetHandleData(HANDLE_IMPL_BASE *psBase,
 	PVR_ASSERT(ppvData);
 
 	pvData = idr_find(&psBase->sIdr, id);
-	if (pvData)
+	if (likely(pvData))
 	{
 		*ppvData = pvData;
 
@@ -257,8 +257,8 @@ static PVRSRV_ERROR GetHandleData(HANDLE_IMPL_BASE *psBase,
  @Return	Error code or PVRSRV_OK
 
 ******************************************************************************/
-static PVRSRV_ERROR SetHandleData(HANDLE_IMPL_BASE *psBase, 
-				  IMG_HANDLE hHandle, 
+static PVRSRV_ERROR SetHandleData(HANDLE_IMPL_BASE *psBase,
+				  IMG_HANDLE hHandle,
 				  void *pvData)
 {
 	int id = HANDLE_TO_ID(hHandle);
@@ -302,7 +302,7 @@ static PVRSRV_ERROR IterateOverHandles(HANDLE_IMPL_BASE *psBase, PFN_HANDLE_ITER
 
  @Description	Enable purging for a given handle base
 
- @Input 	psBase - pointer to handle base structure
+ @Input		psBase - pointer to handle base structure
 
  @Return	Error code or PVRSRV_OK
 
@@ -322,7 +322,7 @@ static PVRSRV_ERROR EnableHandlePurging(HANDLE_IMPL_BASE *psBase)
 
  @Description	Purge handles for a given handle base
 
- @Input 	psBase - Pointer to handle base structure
+ @Input		psBase - Pointer to handle base structure
 
  @Return	Error code or PVRSRV_OK
 
@@ -342,7 +342,7 @@ static PVRSRV_ERROR PurgeHandles(HANDLE_IMPL_BASE *psBase)
 
  @Description	Create a handle base structure
 
- @Input 	ppsBase - pointer to handle base structure pointer
+ @Input		ppsBase - pointer to handle base structure pointer
 
  @Output	ppsBase - points to handle base structure pointer
 
@@ -358,7 +358,8 @@ static PVRSRV_ERROR CreateHandleBase(HANDLE_IMPL_BASE **ppsBase)
 	psBase = OSAllocZMem(sizeof(*psBase));
 	if (psBase == NULL)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Couldn't allocate generic handle base", __FUNCTION__));
+		PVR_DPF((PVR_DBG_ERROR, "%s: Couldn't allocate generic handle base",
+				 __func__));
 
 		return PVRSRV_ERROR_OUT_OF_MEMORY;
 	}
@@ -380,7 +381,7 @@ static PVRSRV_ERROR CreateHandleBase(HANDLE_IMPL_BASE **ppsBase)
 
  @Description	Destroy a handle base structure
 
- @Input 	psBase - pointer to handle base structure
+ @Input		psBase - pointer to handle base structure
 
  @Return	Error code or PVRSRV_OK
 
@@ -402,7 +403,7 @@ static PVRSRV_ERROR DestroyHandleBase(HANDLE_IMPL_BASE *psBase)
 }
 
 
-static const HANDLE_IMPL_FUNCTAB g_sHandleFuncTab = 
+static const HANDLE_IMPL_FUNCTAB g_sHandleFuncTab =
 {
 	.pfnAcquireHandle = AcquireHandle,
 	.pfnReleaseHandle = ReleaseHandle,
@@ -421,8 +422,8 @@ PVRSRV_ERROR PVRSRVHandleGetFuncTable(HANDLE_IMPL_FUNCTAB const **ppsFuncs)
 
 	if (bAcquired)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Function table already acquired", 
-			 __FUNCTION__));
+		PVR_DPF((PVR_DBG_ERROR, "%s: Function table already acquired",
+			 __func__));
 		return PVRSRV_ERROR_RESOURCE_UNAVAILABLE;
 	}
 

@@ -1,8 +1,8 @@
 /*************************************************************************/ /*!
 @File
-@Title          arm specific OS functions
+@Title          arm64 specific OS functions
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
-@Description    OS functions who's implementation are processor specific
+@Description    Processor specific OS functions
 @License        Dual MIT/GPLv2
 
 The contents of this file are subject to the MIT license as set out below.
@@ -44,30 +44,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/cpumask.h>
 #include <linux/dma-mapping.h>
 #include <asm/cacheflush.h>
+#include <linux/uaccess.h>
 
 #include "pvrsrv_error.h"
 #include "img_types.h"
+#include "img_defs.h"
 #include "osfunc.h"
 #include "pvr_debug.h"
-
-/*
- * X652 6.12: the 4.9 code calls get_dma_ops(dev)->sync_single_* directly. On
- * 6.12 arm64 a device without an IOMMU uses dma-direct and get_dma_ops() returns
- * NULL (include/linux/dma-map-ops.h:82-93), so that would dereference NULL.
- * The arm64 dcache_*_poc helpers are not exported to modules
- * (arch/arm64/mm/cache.S:103-168, no EXPORT_SYMBOL). Use the exported DMA API
- * instead: dma_sync_single_for_{device,cpu} (include/linux/dma-mapping.h:378-390,
- * __dma_sync_single_for_* EXPORT_SYMBOL in kernel/dma/mapping.c:363-392). For a
- * non-coherent dma-direct device this ends in arch_sync_dma_for_device/cpu on
- * dma_to_phys(addr) (kernel/dma/direct.h:56-80): clean for DMA_TO_DEVICE,
- * invalidate for DMA_FROM_DEVICE, the same operations the 4.9 dma ops did.
- * The address passed is the CPU physical address, as in 4.9; that equals the
- * DMA address only while the GPU device has no dma-ranges offset (open question
- * in PORTING.md).
- */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
-#define X652_USE_DMA_SYNC_API 1
-#endif
 
 #if defined(CONFIG_OUTER_CACHE)
   /* If you encounter a 64-bit ARM system with an outer cache, you'll need
@@ -77,103 +60,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 	#error "CONFIG_OUTER_CACHE not supported on arm64."
 #endif
 
-static void per_cpu_cache_flush(void *arg)
+static inline void begin_user_mode_access(void)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,2,0))
-	unsigned long irqflags;
-	signed long Clidr, Csselr, LoC, Assoc, Nway, Nsets, Level, Lsize, Var;
-	static DEFINE_SPINLOCK(spinlock);
-
-	spin_lock_irqsave(&spinlock, irqflags);
-
-	/* Read cache level ID register */
-	asm volatile (
-		"dmb sy\n\t"
-		"mrs %[rc], clidr_el1\n\t"
-		: [rc] "=r" (Clidr));
-
-	/* Exit if there is no cache level of coherency */
-	LoC = (Clidr & (((1UL << 3)-1) << 24)) >> 23;
-	if (! LoC)
-	{
-		goto e0;
-	}
-
-	/*
-		This walks the cache hierarchy until the LLC/LOC cache, at each level skip
-		only instruction caches and determine the attributes at this dcache level.
-	*/
-	for (Level = 0; LoC > Level; Level += 2)
-	{
-		/* Mask off this CtypeN bit, skip if not unified cache or separate
-		   instruction and data caches */
-		Var = (Clidr >> (Level + (Level >> 1))) & ((1UL << 3) - 1);
-		if (Var < 2)
-		{
-			continue;
-		}
-
-		/* Select this dcache level for query */
-		asm volatile (
-			"msr csselr_el1, %[val]\n\t"
-			"isb\n\t"
-			"mrs %[rc], ccsidr_el1\n\t"
-			: [rc] "=r" (Csselr) : [val] "r" (Level));
-
-		/* Look-up this dcache organisation attributes */
-		Nsets = (Csselr >> 13) & ((1UL << 15) - 1);
-		Assoc = (Csselr >> 3) & ((1UL << 10) - 1);
-		Lsize = (Csselr & ((1UL << 3) - 1)) + 4;
-		Nway = 0;
-
-		/* For performance, do these in assembly; foreach dcache level/set,
-		   foreach dcache set/way, construct the "DC CISW" instruction
-		   argument and issue instruction */
-		asm volatile (
-			"mov x6, %[val0]\n\t"
-			"mov x9, %[rc1]\n\t"
-			"clz w9, w6\n\t"
-			"mov %[rc1], x9\n\t"
-			"lsetloop:\n\t"
-			"mov %[rc5], %[val0]\n\t"
-			"swayloop:\n\t"
-			"lsl x6, %[rc5], %[rc1]\n\t"
-			"orr x9, %[val2], x6\n\t"
-			"lsl x6, %[rc3], %[val4]\n\t"
-			"orr x9, x9, x6\n\t"
-			"dc	cisw, x9\n\t"
-			"subs %[rc5], %[rc5], #1\n\t"
-			"b.ge swayloop\n\t"
-			"subs %[rc3], %[rc3], #1\n\t"
-			"b.ge lsetloop\n\t"
-			: [rc1] "+r" (Nway), [rc3] "+r" (Nsets), [rc5] "+r" (Var)
-			: [val0] "r" (Assoc), [val2] "r" (Level), [val4] "r" (Lsize)
-			: "x6", "x9", "cc");
-	}
-
-e0:
-	/* Re-select L0 d-cache as active level, issue barrier before exit */
-	Var = 0;
-	asm volatile (
-		"msr csselr_el1, %[val]\n\t"
-		"dsb sy\n\t"
-		"isb\n\t"
-		: : [val] "r" (Var));
-
-	spin_unlock_irqrestore(&spinlock, irqflags);
-#else
-	/* Use MTK internal cahce flush */
-	/* flush_cache_all(); */
-	__inner_flush_dcache_all();
+#if defined(CONFIG_ARM64) && defined(CONFIG_ARM64_SW_TTBR0_PAN)
+	uaccess_enable();
 #endif
-	PVR_UNREFERENCED_PARAMETER(arg);
+}
+
+static inline void end_user_mode_access(void)
+{
+#if defined(CONFIG_ARM64) && defined(CONFIG_ARM64_SW_TTBR0_PAN)
+	uaccess_disable();
+#endif
 }
 
 static inline void FlushRange(void *pvRangeAddrStart,
 							  void *pvRangeAddrEnd,
 							  PVRSRV_CACHE_OP eCacheOp)
 {
-	IMG_UINT32 ui32CacheLineSize = OSCPUCacheAttributeSize(PVR_DCACHE_LINE_SIZE);
+	IMG_UINT32 ui32CacheLineSize = OSCPUCacheAttributeSize(OS_CPU_CACHE_ATTRIBUTE_LINE_SIZE);
 	IMG_BYTE *pbStart = pvRangeAddrStart;
 	IMG_BYTE *pbEnd = pvRangeAddrEnd;
 	IMG_BYTE *pbBase;
@@ -186,6 +91,9 @@ static inline void FlushRange(void *pvRangeAddrStart,
 	  instruction directly without going via the Linux kernel DMA framework as
 	  this is sufficient to maintain the CPU d-caches on arm64.
 	 */
+
+	begin_user_mode_access();
+
 	pbEnd = (IMG_BYTE *) PVR_ALIGN((uintptr_t)pbEnd, (uintptr_t)ui32CacheLineSize);
 	for (pbBase = pbStart; pbBase < pbEnd; pbBase += ui32CacheLineSize)
 	{
@@ -206,37 +114,12 @@ static inline void FlushRange(void *pvRangeAddrStart,
 			default:
 				PVR_DPF((PVR_DBG_ERROR,
 						"%s: Cache maintenance operation type %d is invalid",
-						__FUNCTION__, eCacheOp));
+						__func__, eCacheOp));
 				break;
 		}
 	}
-}
 
-PVRSRV_ERROR OSCPUOperation(PVRSRV_CACHE_OP uiCacheOp)
-{
-	PVRSRV_ERROR eError = PVRSRV_OK;
-
-	switch(uiCacheOp)
-	{
-		case PVRSRV_CACHE_OP_CLEAN:
-		case PVRSRV_CACHE_OP_FLUSH:
-		case PVRSRV_CACHE_OP_INVALIDATE:
-			on_each_cpu(per_cpu_cache_flush, NULL, 1);
-			break;
-
-		case PVRSRV_CACHE_OP_NONE:
-			break;
-
-		default:
-			PVR_DPF((PVR_DBG_ERROR,
-					"%s: Global cache operation type %d is invalid",
-					__FUNCTION__, uiCacheOp));
-			eError = PVRSRV_ERROR_INVALID_PARAMS;
-			PVR_ASSERT(0);
-			break;
-	}
-
-	return eError;
+	end_user_mode_access();
 }
 
 void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
@@ -246,9 +129,6 @@ void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 							IMG_CPU_PHYADDR sCPUPhysEnd)
 {
 	struct device *dev;
-#if !defined(X652_USE_DMA_SYNC_API)
-	const struct dma_map_ops *dma_ops;
-#endif
 
 	if (pvVirtStart)
 	{
@@ -258,14 +138,33 @@ void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 
 	dev = psDevNode->psDevConfig->pvOSDevice;
 
-#if defined(X652_USE_DMA_SYNC_API)
-	dma_sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
-	dma_sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
-#else
-	dma_ops = get_dma_ops(dev);
-	dma_ops->sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
-	dma_ops->sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
+	if (dev)
+	{
+		dma_sync_single_for_device(dev, sCPUPhysStart.uiAddr,
+								   sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr,
+								   DMA_TO_DEVICE);
+		dma_sync_single_for_cpu(dev, sCPUPhysStart.uiAddr,
+								sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr,
+								DMA_FROM_DEVICE);
+	}
+	else
+	{
+		/*
+		 * Allocations done prior to obtaining device pointer may
+		 * affect in cache operations being scheduled.
+		 *
+		 * Ignore operations with null device pointer.
+		 * This prevents crashes on newer kernels that don't return dummy ops
+		 * when null pointer is passed to get_dma_ops.
+		 *
+		 */
+
+		/* Don't spam on nohw */
+#if !defined(NO_HARDWARE)
+		PVR_DPF((PVR_DBG_WARNING, "Cache operation cannot be completed!"));
 #endif
+	}
+
 }
 
 void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
@@ -275,9 +174,6 @@ void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 							IMG_CPU_PHYADDR sCPUPhysEnd)
 {
 	struct device *dev;
-#if !defined(X652_USE_DMA_SYNC_API)
-	const struct dma_map_ops *dma_ops;
-#endif
 
 	if (pvVirtStart)
 	{
@@ -287,12 +183,31 @@ void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 
 	dev = psDevNode->psDevConfig->pvOSDevice;
 
-#if defined(X652_USE_DMA_SYNC_API)
-	dma_sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
-#else
-	dma_ops = get_dma_ops(psDevNode->psDevConfig->pvOSDevice);
-	dma_ops->sync_single_for_device(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_TO_DEVICE);
+	if (dev)
+	{
+		dma_sync_single_for_device(dev, sCPUPhysStart.uiAddr,
+								   sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr,
+								   DMA_TO_DEVICE);
+	}
+	else
+	{
+		/*
+		 * Allocations done prior to obtaining device pointer may
+		 * affect in cache operations being scheduled.
+		 *
+		 * Ignore operations with null device pointer.
+		 * This prevents crashes on newer kernels that don't return dummy ops
+		 * when null pointer is passed to get_dma_ops.
+		 *
+		 */
+
+
+		/* Don't spam on nohw */
+#if !defined(NO_HARDWARE)
+		PVR_DPF((PVR_DBG_WARNING, "Cache operation cannot be completed!"));
 #endif
+	}
+
 }
 
 void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
@@ -302,9 +217,6 @@ void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 								 IMG_CPU_PHYADDR sCPUPhysEnd)
 {
 	struct device *dev;
-#if !defined(X652_USE_DMA_SYNC_API)
-	const struct dma_map_ops *dma_ops;
-#endif
 
 	if (pvVirtStart)
 	{
@@ -314,20 +226,63 @@ void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 
 	dev = psDevNode->psDevConfig->pvOSDevice;
 
-#if defined(X652_USE_DMA_SYNC_API)
-	dma_sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
-#else
-	dma_ops = get_dma_ops(psDevNode->psDevConfig->pvOSDevice);
-	dma_ops->sync_single_for_cpu(dev, sCPUPhysStart.uiAddr, sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr, DMA_FROM_DEVICE);
+	if (dev)
+	{
+		dma_sync_single_for_cpu(dev, sCPUPhysStart.uiAddr,
+								sCPUPhysEnd.uiAddr - sCPUPhysStart.uiAddr,
+								DMA_FROM_DEVICE);
+	}
+	else
+	{
+		/*
+		 * Allocations done prior to obtaining device pointer may
+		 * affect in cache operations being scheduled.
+		 *
+		 * Ignore operations with null device pointer.
+		 * This prevents crashes on newer kernels that don't return dummy ops
+		 * when null pointer is passed to get_dma_ops.
+		 *
+		 */
+
+		/* Don't spam on nohw */
+#if !defined(NO_HARDWARE)
+		PVR_DPF((PVR_DBG_WARNING, "Cache operation cannot be completed!"));
 #endif
+	}
 }
 
-PVRSRV_CACHE_OP_ADDR_TYPE OSCPUCacheOpAddressType(void)
+
+OS_CACHE_OP_ADDR_TYPE OSCPUCacheOpAddressType(void)
 {
-	return PVRSRV_CACHE_OP_ADDR_TYPE_PHYSICAL;
+	return OS_CACHE_OP_ADDR_TYPE_PHYSICAL;
 }
 
 void OSUserModeAccessToPerfCountersEn(void)
 {
-	/* FIXME: implement similarly to __arm__ */
+}
+
+IMG_BOOL OSIsWriteCombineUnalignedSafe(void)
+{
+	/*
+	 * Under ARM64 there is the concept of 'device' [0] and 'normal' [1] memory.
+	 * Unaligned access on device memory is explicitly disallowed [2]:
+	 *
+	 * 'Further, unaligned accesses are only allowed to regions marked as Normal
+	 *  memory type.
+	 *  ...
+	 *  Attempts to perform unaligned accesses when not allowed will cause an
+	 *  alignment fault (data abort).'
+	 *
+	 * Write-combine on ARM64 can be implemented as either normal non-cached
+	 * memory (NORMAL_NC) or as device memory with gathering enabled
+	 * (DEVICE_GRE.) Kernel 3.13 changed this from the latter to the former.
+	 *
+	 * [0]:http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.den0024a/CHDBDIDF.html
+	 * [1]:http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.den0024a/ch13s01s01.html
+	 * [2]:http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.faqs/ka15414.html
+	 */
+
+	pgprot_t pgprot = pgprot_writecombine(PAGE_KERNEL);
+
+	return (pgprot_val(pgprot) & PTE_ATTRINDX_MASK) == PTE_ATTRINDX(MT_NORMAL_NC);
 }

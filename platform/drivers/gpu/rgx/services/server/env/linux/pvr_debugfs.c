@@ -1,6 +1,6 @@
 /*************************************************************************/ /*!
 @File
-@Title          Functions for creating debugfs directories and entries.
+@Title          DebugFS implementation of Debug Info interface.
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
 @License        Dual MIT/GPLv2
 
@@ -38,1143 +38,578 @@ PURPOSE AND NONINFRINGEMENT; AND (B) IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+@Description    Implements osdi_impl.h API to provide access to driver's
+                debug data via DebugFS.
+
+                Note about locking in DebugFS module.
+
+                Access to DebugFS is protected against the race where any
+                file could be removed while being accessed or accessed while
+                being removed. Any calls to debugfs_remove() will block
+                until all operations are finished.
+
+                See implementation of proxy file operations (FULL_PROXY_FUNC)
+                and implementation of debugfs_file_[get|put]() in
+                fs/debugfs/file.c in Linux kernel sources for more details.
+
+                Not about locking for sequential files.
+
+                The seq_file objects have a mutex that protects access
+                to all of the file operations hence all of the sequential
+                *read* operations are protected.
 */ /**************************************************************************/
 
 #include <linux/module.h>
-#include <linux/slab.h>
+#include <linux/debugfs.h>
+#include <linux/seq_file.h>
 
+#include "img_types.h"
+#include "img_defs.h"
 #include "pvr_debug.h"
 #include "pvr_debugfs.h"
+#include "osfunc.h"
 #include "allocmem.h"
+#include "pvr_bridge_k.h"
+#include "pvr_uaccess.h"
+#include "osdi_impl.h"
 
-#define PVR_DEBUGFS_DIR_NAME PVR_DRM_NAME
+#define _DRIVER_THREAD_ENTER() \
+	do { \
+		PVRSRV_ERROR eLocalError = PVRSRVDriverThreadEnter(); \
+		if (eLocalError != PVRSRV_OK) \
+		{ \
+			PVR_DPF((PVR_DBG_ERROR, "%s: PVRSRVDriverThreadEnter failed: %s", \
+				__func__, PVRSRVGetErrorString(eLocalError))); \
+			return OSPVRSRVToNativeError(eLocalError); \
+		} \
+	} while (0)
 
-/* Define to set the PVR_DPF debug output level for pvr_debugfs.
- * Normally, leave this set to PVR_DBGDRIV_MESSAGE, but when debugging
- * you can temporarily change this to PVR_DBG_ERROR.
- */
-#if defined(PVRSRV_NEED_PVR_DPF)
-#define PVR_DEBUGFS_PVR_DPF_LEVEL      PVR_DBGDRIV_MESSAGE
+#define _DRIVER_THREAD_EXIT() \
+	PVRSRVDriverThreadExit()
+
+#define PVR_DEBUGFS_PVR_DPF_LEVEL PVR_DBG_ERROR
+
+typedef struct DFS_DIR
+{
+	struct dentry *psDirEntry;
+	struct DFS_DIR *psParentDir;
+} DFS_DIR;
+
+typedef struct DFS_ENTRY
+{
+	OSDI_IMPL_ENTRY sImplEntry;
+	DI_ITERATOR_CB sIterCb;
+} DFS_ENTRY;
+
+typedef struct DFS_FILE
+{
+	struct dentry *psFileEntry;
+	struct DFS_DIR *psParentDir;
+	const struct seq_operations *psSeqOps;
+	struct DFS_ENTRY sEntry;
+	DI_ENTRY_TYPE eType;
+} DFS_FILE;
+
+/* ----- native callbacks interface ----------------------------------------- */
+
+static void _VPrintf(void *pvNativeHandle, const IMG_CHAR *pszFmt,
+                     va_list pArgs)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0)
+	seq_vprintf(pvNativeHandle, pszFmt, pArgs);
 #else
-#define PVR_DEBUGFS_PVR_DPF_LEVEL      0
+	IMG_CHAR szBuffer[PVR_MAX_DEBUG_MESSAGE_LEN];
+
+	vsnprintf(szBuffer, PVR_MAX_DEBUG_MESSAGE_LEN, pszFmt, pArgs);
+	seq_printf(pvNativeHandle, "%s", szBuffer);
 #endif
+}
 
-static struct dentry *gpsPVRDebugFSEntryDir;
-
-/* Lock used when adjusting refCounts and deleting entries */
-static struct mutex gDebugFSLock;
-
-/*************************************************************************/ /*!
- Statistic entry read functions
-*/ /**************************************************************************/
-
-#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-typedef struct _PVR_DEBUGFS_RAW_DRIVER_STAT_
+static void _Puts(void *pvNativeHandle, const IMG_CHAR *pszStr)
 {
-	OS_STATS_PRINT_FUNC *pfStatsPrint;
-	PPVR_DEBUGFS_ENTRY_DATA pvDebugFsEntry;
-} PVR_DEBUGFS_RAW_DRIVER_STAT;
+	seq_puts(pvNativeHandle, pszStr);
+}
+
+static IMG_BOOL _HasOverflowed(void *pvNativeHandle)
+{
+	struct seq_file *psSeqFile = pvNativeHandle;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)
+	return seq_has_overflowed(psSeqFile);
+#else
+	return psSeqFile->count == psSeqFile->size;
 #endif
-
-typedef struct _PVR_DEBUGFS_DRIVER_STAT_
-{
-	void				 *pvData;
-	OS_STATS_PRINT_FUNC  *pfnStatsPrint;
-	PVRSRV_INC_STAT_MEM_REFCOUNT_FUNC	*pfnIncStatMemRefCount;
-	PVRSRV_DEC_STAT_MEM_REFCOUNT_FUNC	*pfnDecStatMemRefCount;
-	IMG_UINT32				ui32RefCount;
-	PPVR_DEBUGFS_ENTRY_DATA	pvDebugFSEntry;
-} PVR_DEBUGFS_DRIVER_STAT;
-
-typedef struct _PVR_DEBUGFS_DIR_DATA_
-{
-	struct dentry *psDir;
-	PPVR_DEBUGFS_DIR_DATA psParentDir;
-	IMG_UINT32	ui32RefCount;
-} PVR_DEBUGFS_DIR_DATA;
-
-typedef struct _PVR_DEBUGFS_ENTRY_DATA_
-{
-	struct dentry *psEntry;
-	PVR_DEBUGFS_DIR_DATA *psParentDir;
-	IMG_UINT32	ui32RefCount;
-	PVR_DEBUGFS_DRIVER_STAT *psStatData;
-} PVR_DEBUGFS_ENTRY_DATA;
-
-typedef struct _PVR_DEBUGFS_BLOB_ENTRY_DATA_
-{
-	struct dentry *psEntry;
-	PVR_DEBUGFS_DIR_DATA *psParentDir;
-	struct debugfs_blob_wrapper blob;
-} PVR_DEBUGFS_BLOB_ENTRY_DATA;
-
-typedef struct _PVR_DEBUGFS_PRIV_DATA_
-{
-	const struct seq_operations *psReadOps;
-	PVRSRV_ENTRY_WRITE_FUNC	*pfnWrite;
-	void			*pvData;
-	PVRSRV_INC_FSENTRY_PVDATA_REFCNT_FN *pfIncPvDataRefCnt;
-	PVRSRV_DEC_FSENTRY_PVDATA_REFCNT_FN *pfDecPvDataRefCnt;
-	IMG_BOOL		bValid;
-	PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry;
-} PVR_DEBUGFS_PRIV_DATA;
-
-static IMG_BOOL _RefDirEntry(PVR_DEBUGFS_DIR_DATA *psDirEntry);
-static void _UnrefAndMaybeDestroyDirEntry(PVR_DEBUGFS_DIR_DATA **ppsDirEntry);
-static IMG_BOOL _RefDebugFSEntryNoLock(PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry);
-static void _UnrefAndMaybeDestroyDebugFSEntry(PVR_DEBUGFS_ENTRY_DATA **ppsDebugFSEntry);
-static IMG_BOOL _RefStatEntry(PVR_DEBUGFS_DRIVER_STAT *psStatEntry);
-static IMG_BOOL _UnrefAndMaybeDestroyStatEntry(PVR_DEBUGFS_DRIVER_STAT *psStatEntry);
-
-static void _StatsSeqPrintf(void *pvFile, const IMG_CHAR *pszFormat, ...)
-{
-	IMG_CHAR  szBuffer[PVR_MAX_DEBUG_MESSAGE_LEN];
-	va_list  ArgList;
-
-	va_start(ArgList, pszFormat);
-	vsnprintf(szBuffer, PVR_MAX_DEBUG_MESSAGE_LEN, pszFormat, ArgList);
-	seq_printf((struct seq_file *)pvFile, "%s", szBuffer);
-	va_end(ArgList);
 }
 
-static void *_DebugFSStatisticSeqStart(struct seq_file *psSeqFile, loff_t *puiPosition)
-{
-	PVR_DEBUGFS_DRIVER_STAT *psStatData = (PVR_DEBUGFS_DRIVER_STAT *)psSeqFile->private;
-
-	if (psStatData)
-	{
-		/* take reference on psStatData (for duration of stat iteration) */
-		if (!_RefStatEntry(psStatData))
-		{
-			PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called for '%s' but failed"
-			        " to take ref on stat entry, returning -EIO(%d)", __func__,
-			        psStatData->pvDebugFSEntry->psEntry->d_iname, -EIO));
-			return NULL;
-		}
-
-		if (*puiPosition == 0)
-		{
-			return psStatData;
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is NULL", __FUNCTION__));
-	}
-
-	return NULL;
-}
-
-static void _DebugFSStatisticSeqStop(struct seq_file *psSeqFile, void *pvData)
-{
-	PVR_DEBUGFS_DRIVER_STAT *psStatData = (PVR_DEBUGFS_DRIVER_STAT *)psSeqFile->private;
-	PVR_UNREFERENCED_PARAMETER(pvData);
-
-	if (psStatData)
-	{
-		/* drop ref taken on stat memory, and if it is now zero, be sure we don't try to read it again */
-		if (psStatData->ui32RefCount > 0)
-		{
-			/* drop reference on psStatData (held for duration of stat iteration) */
-			_UnrefAndMaybeDestroyStatEntry((void*)psStatData);
-		}
-		else
-		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: PVR_DEBUGFS_DRIVER_STAT has zero refcount",
-											__func__));
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is NULL", __FUNCTION__));
-	}
-}
-
-static void *_DebugFSStatisticSeqNext(struct seq_file *psSeqFile,
-				      void *pvData,
-				      loff_t *puiPosition)
-{
-	PVR_DEBUGFS_DRIVER_STAT *psStatData = (PVR_DEBUGFS_DRIVER_STAT *)psSeqFile->private;
-	PVR_UNREFERENCED_PARAMETER(pvData);
-
-	if (psStatData)
-	{
-		if (psStatData->pvData)
-		{
-			if (puiPosition)
-			{
-				(*puiPosition)++;
-			}
-			else
-			{
-				PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called with puiPosition NULL", __FUNCTION__));
-			}
-		}
-		else
-		{
-			/* psStatData->pvData is NULL */
-			/* NB This is valid if the stat has no structure associated with it (eg. driver_stats, which prints totals stored in a number of global vars) */
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is NULL", __FUNCTION__));
-	}
-
-	return NULL;
-}
-
-static int _DebugFSStatisticSeqShow(struct seq_file *psSeqFile, void *pvData)
-{
-	PVR_DEBUGFS_DRIVER_STAT *psStatData = (PVR_DEBUGFS_DRIVER_STAT *)pvData;
-
-	if (psStatData != NULL)
-	{
-		psStatData->pfnStatsPrint((void*)psSeqFile, psStatData->pvData, _StatsSeqPrintf);
-		return 0;
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is NULL, returning -ENODATA(%d)", __FUNCTION__, -ENODATA));
-	}
-
-	return -ENODATA;
-}
-
-static struct seq_operations gsDebugFSStatisticReadOps =
-{
-	.start = _DebugFSStatisticSeqStart,
-	.stop  = _DebugFSStatisticSeqStop,
-	.next  = _DebugFSStatisticSeqNext,
-	.show  = _DebugFSStatisticSeqShow,
+static OSDI_IMPL_ENTRY_CB _g_sEntryCallbacks = {
+	.pfnVPrintf = _VPrintf,
+	.pfnPuts = _Puts,
+	.pfnHasOverflowed = _HasOverflowed,
 };
 
+/* ----- sequential file operations ----------------------------------------- */
 
-/*************************************************************************/ /*!
- Common internal API
-*/ /**************************************************************************/
-
-static int _DebugFSFileOpen(struct inode *psINode, struct file *psFile)
+static void *_Start(struct seq_file *psSeqFile, loff_t *puiPos)
 {
-	PVR_DEBUGFS_PRIV_DATA *psPrivData;
-	int iResult = -EIO;
-	IMG_BOOL bRefRet;
-	PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry;
+	DFS_ENTRY *psEntry = psSeqFile->private;
 
-	mutex_lock(&gDebugFSLock);
+	void *pvRet = psEntry->sIterCb.pfnStart(&psEntry->sImplEntry, puiPos);
 
-	PVR_ASSERT(psINode);
-	psPrivData = (PVR_DEBUGFS_PRIV_DATA *)psINode->i_private;
-
-	if (psPrivData)
+	if (pvRet == DI_START_TOKEN)
 	{
-		/* Check that psPrivData is still valid to use */
-		if (psPrivData->bValid)
-		{
-			psDebugFSEntry = psPrivData->psDebugFSEntry;
+		return SEQ_START_TOKEN;
+	}
 
-			/* Take ref on stat entry before opening seq file - this ref will be dropped if we
-			 * fail to open the seq file or when we close it
-			 */
-			if (psDebugFSEntry)
-			{
-				bRefRet = _RefDebugFSEntryNoLock(psDebugFSEntry);
-				mutex_unlock(&gDebugFSLock);
-				if (psPrivData->pfIncPvDataRefCnt)
-				{
-					psPrivData->pfIncPvDataRefCnt(psPrivData->pvData);
-				}
-				if (bRefRet)
-				{
-					iResult = seq_open(psFile, psPrivData->psReadOps);
-					if (iResult == 0)
-					{
-						struct seq_file *psSeqFile = psFile->private_data;
+	return pvRet;
+}
 
-						psSeqFile->private = psPrivData->pvData;
-					}
-					else
-					{
-						if (psPrivData->pfDecPvDataRefCnt)
-						{
-							psPrivData->pfDecPvDataRefCnt(psPrivData->pvData);
-						}
-						/* Drop ref if we failed to open seq file */
-						_UnrefAndMaybeDestroyDebugFSEntry(&psPrivData->psDebugFSEntry);
-						PVR_DPF((PVR_DBG_ERROR, "%s: Failed to seq_open psFile, returning %d", __FUNCTION__, iResult));
-					}
-				}
-			}
-			else
-			{
-				mutex_unlock(&gDebugFSLock);
-			}
-		}
-		else
-		{
-			mutex_unlock(&gDebugFSLock);
-		}
+static void _Stop(struct seq_file *psSeqFile, void *pvPriv)
+{
+	DFS_ENTRY *psEntry = psSeqFile->private;
+
+	psEntry->sIterCb.pfnStop(&psEntry->sImplEntry, pvPriv);
+}
+
+static void *_Next(struct seq_file *psSeqFile, void *pvPriv, loff_t *puiPos)
+{
+	DFS_ENTRY *psEntry = psSeqFile->private;
+
+	return psEntry->sIterCb.pfnNext(&psEntry->sImplEntry, pvPriv, puiPos);
+}
+
+static int _Show(struct seq_file *psSeqFile, void *pvPriv)
+{
+	DFS_ENTRY *psEntry = psSeqFile->private;
+
+	if (pvPriv == SEQ_START_TOKEN)
+	{
+		pvPriv = DI_START_TOKEN;
+	}
+
+	return psEntry->sIterCb.pfnShow(&psEntry->sImplEntry, pvPriv);
+}
+
+static struct seq_operations _g_sSeqOps = {
+	.start = _Start,
+	.stop = _Stop,
+	.next = _Next,
+	.show = _Show
+};
+
+/* ----- file operations ---------------------------------------------------- */
+
+static int _Open(struct inode *psINode, struct file *psFile)
+{
+	DFS_FILE *psDFSFile;
+	int iRes;
+
+	PVR_LOG_RETURN_IF_FALSE(psINode != NULL && psINode->i_private != NULL,
+	                        "psDFSFile is NULL", -EIO);
+
+	_DRIVER_THREAD_ENTER();
+
+	psDFSFile = psINode->i_private;
+
+	if (psDFSFile->sEntry.sIterCb.pfnStart != NULL)
+	{
+		iRes = seq_open(psFile, psDFSFile->psSeqOps);
 	}
 	else
 	{
-		mutex_unlock(&gDebugFSLock);
+		/* private data is NULL as it's going to be set below */
+		iRes = single_open(psFile, _Show, NULL);
 	}
 
-	return iResult;
+	if (iRes == 0)
+	{
+		struct seq_file *psSeqFile = psFile->private_data;
+
+		DFS_ENTRY *psEntry = OSAllocMem(sizeof(*psEntry));
+		if (psEntry == NULL)
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: OSAllocMem() failed", __func__));
+			iRes = -ENOMEM;
+			goto return_;
+		}
+
+		*psEntry = psDFSFile->sEntry;
+		psSeqFile->private = psEntry;
+		psEntry->sImplEntry.pvNative = psSeqFile;
+	}
+	else
+	{
+		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to seq_open psFile, returning %d",
+		        __func__, iRes));
+	}
+
+return_:
+	_DRIVER_THREAD_EXIT();
+
+	return iRes;
 }
 
-static int _DebugFSFileClose(struct inode *psINode, struct file *psFile)
+static int _Close(struct inode *psINode, struct file *psFile)
 {
-	int iResult;
-	PVR_DEBUGFS_PRIV_DATA *psPrivData = (PVR_DEBUGFS_PRIV_DATA *)psINode->i_private;
-	PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry = NULL;
+	DFS_FILE *psDFSFile = psINode->i_private;
+	DFS_ENTRY *psEntry;
+	int iRes;
 
-	if (psPrivData)
+	PVR_LOG_RETURN_IF_FALSE(psDFSFile != NULL, "psDFSFile is NULL",
+	                        -EIO);
+
+	_DRIVER_THREAD_ENTER();
+
+	/* save pointer to DFS_ENTRY */
+	psEntry = ((struct seq_file *) psFile->private_data)->private;
+
+	if (psDFSFile->sEntry.sIterCb.pfnStart != NULL)
 	{
-		psDebugFSEntry = psPrivData->psDebugFSEntry;
+		iRes = seq_release(psINode, psFile);
 	}
-	iResult = seq_release(psINode, psFile);
-	if (psDebugFSEntry)
+	else
 	{
-		_UnrefAndMaybeDestroyDebugFSEntry(&psPrivData->psDebugFSEntry);
+		iRes = single_release(psINode, psFile);
 	}
-	if (psPrivData && psPrivData->pfDecPvDataRefCnt)
+
+	/* free DFS_ENTRY allocated in _Open */
+	OSFreeMem(psEntry);
+
+	/* Sanity check as seq_release (and single_release which calls it)
+	 * never fail */
+	if (iRes != 0)
 	{
-		psPrivData->pfDecPvDataRefCnt(psPrivData->pvData);
+		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to release psFile, returning %d",
+		        __func__, iRes));
 	}
-	return iResult;
+
+	_DRIVER_THREAD_EXIT();
+
+	return iRes;
 }
 
-static ssize_t _DebugFSFileWrite(struct file *psFile,
-				 const char __user *pszBuffer,
-				 size_t uiCount,
-				 loff_t *puiPosition)
+static ssize_t _Read(struct file *psFile, char __user *pcBuffer,
+                     size_t uiCount, loff_t *puiPos)
+{
+	DFS_FILE *psDFSFile = psFile->f_path.dentry->d_inode->i_private;
+	ssize_t iRes = -1;
+
+	_DRIVER_THREAD_ENTER();
+
+	if (psDFSFile->eType == DI_ENTRY_TYPE_GENERIC)
+	{
+		iRes = seq_read(psFile, pcBuffer, uiCount, puiPos);
+		if (iRes < 0)
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: failed to read from file, pfnRead() "
+			        "returned %zd", __func__, iRes));
+			goto return_;
+		}
+	}
+	else if (psDFSFile->eType == DI_ENTRY_TYPE_RANDOM_ACCESS)
+	{
+		DFS_ENTRY *psEntry = &psDFSFile->sEntry;
+		IMG_UINT64 ui64Count = uiCount, ui64Pos;
+
+		IMG_CHAR *pcLocalBuffer = OSAllocMem(uiCount);
+		PVR_GOTO_IF_FALSE(pcLocalBuffer != NULL, return_);
+
+		iRes = psEntry->sIterCb.pfnRead(pcLocalBuffer, ui64Count, &ui64Pos,
+		                                psEntry->sImplEntry.pvPrivData);
+		if (iRes < 0)
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: failed to read from file, pfnRead() "
+			        "returned %zd", __func__, iRes));
+			OSFreeMem(pcLocalBuffer);
+			goto return_;
+		}
+
+		if (pvr_copy_to_user(pcBuffer, pcLocalBuffer, iRes) != 0)
+		{
+			iRes = -1;
+		}
+
+		OSFreeMem(pcLocalBuffer);
+
+		*puiPos = ui64Pos;
+	}
+
+return_:
+	_DRIVER_THREAD_EXIT();
+
+	return iRes;
+}
+
+static loff_t _LSeek(struct file *psFile, loff_t iOffset, int iOrigin)
+{
+	DFS_FILE *psDFSFile = psFile->f_path.dentry->d_inode->i_private;
+	loff_t iRes = -1;
+
+	_DRIVER_THREAD_ENTER();
+
+	if (psDFSFile->eType == DI_ENTRY_TYPE_GENERIC)
+	{
+		iRes = seq_lseek(psFile, iOffset, iOrigin);
+		if (iRes < 0)
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: failed to set file position to offset "
+			        "%lld, pfnSeek() returned %lld", __func__,
+			        iOffset, iRes));
+			goto return_;
+		}
+	}
+	else if (psDFSFile->eType == DI_ENTRY_TYPE_RANDOM_ACCESS)
+	{
+		DFS_ENTRY *psEntry = &psDFSFile->sEntry;
+		IMG_UINT64 ui64Pos;
+
+		switch (iOrigin)
+		{
+			case SEEK_SET:
+				ui64Pos = psFile->f_pos + iOffset;
+				break;
+			case SEEK_CUR:
+				ui64Pos = iOffset;
+				break;
+			case SEEK_END:
+				/* not supported as we don't know the file size here */
+				/* fall through */
+			default:
+				return -1;
+		}
+
+		/* only pass the absolute position to the callback, it's up to the
+		 * implementer to determine if the position is valid */
+
+		iRes = psEntry->sIterCb.pfnSeek(ui64Pos,
+		                                psEntry->sImplEntry.pvPrivData);
+		if (iRes < 0)
+		{
+			PVR_DPF((PVR_DBG_ERROR, "%s: failed to set file position to offset "
+			        "%lld, pfnSeek() returned %lld", __func__,
+			        iOffset, iRes));
+			goto return_;
+		}
+
+		psFile->f_pos = ui64Pos;
+	}
+
+return_:
+	_DRIVER_THREAD_EXIT();
+
+	return iRes;
+}
+
+static ssize_t _Write(struct file *psFile, const char __user *pszBuffer,
+                      size_t uiCount, loff_t *puiPos)
 {
 	struct inode *psINode = psFile->f_path.dentry->d_inode;
-	PVR_DEBUGFS_PRIV_DATA *psPrivData = (PVR_DEBUGFS_PRIV_DATA *)psINode->i_private;
+	DFS_FILE *psDFSFile = psINode->i_private;
+	DI_ITERATOR_CB *psIter = &psDFSFile->sEntry.sIterCb;
+	IMG_CHAR *pcLocalBuffer;
+	IMG_UINT64 ui64Count;
+	IMG_INT64 i64Res = -EIO;
+	IMG_UINT64 ui64Pos = *puiPos;
 
-	if (psPrivData->pfnWrite == NULL)
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called for file '%s', which does not have pfnWrite defined, returning -EIO(%d)", __FUNCTION__, psFile->f_path.dentry->d_iname, -EIO));
-		return -EIO;
-	}
+	PVR_LOG_RETURN_IF_FALSE(psDFSFile != NULL, "psDFSFile is NULL",
+	                        -EIO);
+	PVR_LOG_RETURN_IF_FALSE(psIter->pfnWrite != NULL, "pfnWrite is NULL",
+	                        -EIO);
 
-	return psPrivData->pfnWrite(pszBuffer, uiCount, puiPosition, psPrivData->pvData);
+	/* Make sure we allocate the smallest amount of needed memory*/
+	ui64Count = psIter->ui32WriteLenMax;
+	PVR_LOG_RETURN_IF_FALSE(uiCount <= ui64Count, "uiCount too long", -EIO);
+	ui64Count = MIN(uiCount + 1, ui64Count);
+
+	_DRIVER_THREAD_ENTER();
+
+	/* allocate buffer with one additional byte for NUL character */
+	pcLocalBuffer = OSAllocMem(ui64Count);
+	PVR_LOG_GOTO_IF_FALSE(pcLocalBuffer != NULL, "OSAllocMem() failed",
+	                      return_);
+
+	i64Res = pvr_copy_from_user(pcLocalBuffer, pszBuffer, ui64Count);
+	PVR_LOG_GOTO_IF_FALSE(i64Res == 0, "pvr_copy_from_user() failed",
+	                      free_local_buffer_);
+
+	/* ensure that the framework user gets a NUL terminated buffer */
+	pcLocalBuffer[ui64Count - 1] = '\0';
+
+	i64Res = psIter->pfnWrite(pcLocalBuffer, ui64Count, &ui64Pos,
+	                          psDFSFile->sEntry.sImplEntry.pvPrivData);
+	PVR_LOG_GOTO_IF_FALSE(i64Res >= 0, "pfnWrite failed", free_local_buffer_);
+
+	*puiPos = ui64Pos;
+
+free_local_buffer_:
+	OSFreeMem(pcLocalBuffer);
+
+return_:
+	_DRIVER_THREAD_EXIT();
+
+	return i64Res;
 }
 
-static const struct file_operations gsPVRDebugFSFileOps =
-{
+static const struct file_operations _g_psFileOpsGen = {
 	.owner = THIS_MODULE,
-	.open = _DebugFSFileOpen,
-	.read = seq_read,
-	.write = _DebugFSFileWrite,
-	.llseek = seq_lseek,
-	.release = _DebugFSFileClose,
+	.open = _Open,
+	.release = _Close,
+	.read = _Read,
+	.llseek = _LSeek,
+	.write = _Write,
 };
 
-
-/*************************************************************************/ /*!
- Public API
-*/ /**************************************************************************/
-
-/*************************************************************************/ /*!
-@Function       PVRDebugFSInit
-@Description    Initialise PVR debugfs support. This should be called before
-                using any PVRDebugFS functions.
-@Return         int      On success, returns 0. Otherwise, returns an
-                         error code.
-*/ /**************************************************************************/
-int PVRDebugFSInit(void)
-{
-	PVR_ASSERT(gpsPVRDebugFSEntryDir == NULL);
-
-	mutex_init(&gDebugFSLock);
-
-	gpsPVRDebugFSEntryDir = debugfs_create_dir(PVR_DEBUGFS_DIR_NAME, NULL);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
-	/*
-	 * X652 6.12: debugfs_create_dir() returns an ERR_PTR, never NULL
-	 * (-ENODEV without CONFIG_DEBUG_FS). The 4.9 NULL check let the driver
-	 * load without debugfs; keep that: children of an ERR_PTR parent fail
-	 * individually (IS_ERR checks below) and debugfs_remove() ignores it.
-	 */
-	if (IS_ERR(gpsPVRDebugFSEntryDir))
-	{
-		PVR_DPF((PVR_DBG_WARNING,
-			 "%s: no '%s' debugfs root directory (%ld), continuing without debugfs",
-			 __FUNCTION__, PVR_DEBUGFS_DIR_NAME, PTR_ERR(gpsPVRDebugFSEntryDir)));
-	}
-#endif
-	if (gpsPVRDebugFSEntryDir == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "%s: Cannot create '%s' debugfs root directory",
-			 __FUNCTION__, PVR_DEBUGFS_DIR_NAME));
-
-		return -ENOMEM;
-	}
-
-	return 0;
-}
-
-/*************************************************************************/ /*!
-@Function       PVRDebugFSDeInit
-@Description    Deinitialise PVR debugfs support. This should be called only
-                if PVRDebugFSInit() has already been called. All debugfs
-                directories and entries should be removed otherwise this
-                function will fail.
-@Return         void
-*/ /**************************************************************************/
-void PVRDebugFSDeInit(void)
-{
-	if (gpsPVRDebugFSEntryDir != NULL)
-	{
-		debugfs_remove(gpsPVRDebugFSEntryDir);
-		gpsPVRDebugFSEntryDir = NULL;
-		mutex_destroy(&gDebugFSLock);
-	}
-}
-
-/*************************************************************************/ /*!
-@Function		PVRDebugFSCreateEntryDir
-@Description	Create a directory for debugfs entries that will be located
-				under the root directory, as created by
-				PVRDebugFSCreateEntries().
-@Input			pszName		 String containing the name for the directory.
-@Input			psParentDir	 The parent directory in which to create the new
-							 directory. This should either be NULL, meaning it
-							 should be created in the root directory, or a
-							 pointer to a directory as returned by this
-							 function.
-@Output			ppsNewDir	 On success, points to the newly created
-							 directory.
-@Return			int			 On success, returns 0. Otherwise, returns an
-							 error code.
-*/ /**************************************************************************/
-int PVRDebugFSCreateEntryDir(IMG_CHAR *pszName,
-				 PVR_DEBUGFS_DIR_DATA *psParentDir,
-				 PVR_DEBUGFS_DIR_DATA **ppsNewDir)
-{
-	PVR_DEBUGFS_DIR_DATA *psNewDir;
-
-	PVR_ASSERT(gpsPVRDebugFSEntryDir != NULL);
-
-	if (pszName == NULL || ppsNewDir == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s:   Invalid param", __FUNCTION__));
-		return -EINVAL;
-	}
-
-	psNewDir = OSAllocMemNoStats(sizeof(*psNewDir));
-
-	if (psNewDir == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "%s: Cannot allocate memory for '%s' pvr_debugfs structure",
-			 __FUNCTION__, pszName));
-		return -ENOMEM;
-	}
-
-	psNewDir->psParentDir = psParentDir;
-	psNewDir->psDir = debugfs_create_dir(pszName, (psNewDir->psParentDir) ? psNewDir->psParentDir->psDir : gpsPVRDebugFSEntryDir);
-
-	if (psNewDir->psDir == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "%s: Cannot create '%s' debugfs directory",
-			 __FUNCTION__, pszName));
-
-		OSFreeMemNoStats(psNewDir);
-		return -ENOMEM;
-	}
-
-	*ppsNewDir = psNewDir;
-	psNewDir->ui32RefCount = 1;
-
-	/* if parent directory is not gpsPVRDebugFSEntryDir, increment its refCount */
-	if (psNewDir->psParentDir)
-	{
-		/* if we fail to acquire the reference that probably means that
-		 * parent dir was already freed - we have to cleanup in this situation */
-		if (!_RefDirEntry(psNewDir->psParentDir))
-		{
-			_UnrefAndMaybeDestroyDirEntry(ppsNewDir);
-			return -EFAULT;
-		}
-	}
-
-	return 0;
-}
-
-/*************************************************************************/ /*!
-@Function		PVRDebugFSRemoveEntryDir
-@Description	Remove a directory that was created by
-				PVRDebugFSCreateEntryDir(). Any directories or files created
-				under the directory being removed should be removed first.
-@Input          ppsDir       Pointer representing the directory to be removed.
-                             Has to be double pointer to avoid possible races
-                             and use-after-free situations.
-@Return			void
-*/ /**************************************************************************/
-void PVRDebugFSRemoveEntryDir(PVR_DEBUGFS_DIR_DATA **ppsDir)
-{
-	_UnrefAndMaybeDestroyDirEntry(ppsDir);
-}
-
-/*************************************************************************/ /*!
-@Function		PVRDebugFSCreateEntry
-@Description	Create an entry in the specified directory.
-@Input			pszName			String containing the name for the entry.
-@Input			psParentDir		Pointer from PVRDebugFSCreateEntryDir()
-								representing the directory in which to create
-								the entry or NULL for the root directory.
-@Input			psReadOps		Pointer to structure containing the necessary
-								functions to read from the entry.
-@Input			pfnWrite		Callback function used to write to the entry.
-								This function must update the offset pointer
-								before it returns.
-@Input			pvData			Private data to be passed to the read
-								functions, in the seq_file private member, and
-								the write function callback.
-@Output			ppsNewEntry		On success, points to the newly created entry.
-@Return			int				On success, returns 0. Otherwise, returns an
-								error code.
-*/ /**************************************************************************/
-int PVRDebugFSCreateEntry(const char *pszName,
-			  PVR_DEBUGFS_DIR_DATA *psParentDir,
-			  const struct seq_operations *psReadOps,
-			  PVRSRV_ENTRY_WRITE_FUNC *pfnWrite,
-			  PVRSRV_INC_FSENTRY_PVDATA_REFCNT_FN *pfnIncPvDataRefCnt,
-			  PVRSRV_DEC_FSENTRY_PVDATA_REFCNT_FN *pfnDecPvDataRefCnt,
-			  void *pvData,
-			  PVR_DEBUGFS_ENTRY_DATA **ppsNewEntry)
-{
-	PVR_DEBUGFS_PRIV_DATA *psPrivData;
-	PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry;
-	struct dentry *psEntry;
-	umode_t uiMode;
-
-	PVR_ASSERT(gpsPVRDebugFSEntryDir != NULL);
-	PVR_ASSERT(!((pfnIncPvDataRefCnt != NULL && pfnDecPvDataRefCnt == NULL) ||
-	           (pfnIncPvDataRefCnt == NULL && pfnDecPvDataRefCnt != NULL)));
-
-	psPrivData = OSAllocMemNoStats(sizeof(*psPrivData));
-	if (psPrivData == NULL)
-	{
-		return -ENOMEM;
-	}
-	psDebugFSEntry = OSAllocMemNoStats(sizeof(*psDebugFSEntry));
-	if (psDebugFSEntry == NULL)
-	{
-		OSFreeMemNoStats(psPrivData);
-		return -ENOMEM;
-	}
-
-	psPrivData->psReadOps = psReadOps;
-	psPrivData->pfnWrite = pfnWrite;
-	psPrivData->pvData = (void*)pvData;
-	psPrivData->pfIncPvDataRefCnt = pfnIncPvDataRefCnt;
-	psPrivData->pfDecPvDataRefCnt = pfnDecPvDataRefCnt;
-	psPrivData->bValid = IMG_TRUE;
-	/* Store ptr to debugFSEntry in psPrivData, so a ref can be taken on it
-	 * when the client opens a file */
-	psPrivData->psDebugFSEntry = psDebugFSEntry;
-
-	uiMode = S_IFREG;
-
-	if (psReadOps != NULL)
-	{
-		uiMode |= S_IRUGO;
-	}
-
-	if (pfnWrite != NULL)
-	{
-		uiMode |= S_IWUSR;
-	}
-
-	psDebugFSEntry->psParentDir = psParentDir;
-	psDebugFSEntry->ui32RefCount = 1;
-	psDebugFSEntry->psStatData = (PVR_DEBUGFS_DRIVER_STAT*)pvData;
-
-	if (psDebugFSEntry->psParentDir)
-	{
-		/* increment refCount of parent directory */
-		if (!_RefDirEntry(psDebugFSEntry->psParentDir))
-		{
-			kfree(psDebugFSEntry);
-			kfree(psPrivData);
-			return -EFAULT;
-		}
-	}
-
-	psEntry = debugfs_create_file(pszName,
-				      uiMode,
-				      (psParentDir != NULL) ? psParentDir->psDir : gpsPVRDebugFSEntryDir,
-				      psPrivData,
-				      &gsPVRDebugFSFileOps);
-	if (IS_ERR(psEntry))
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "%s: Cannot create debugfs '%s' file",
-			 __FUNCTION__, pszName));
-
-		return PTR_ERR(psEntry);
-	}
-
-	psDebugFSEntry->psEntry = psEntry;
-	*ppsNewEntry = (void*)psDebugFSEntry;
-
-	return 0;
-}
-
-/*************************************************************************/ /*!
-@Function		PVRDebugFSRemoveEntry
-@Description	Removes an entry that was created by PVRDebugFSCreateEntry().
-@Input          ppsDebugFSEntry  Pointer representing the entry to be removed.
-                Has to be double pointer to avoid possible races
-                and use-after-free situations.
-@Return			void
-*/ /**************************************************************************/
-void PVRDebugFSRemoveEntry(PVR_DEBUGFS_ENTRY_DATA **ppsDebugFSEntry)
-{
-	_UnrefAndMaybeDestroyDebugFSEntry(ppsDebugFSEntry);
-}
-
-/*************************************************************************/ /*!
-@Function		PVRDebugFSCreateStatisticEntry
-@Description	Create a statistic entry in the specified directory.
-@Input			pszName			String containing the name for the entry.
-@Input			psDir			Pointer from PVRDebugFSCreateEntryDir()
-								representing the directory in which to create
-								the entry or NULL for the root directory.
-@Input			pfnStatsPrint	A callback function used to print all the
-								statistics when reading from the statistic
-								entry.
-@Input			pfnIncStatMemRefCount	A callback function used take a
-										reference on the memory backing the
-										statistic.
-@Input			pfnDecStatMemRefCount	A callback function used drop a
-										reference on the memory backing the
-										statistic.
-@Input			pvData			Private data to be passed to the provided
-								callback function.
-
-@Return			PVR_DEBUGFS_DRIVER_STAT*   On success, a pointer representing
-										   the newly created statistic entry.
-										   Otherwise, NULL.
-*/ /**************************************************************************/
-PVR_DEBUGFS_DRIVER_STAT *PVRDebugFSCreateStatisticEntry(const char *pszName,
-					 PVR_DEBUGFS_DIR_DATA *psDir,
-				     OS_STATS_PRINT_FUNC *pfnStatsPrint,
-					 PVRSRV_INC_STAT_MEM_REFCOUNT_FUNC	*pfnIncStatMemRefCount,
-					 PVRSRV_INC_STAT_MEM_REFCOUNT_FUNC	*pfnDecStatMemRefCount,
-				     void *pvData)
-{
-	PVR_DEBUGFS_DRIVER_STAT *psStatData;
-	PVR_DEBUGFS_ENTRY_DATA * psDebugFSEntry;
-
-	int iResult;
-
-	if (pszName == NULL || pfnStatsPrint == NULL)
-	{
-		return NULL;
-	}
-	if ((pfnIncStatMemRefCount != NULL || pfnDecStatMemRefCount != NULL) && pvData == NULL)
-	{
-		return NULL;
-	}
-
-	psStatData = OSAllocZMemNoStats(sizeof(*psStatData));
-	if (psStatData == NULL)
-	{
-		return NULL;
-	}
-
-	psStatData->pvData = pvData;
-	psStatData->pfnStatsPrint = pfnStatsPrint;
-	psStatData->pfnIncStatMemRefCount = pfnIncStatMemRefCount;
-	psStatData->pfnDecStatMemRefCount = pfnDecStatMemRefCount;
-	psStatData->ui32RefCount = 1;
-
-	iResult = PVRDebugFSCreateEntry(pszName,
-					psDir,
-					&gsDebugFSStatisticReadOps,
-					NULL,
-					(PVRSRV_INC_FSENTRY_PVDATA_REFCNT_FN *) _RefStatEntry,
-					(PVRSRV_DEC_FSENTRY_PVDATA_REFCNT_FN *) _UnrefAndMaybeDestroyStatEntry,
-					psStatData,
-					&psDebugFSEntry);
-	if (iResult != 0)
-	{
-		OSFreeMemNoStats(psStatData);
-		return NULL;
-	}
-	psStatData->pvDebugFSEntry = (void*)psDebugFSEntry;
-
-	if (pfnIncStatMemRefCount)
-	{
-		/* call function to take reference on the memory holding the stat */
-		psStatData->pfnIncStatMemRefCount((void*)psStatData->pvData);
-	}
-
-	psDebugFSEntry->ui32RefCount = 1;
-
-	return psStatData;
-}
-
-/*************************************************************************/ /*!
-@Function		PVRDebugFSRemoveStatisticEntry
-@Description	Removes a statistic entry that was created by
-				PVRDebugFSCreateStatisticEntry().
-@Input			psStatEntry  Pointer representing the statistic entry to be
-							 removed.
-@Return			void
-*/ /**************************************************************************/
-void PVRDebugFSRemoveStatisticEntry(PVR_DEBUGFS_DRIVER_STAT *psStatEntry)
-{
-	PVR_ASSERT(psStatEntry != NULL);
-	/* drop reference on pvStatEntry*/
-	_UnrefAndMaybeDestroyStatEntry(psStatEntry);
-}
-
-#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-static void *_DebugFSRawStatisticSeqStart(struct seq_file *psSeqFile,
-                                          loff_t *puiPosition)
-{
-	PVR_DEBUGFS_RAW_DRIVER_STAT *psStatData =
-	        (PVR_DEBUGFS_RAW_DRIVER_STAT *) psSeqFile->private;
-
-	if (psStatData)
-	{
-		if (*puiPosition == 0)
-		{
-			return psStatData;
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is"
-		        " NULL", __func__));
-	}
-
-	return NULL;
-}
-
-static void _DebugFSRawStatisticSeqStop(struct seq_file *psSeqFile,
-                                        void *pvData)
-{
-	PVR_DEBUGFS_RAW_DRIVER_STAT *psStatData =
-	        (PVR_DEBUGFS_RAW_DRIVER_STAT *) psSeqFile->private;
-
-	if (!psStatData)
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is"
-		        " NULL", __func__));
-	}
-}
-
-static void *_DebugFSRawStatisticSeqNext(struct seq_file *psSeqFile,
-                                         void *pvData,
-                                         loff_t *puiPosition)
-{
-	PVR_DEBUGFS_RAW_DRIVER_STAT *psStatData =
-	        (PVR_DEBUGFS_RAW_DRIVER_STAT *) psSeqFile->private;
-	PVR_UNREFERENCED_PARAMETER(pvData);
-
-	if (!psStatData)
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is"
-		        " NULL", __func__));
-	}
-
-	return NULL;
-}
-
-static int _DebugFSRawStatisticSeqShow(struct seq_file *psSeqFile, void *pvData)
-{
-	PVR_DEBUGFS_RAW_DRIVER_STAT *psStatData =
-	        (PVR_DEBUGFS_RAW_DRIVER_STAT *) pvData;
-
-	if (psStatData != NULL)
-	{
-		psStatData->pfStatsPrint((void *) psSeqFile, NULL,
-		                         _StatsSeqPrintf);
-		return 0;
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called when psStatData is"
-		        " NULL, returning -ENODATA(%d)", __FUNCTION__, -ENODATA));
-	}
-
-	return -ENODATA;
-}
-
-static struct seq_operations gsDebugFSRawStatisticReadOps =
-{
-	.start = _DebugFSRawStatisticSeqStart,
-	.stop  = _DebugFSRawStatisticSeqStop,
-	.next  = _DebugFSRawStatisticSeqNext,
-	.show  = _DebugFSRawStatisticSeqShow,
+static const struct file_operations _g_psFileOpsRndAcc = {
+	.owner = THIS_MODULE,
+	.read = _Read,
+	.llseek = _LSeek,
+	.write = _Write,
 };
 
-PVR_DEBUGFS_RAW_DRIVER_STAT *PVRDebugFSCreateRawStatisticEntry(
-                                             const IMG_CHAR *pszFileName,
-                                             void *pvParentDir,
-                                             OS_STATS_PRINT_FUNC *pfStatsPrint)
+/* ----- DI implementation interface ---------------------------------------- */
+
+static PVRSRV_ERROR _Init(void)
 {
-	PVR_DEBUGFS_RAW_DRIVER_STAT *psStatData;
-	PVR_DEBUGFS_ENTRY_DATA *psDebugFsEntry;
-
-	int iResult;
-
-	if (pszFileName == NULL || pfStatsPrint == NULL)
-	{
-		return NULL;
-	}
-
-	psStatData = OSAllocZMemNoStats(sizeof(*psStatData));
-	if (psStatData == NULL)
-	{
-		return NULL;
-	}
-
-	psStatData->pfStatsPrint = pfStatsPrint;
-
-	PVR_ASSERT((pvParentDir == NULL));
-
-	iResult = PVRDebugFSCreateEntry(pszFileName,
-	                                pvParentDir,
-	                                &gsDebugFSRawStatisticReadOps,
-	                                NULL,
-	                                NULL,
-	                                NULL,
-	                                psStatData,
-	                                &psDebugFsEntry);
-	if (iResult != 0)
-	{
-		OSFreeMemNoStats(psStatData);
-		return NULL;
-	}
-	psStatData->pvDebugFsEntry = (void *) psDebugFsEntry;
-
-	psDebugFsEntry->ui32RefCount = 1;
-
-	return psStatData;
+	return PVRSRV_OK;
 }
 
-void PVRDebugFSRemoveRawStatisticEntry(PVR_DEBUGFS_RAW_DRIVER_STAT *psStatEntry)
+static void _DeInit(void)
 {
-	PVR_ASSERT(psStatEntry != NULL);
-
-	PVRDebugFSRemoveEntry(&psStatEntry->pvDebugFsEntry);
-	OSFreeMemNoStats(psStatEntry);
-}
-#endif
-
-static IMG_BOOL _RefDirEntry(PVR_DEBUGFS_DIR_DATA *psDirEntry)
-{
-	IMG_BOOL bStatus = IMG_FALSE;
-
-	PVR_ASSERT(psDirEntry != NULL && psDirEntry->psDir != NULL);
-
-	mutex_lock(&gDebugFSLock);
-
-	if (psDirEntry->ui32RefCount > 0)
-	{
-		/* Increment refCount */
-		psDirEntry->ui32RefCount++;
-		bStatus = IMG_TRUE;
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called to ref psDirEntry '%s'"
-		        " when ui32RefCount is zero", __FUNCTION__,
-		        psDirEntry->psDir->d_iname));
-	}
-
-	mutex_unlock(&gDebugFSLock);
-
-	return bStatus;
 }
 
-/* decrements refCount on a directory and removes it if the count reaches
- * 0, this function also walks recursively over parent directories and
- * decrements refCount on them too
- * note: it's safe to call this function with *ppsDirEntry pointing to NULL */
-static void _UnrefAndMaybeDestroyDirEntry(PVR_DEBUGFS_DIR_DATA **ppsDirEntry)
+static PVRSRV_ERROR _CreateFile(const IMG_CHAR *pszName,
+                                DI_ENTRY_TYPE eType,
+                                const DI_ITERATOR_CB *psIterCb,
+                                void *pvPrivData,
+                                void *pvParentDir,
+                                void **pvFile)
 {
-	PVR_DEBUGFS_DIR_DATA *psDirEntry, *psParentDir = NULL;
-	struct dentry *psDir = NULL;
-
-	PVR_ASSERT(ppsDirEntry != NULL);
-
-	psDirEntry = *ppsDirEntry;
-
-	/* it's ok to call this function with NULL pointer */
-	if (psDirEntry == NULL)
-	{
-		return;
-	}
-
-	mutex_lock(&gDebugFSLock);
-
-	PVR_ASSERT(psDirEntry->psDir != NULL);
-
-	if (psDirEntry->ui32RefCount > 0)
-	{
-		/* Decrement refCount and free if now zero */
-		if (--psDirEntry->ui32RefCount == 0)
-		{
-			psDir = psDirEntry->psDir;
-			psParentDir = psDirEntry->psParentDir;
-
-			psDirEntry->psDir = NULL;
-			psDirEntry->psParentDir = NULL;
-
-			*ppsDirEntry = NULL;
-
-			OSFreeMemNoStats(psDirEntry);
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called to unref psDirEntry '%s'"
-		        " when ui32RefCount is zero", __FUNCTION__,
-		        psDirEntry->psDir->d_iname));
-	}
-
-	/* unlock here so we don't have any relation with the locks that might
-	 * be taken in debugfs_remove() */
-	mutex_unlock(&gDebugFSLock);
-
-	debugfs_remove(psDir);
-
-	/* decrement refcount of parent directory */
-	_UnrefAndMaybeDestroyDirEntry(&psParentDir);
-}
-
-static IMG_BOOL _RefDebugFSEntryNoLock(PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry)
-{
-	IMG_BOOL bResult;
-
-	PVR_ASSERT(psDebugFSEntry != NULL);
-
-	bResult = (psDebugFSEntry->ui32RefCount > 0);
-	if (bResult)
-	{
-		/* Increment refCount of psDebugFSEntry */
-		psDebugFSEntry->ui32RefCount++;
-	}
-
-	return bResult;
-}
-
-static void _UnrefAndMaybeDestroyDebugFSEntry(PVR_DEBUGFS_ENTRY_DATA **ppsDebugFSEntry)
-{
-	PVR_DEBUGFS_ENTRY_DATA *psDebugFSEntry;
-	PVR_DEBUGFS_DIR_DATA *psParentDir = NULL;
-	struct dentry *psEntry = NULL;
-
-	mutex_lock(&gDebugFSLock);
-
-	/* Decrement refCount of psDebugFSEntry, and free if now zero */
-	psDebugFSEntry = *ppsDebugFSEntry;
-	PVR_ASSERT(psDebugFSEntry != NULL);
-
-	if (psDebugFSEntry->ui32RefCount > 0)
-	{
-		if (--psDebugFSEntry->ui32RefCount == 0)
-		{
-			psEntry = psDebugFSEntry->psEntry;
-			psParentDir = psDebugFSEntry->psParentDir;
-
-			if (psEntry)
-			{
-				PVR_DEBUGFS_PRIV_DATA *psPrivData =
-				       (PVR_DEBUGFS_PRIV_DATA*) psEntry->d_inode->i_private;
-
-				/* set to NULL so nothing can reference this pointer, we have
-				 * a copy that will be used to free the memory */
-				*ppsDebugFSEntry = NULL;
-
-				/* Free any private data that was provided to debugfs_create_file() */
-				if (psPrivData != NULL)
-				{
-					psPrivData->bValid = IMG_FALSE;
-					psPrivData->psDebugFSEntry = NULL;
-					psEntry->d_inode->i_private = NULL;
-					OSFreeMemNoStats(psPrivData);
-				}
-			}
-
-			/* now free the memory allocated for psDebugFSEntry */
-			OSFreeMemNoStats(psDebugFSEntry);
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called to unref psDebugFSEntry"
-		        " '%s' when ui32RefCount is zero", __func__,
-		        psDebugFSEntry->psEntry->d_iname));
-	}
-
-	/* unlock here so we don't have any relation with the locks that might
-	 * be taken in debugfs_remove() */
-	mutex_unlock(&gDebugFSLock);
-
-	/* we should be able to do it outside of the lock now since
-	 * even if something opens the file the private data is already
-	 * NULL*/
-	debugfs_remove(psEntry);
-
-	/* decrement refcount of parent directory */
-	_UnrefAndMaybeDestroyDirEntry(&psParentDir);
-}
-
-static IMG_BOOL _RefStatEntry(PVR_DEBUGFS_DRIVER_STAT *psStatEntry)
-{
-	IMG_BOOL bResult;
-
-	PVR_ASSERT(psStatEntry != NULL);
-
-	mutex_lock(&gDebugFSLock);
-
-	bResult = (psStatEntry->ui32RefCount > 0);
-	if (bResult)
-	{
-		/* Increment refCount of psStatEntry */
-		psStatEntry->ui32RefCount++;
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called to ref psStatEntry '%s' when ui32RefCount is zero", __FUNCTION__, psStatEntry->pvDebugFSEntry->psEntry->d_iname));
-	}
-
-	mutex_unlock(&gDebugFSLock);
-
-	return bResult;
-}
-
-static IMG_BOOL _UnrefAndMaybeDestroyStatEntry(PVR_DEBUGFS_DRIVER_STAT *psStatEntry)
-{
-	IMG_BOOL bResult;
-
-	PVR_ASSERT(psStatEntry != NULL);
-
-	mutex_lock(&gDebugFSLock);
-
-	bResult = (psStatEntry->ui32RefCount > 0);
-
-	if (bResult)
-	{
-		/* Decrement refCount of psStatData, and free if now zero */
-		if (--psStatEntry->ui32RefCount == 0)
-		{
-			mutex_unlock(&gDebugFSLock);
-
-			if (psStatEntry->pvDebugFSEntry)
-			{
-				_UnrefAndMaybeDestroyDebugFSEntry((PVR_DEBUGFS_ENTRY_DATA**)&psStatEntry->pvDebugFSEntry);
-			}
-			if (psStatEntry->pfnDecStatMemRefCount)
-			{
-				/* call function to drop reference on the memory holding the stat */
-				psStatEntry->pfnDecStatMemRefCount((void*)psStatEntry->pvData);
-			}
-			OSFreeMemNoStats(psStatEntry);
-		}
-		else
-		{
-			mutex_unlock(&gDebugFSLock);
-		}
-	}
-	else
-	{
-		PVR_DPF((PVR_DEBUGFS_PVR_DPF_LEVEL, "%s: Called to unref psStatEntry '%s' when ui32RefCount is zero", __FUNCTION__, psStatEntry->pvDebugFSEntry->psEntry->d_iname));
-		mutex_unlock(&gDebugFSLock);
-	}
-
-	return bResult;
-}
-
-int PVRDebugFSCreateBlobEntry(const char *pszName,
-			  PVR_DEBUGFS_DIR_DATA *psParentDir,
-			  void *pvData,
-			  unsigned long size,
-			  PVR_DEBUGFS_BLOB_ENTRY_DATA **ppsNewEntry)
-{
-	PVR_DEBUGFS_BLOB_ENTRY_DATA *psDebugFSEntry;
+	DFS_DIR *psParentDir = pvParentDir;
+	DFS_FILE *psFile;
+	umode_t uiMode = S_IFREG;
 	struct dentry *psEntry;
-	umode_t uiMode;
+	const struct file_operations *psFileOps = NULL;
+	PVRSRV_ERROR eError;
 
-	PVR_ASSERT(gpsPVRDebugFSEntryDir != NULL);
+	PVR_LOG_RETURN_IF_INVALID_PARAM(pvFile != NULL, "pvFile");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(pvParentDir != NULL, "pvParentDir");
 
-	psDebugFSEntry = OSAllocMemNoStats(sizeof(*psDebugFSEntry));
-	if (psDebugFSEntry == NULL)
+	switch (eType)
 	{
-		return -ENOMEM;
+		case DI_ENTRY_TYPE_GENERIC:
+			psFileOps = &_g_psFileOpsGen;
+			break;
+		case DI_ENTRY_TYPE_RANDOM_ACCESS:
+			psFileOps = &_g_psFileOpsRndAcc;
+			break;
+		default:
+			PVR_LOG_GOTO_IF_INVALID_PARAM("eType", eError, return_);
 	}
 
-	uiMode = S_IFREG | S_IRUGO;
+	psFile = OSAllocMem(sizeof(*psFile));
+	PVR_LOG_GOTO_IF_NOMEM(psFile, eError, return_);
 
-	psDebugFSEntry->psParentDir = psParentDir;
-	psDebugFSEntry->blob.data = pvData;
-	psDebugFSEntry->blob.size = size;
+	uiMode |= psIterCb->pfnShow != NULL || psIterCb->pfnRead != NULL ?
+	        S_IRUGO : 0;
+	uiMode |= psIterCb->pfnWrite != NULL ? S_IWUSR : 0;
 
-	if (psDebugFSEntry->psParentDir)
+	psEntry = debugfs_create_file(pszName, uiMode, psParentDir->psDirEntry,
+	                              psFile, psFileOps);
+	if (IS_ERR_OR_NULL(psEntry))
 	{
-		/* increment refCount of parent directory */
-		if (!_RefDirEntry(psDebugFSEntry->psParentDir))
-		{
-			OSFreeMemNoStats(psDebugFSEntry);
-			return -EFAULT;
-		}
+		PVR_DPF((PVR_DBG_ERROR, "%s: Cannot create debugfs '%s' file",
+		        __func__, pszName));
+
+		eError = psEntry == NULL ?
+		        PVRSRV_ERROR_OUT_OF_MEMORY : PVRSRV_ERROR_INVALID_DEVICE;
+		goto free_file_;
 	}
 
-	psEntry = debugfs_create_blob(pszName,
-			                      uiMode,
-								  (psParentDir != NULL) ? psParentDir->psDir : gpsPVRDebugFSEntryDir,
-								  &psDebugFSEntry->blob);
-	if (IS_ERR(psEntry))
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "%s: Cannot create debugfs '%s' blob file",
-			 __FUNCTION__, pszName));
+	psFile->eType = eType;
+	psFile->psSeqOps = &_g_sSeqOps;
+	psFile->sEntry.sIterCb = *psIterCb;
+	psFile->sEntry.sImplEntry.pvPrivData = pvPrivData;
+	psFile->sEntry.sImplEntry.pvNative = NULL;
+	psFile->sEntry.sImplEntry.psCb = &_g_sEntryCallbacks;
+	psFile->psParentDir = psParentDir;
+	psFile->psFileEntry = psEntry;
 
-		OSFreeMemNoStats(psDebugFSEntry);
-		return PTR_ERR(psEntry);
-	}
+	*pvFile = psFile;
 
-	psDebugFSEntry->psEntry = psEntry;
-	*ppsNewEntry = (void*)psDebugFSEntry;
+	return PVRSRV_OK;
 
-	return 0;
+free_file_:
+	OSFreeMem(psFile);
+
+return_:
+	return eError;
 }
 
-void PVRDebugFSRemoveBlobEntry(PVR_DEBUGFS_BLOB_ENTRY_DATA **ppsDebugFSEntry)
+static void _DestroyFile(void *pvFile)
 {
-	PVR_DEBUGFS_BLOB_ENTRY_DATA *psDebugFSEntry;
-	PVR_DEBUGFS_DIR_DATA *psParentDir = NULL;
+	DFS_FILE *psFile = pvFile;
 
-	mutex_lock(&gDebugFSLock);
+	PVR_ASSERT(psFile != NULL);
 
-	PVR_ASSERT(ppsDebugFSEntry != NULL);
-	PVR_ASSERT(*ppsDebugFSEntry != NULL);
+	psFile->psFileEntry->d_inode->i_private = NULL;
 
-	psDebugFSEntry = *ppsDebugFSEntry;
-	psParentDir = psDebugFSEntry->psParentDir;
+	debugfs_remove(psFile->psFileEntry);
+	OSFreeMem(psFile);
+}
 
-	*ppsDebugFSEntry = NULL;
+static PVRSRV_ERROR _CreateDir(const IMG_CHAR *pszName,
+                               void *pvParentDir,
+                               void **ppvDir)
+{
+	DFS_DIR *psNewDir;
+	struct dentry *psDirEntry, *psParentDir = NULL;
 
-	mutex_unlock(&gDebugFSLock);
+	PVR_LOG_RETURN_IF_INVALID_PARAM(pszName != NULL, "pszName");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(ppvDir != NULL, "ppvDir");
 
-	debugfs_remove(psDebugFSEntry->psEntry);
+	psNewDir = OSAllocMem(sizeof(*psNewDir));
+	PVR_LOG_RETURN_IF_NOMEM(psNewDir, "OSAllocMem");
 
-	/* now free the memory allocated for psDebugFSEntry */
-	OSFreeMemNoStats(psDebugFSEntry);
-	*ppsDebugFSEntry = NULL;
+	psNewDir->psParentDir = pvParentDir;
 
-	/* decrement refcount of parent directory */
-	_UnrefAndMaybeDestroyDirEntry(&psParentDir);
+	if (pvParentDir != NULL)
+	{
+		psParentDir = psNewDir->psParentDir->psDirEntry;
+	}
+
+	psDirEntry = debugfs_create_dir(pszName, psParentDir);
+	if (IS_ERR_OR_NULL(psDirEntry))
+	{
+		PVR_DPF((PVR_DBG_ERROR, "%s: Cannot create '%s' debugfs directory",
+		        __func__, pszName));
+		OSFreeMem(psNewDir);
+		return PVRSRV_ERROR_OUT_OF_MEMORY;
+	}
+
+	psNewDir->psDirEntry = psDirEntry;
+	*ppvDir = psNewDir;
+
+	return PVRSRV_OK;
+}
+
+static void _DestroyDir(void *pvDir)
+{
+	DFS_DIR *psDir = pvDir;
+
+	PVR_ASSERT(psDir != NULL);
+
+	debugfs_remove(psDir->psDirEntry);
+	OSFreeMem(psDir);
+}
+
+PVRSRV_ERROR PVRDebugFsRegister(void)
+{
+	OSDI_IMPL_CB sImplCb = {
+		.pfnInit = _Init,
+		.pfnDeInit = _DeInit,
+		.pfnCreateEntry = _CreateFile,
+		.pfnDestroyEntry = _DestroyFile,
+		.pfnCreateGroup = _CreateDir,
+		.pfnDestroyGroup = _DestroyDir
+	};
+
+	return DIRegisterImplementation("debugfs", &sImplCb);
 }

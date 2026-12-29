@@ -44,14 +44,15 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
-#ifndef __HTBUFFER_H__
-#define __HTBUFFER_H__
+#ifndef HTBUFFER_H
+#define HTBUFFER_H
 
-#if defined (__cplusplus)
+#if defined(__cplusplus)
 extern "C" {
 #endif
 
 #include "img_types.h"
+#include "img_defs.h"
 #include "pvrsrv_error.h"
 #include "htbuffer_sf.h"
 #include "htbuffer_types.h"
@@ -59,6 +60,10 @@ extern "C" {
 
 #if defined(__KERNEL__)
 #define HTBLOGK(SF, args...) do { if (HTB_GROUP_ENABLED(SF)) HTBLogSimple((IMG_HANDLE) NULL, SF, ## args); } while (0)
+
+/* Host Trace Buffer name */
+#define HTB_STREAM_NAME	"PVRHTBuffer"
+
 #else
 #define HTBLOG(handle, SF, args...) do { if (HTB_GROUP_ENABLED(SF)) HTBLogSimple(handle, SF, ## args); } while (0)
 #endif
@@ -75,7 +80,7 @@ extern "C" {
  @Function      HTBLog
  @Description   Record a Host Trace Buffer log event
 
- @Input         PID	            The PID of the process the event is associated
+ @Input         PID             The PID of the process the event is associated
                                 with. This is provided as an argument rather
                                 than querying internally so that events associated
                                 with a particular process, but performed by
@@ -91,7 +96,7 @@ extern "C" {
 
 */ /**************************************************************************/
 IMG_INTERNAL PVRSRV_ERROR
-HTBLog(IMG_HANDLE hSrvHandle, IMG_UINT32 PID, IMG_UINT32 ui32TimeStampus, IMG_UINT32 SF, ...);
+HTBLog(IMG_HANDLE hSrvHandle, IMG_UINT32 PID, IMG_UINT64 ui64TimeStampns, IMG_UINT32 SF, ...);
 
 
 /*************************************************************************/ /*!
@@ -117,13 +122,11 @@ HTBLogSimple(IMG_HANDLE hSrvHandle, IMG_UINT32 SF, ...);
 #endif
 
 
-#if defined (__cplusplus)
+#if defined(__cplusplus)
 }
 #endif
 
-#endif /* __HTBUFFER_H__ */
+#endif /* HTBUFFER_H */
 /*****************************************************************************
  End of file (htbuffer.h)
 *****************************************************************************/
-
-

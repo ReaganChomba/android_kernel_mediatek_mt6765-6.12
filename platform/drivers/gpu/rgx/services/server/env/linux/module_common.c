@@ -1,6 +1,6 @@
 /*************************************************************************/ /*!
 @File
-@Title          Common linux module setup
+@Title          Common Linux module setup
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
 @License        Dual MIT/GPLv2
 
@@ -42,10 +42,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include <linux/module.h>
 
+#if defined(CONFIG_DEBUG_FS)
 #include "pvr_debugfs.h"
+#endif /* defined(CONFIG_DEBUG_FS) */
+#if defined(CONFIG_PROC_FS)
+#include "pvr_procfs.h"
+#endif /* defined(CONFIG_PROC_FS) */
+#include "di_server.h"
 #include "private_data.h"
 #include "linkage.h"
-#include "lists.h"
 #include "power.h"
 #include "env_connection.h"
 #include "process_stats.h"
@@ -59,23 +64,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "pvr_drv.h"
 #include "pvr_bridge_k.h"
 
-#include <pvr_fence.h>
+#include "pvr_fence.h"
 
 #if defined(SUPPORT_NATIVE_FENCE_SYNC)
 #include "pvr_sync.h"
 #endif
 
-#if defined(SUPPORT_GPUTRACE_EVENTS)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0))
-#include <linux/trace_events.h>
-#else
-#include <linux/ftrace_event.h>
-#endif
-#endif
-#include "pvr_gputrace.h"
+#include "ospvr_gputrace.h"
 
 #include "km_apphint.h"
 #include "srvinit.h"
+
+#include "pvr_ion_stats.h"
 
 #if defined(SUPPORT_DISPLAY_CLASS)
 /* Display class interface */
@@ -104,19 +104,23 @@ EXPORT_SYMBOL(PVRSRVSystemUninstallDeviceLISR);
 EXPORT_SYMBOL(PVRSRVCheckStatus);
 
 #include "pvr_debug.h"
-EXPORT_SYMBOL(PVRSRVGetErrorStringKM);
+EXPORT_SYMBOL(PVRSRVGetErrorString);
 #endif /* defined(SUPPORT_DISPLAY_CLASS) */
 
+#if defined(SUPPORT_RGX)
 #include "rgxapi_km.h"
 #if defined(SUPPORT_SHARED_SLC)
 EXPORT_SYMBOL(RGXInitSLC);
 #endif
-
-#if defined(SUPPORT_RGX)
 EXPORT_SYMBOL(RGXHWPerfConnect);
 EXPORT_SYMBOL(RGXHWPerfDisconnect);
 EXPORT_SYMBOL(RGXHWPerfControl);
+#if defined(HWPERF_PACKET_V2C_SIG)
+EXPORT_SYMBOL(RGXHWPerfConfigureCounters);
+#else
 EXPORT_SYMBOL(RGXHWPerfConfigureAndEnableCounters);
+EXPORT_SYMBOL(RGXHWPerfConfigureAndEnableCustomCounters);
+#endif
 EXPORT_SYMBOL(RGXHWPerfDisableCounters);
 EXPORT_SYMBOL(RGXHWPerfAcquireEvents);
 EXPORT_SYMBOL(RGXHWPerfReleaseEvents);
@@ -153,67 +157,73 @@ struct file *LinuxFileFromConnection(CONNECTION_DATA *psConnection)
 	return psEnvConnection->psFile;
 }
 
-#if defined(CONFIG_MACH_MT8167)
-void MTKCommonDisablePowerDomain(void)
-{
-	MTKDisablePowerDomain();
-}
-#endif
-
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDriverInit
+@Function     PVRSRVDriverInit
 @Description  Common one time driver initialisation
 @Return       int           0 on success and a Linux error code otherwise
 */ /***************************************************************************/
-int PVRSRVCommonDriverInit(void)
+int PVRSRVDriverInit(void)
 {
-	PVRSRV_ERROR pvrerr;
-	int error = 0;
+	PVRSRV_ERROR error;
 
-#if defined(PDUMP)
-	error = dbgdrv_init();
-	if (error != 0)
+	error = DIInit();
+	if (error != PVRSRV_OK)
 	{
-		return error;
+		return -ENOMEM;
 	}
-#endif
 
-	error = PVRDebugFSInit();
-	if (error != 0)
+#if defined(CONFIG_DEBUG_FS)
+	error = PVRDebugFsRegister();
+	if (error != PVRSRV_OK)
 	{
-		return error;
+		return -ENOMEM;
 	}
+#elif defined(CONFIG_PROC_FS)
+	error = PVRProcFsRegister();
+	if (error != PVRSRV_OK)
+	{
+		return -ENOMEM;
+	}
+#endif /* defined(CONFIG_DEBUG_FS) || defined(CONFIG_PROC_FS) */
 
 #if defined(PVRSRV_ENABLE_PROCESS_STATS)
-	if (PVRSRVStatsInitialise() != PVRSRV_OK)
+	error = PVRSRVStatsInitialise();
+	if (error != PVRSRV_OK)
 	{
 		return -ENOMEM;
 	}
 #endif
 
-	if (PVROSFuncInit() != PVRSRV_OK)
+	error = PVROSFuncInit();
+	if (error != PVRSRV_OK)
 	{
 		return -ENOMEM;
 	}
 
-	error = pvr_apphint_init();
-	if (error != 0)
+#if defined(SUPPORT_RGX)
+	error = PVRGpuTraceSupportInit();
+	if (error != PVRSRV_OK)
 	{
-		PVR_DPF((PVR_DBG_WARNING,
-			 "%s: failed AppHint setup(%d)",
-			 __func__, error));
+		return -ENOMEM;
 	}
+#endif
 
-	pvrerr = PVRSRVDriverInit();
-	if (pvrerr != PVRSRV_OK)
+	error = PVRSRVCommonDriverInit();
+	if (error != PVRSRV_OK)
 	{
 		return -ENODEV;
 	}
 
-#if defined(SUPPORT_GPUTRACE_EVENTS)
+	error = PVRSRVIonStatsInitialise();
+	if (error != PVRSRV_OK)
+	{
+		return -ENODEV;
+	}
+
+#if defined(SUPPORT_RGX)
 	/* calling here because we need to handle input from the file even
 	 * before the devices are initialised
-	 * note: we're not passing a device node because apphint callback don't
+	 * note: we're not passing a device node because apphint callbacks don't
 	 * need it */
 	PVRGpuTraceInitAppHintCallbacks(NULL);
 #endif
@@ -228,42 +238,41 @@ int PVRSRVCommonDriverInit(void)
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDriverDeinit
+@Function     PVRSRVDriverDeinit
 @Description  Common one time driver de-initialisation
 @Return       void
 */ /***************************************************************************/
-void PVRSRVCommonDriverDeinit(void)
+void PVRSRVDriverDeinit(void)
 {
+	PVRSRVIonStatsDestroy();
+
+	PVRSRVCommonDriverDeInit();
+
+#if defined(SUPPORT_RGX)
+	PVRGpuTraceSupportDeInit();
+#endif
+
 #if defined(MTK_DEBUG_PROC_PRINT)
 	MTKPP_Deinit();
 #endif
 
 	MTKMFGSystemDeInit();
 
-	PVRSRVDriverDeInit();
-
-	pvr_apphint_deinit();
-
 	PVROSFuncDeInit();
 
 #if defined(PVRSRV_ENABLE_PROCESS_STATS)
 	PVRSRVStatsDestroy();
 #endif
-	PVRDebugFSDeInit();
-
-#if defined(PDUMP)
-	dbgdrv_cleanup();
-#endif
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceInit
+@Function     PVRSRVDeviceInit
 @Description  Common device related initialisation.
 @Input        psDeviceNode  The device node for which initialisation should be
                             performed
 @Return       int           0 on success and a Linux error code otherwise
 */ /***************************************************************************/
-int PVRSRVCommonDeviceInit(PVRSRV_DEVICE_NODE *psDeviceNode)
+int PVRSRVDeviceInit(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	int error = 0;
 
@@ -279,7 +288,7 @@ int PVRSRVCommonDeviceInit(PVRSRV_DEVICE_NODE *psDeviceNode)
 	}
 #endif
 
-	error = PVRDebugCreateDebugFSEntries();
+	error = PVRDebugCreateDIEntries();
 	if (error != 0)
 	{
 		PVR_DPF((PVR_DBG_WARNING,
@@ -287,7 +296,7 @@ int PVRSRVCommonDeviceInit(PVRSRV_DEVICE_NODE *psDeviceNode)
 			 __func__, error));
 	}
 
-#if defined(SUPPORT_GPUTRACE_EVENTS)
+#if defined(SUPPORT_RGX)
 	error = PVRGpuTraceInitDevice(psDeviceNode);
 	if (error != 0)
 	{
@@ -312,22 +321,21 @@ int PVRSRVCommonDeviceInit(PVRSRV_DEVICE_NODE *psDeviceNode)
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceDeinit
+@Function     PVRSRVDeviceDeinit
 @Description  Common device related de-initialisation.
 @Input        psDeviceNode  The device node for which de-initialisation should
                             be performed
 @Return       void
 */ /***************************************************************************/
-void PVRSRVCommonDeviceDeinit(PVRSRV_DEVICE_NODE *psDeviceNode)
+void PVRSRVDeviceDeinit(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
-
 	pvr_apphint_device_unregister(psDeviceNode);
 
-#if defined(SUPPORT_GPUTRACE_EVENTS)
+#if defined(SUPPORT_RGX)
 	PVRGpuTraceDeInitDevice(psDeviceNode);
 #endif
 
-	PVRDebugRemoveDebugFSEntries();
+	PVRDebugRemoveDIEntries();
 
 #if defined(SUPPORT_NATIVE_FENCE_SYNC)
 	pvr_sync_deinit();
@@ -337,14 +345,14 @@ void PVRSRVCommonDeviceDeinit(PVRSRV_DEVICE_NODE *psDeviceNode)
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceShutdown
+@Function     PVRSRVDeviceShutdown
 @Description  Common device shutdown.
 @Input        psDeviceNode  The device node representing the device that should
                             be shutdown
 @Return       void
 */ /***************************************************************************/
 
-void PVRSRVCommonDeviceShutdown(PVRSRV_DEVICE_NODE *psDeviceNode)
+void PVRSRVDeviceShutdown(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	PVRSRV_ERROR eError;
 
@@ -354,7 +362,7 @@ void PVRSRVCommonDeviceShutdown(PVRSRV_DEVICE_NODE *psDeviceNode)
 	 */
 	eError = LinuxBridgeBlockClientsAccess(IMG_TRUE);
 
-	if(eError != PVRSRV_OK)
+	if (eError != PVRSRV_OK)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
 			"%s: Failed to suspend driver (%d)",
@@ -367,13 +375,13 @@ void PVRSRVCommonDeviceShutdown(PVRSRV_DEVICE_NODE *psDeviceNode)
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceSuspend
+@Function     PVRSRVDeviceSuspend
 @Description  Common device suspend.
 @Input        psDeviceNode  The device node representing the device that should
                             be suspended
 @Return       int           0 on success and a Linux error code otherwise
 */ /***************************************************************************/
-int PVRSRVCommonDeviceSuspend(PVRSRV_DEVICE_NODE *psDeviceNode)
+int PVRSRVDeviceSuspend(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	/*
 	 * LinuxBridgeBlockClientsAccess prevents processes from using the driver
@@ -394,13 +402,13 @@ int PVRSRVCommonDeviceSuspend(PVRSRV_DEVICE_NODE *psDeviceNode)
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceResume
+@Function     PVRSRVDeviceResume
 @Description  Common device resume.
 @Input        psDeviceNode  The device node representing the device that should
                             be resumed
 @Return       int           0 on success and a Linux error code otherwise
 */ /***************************************************************************/
-int PVRSRVCommonDeviceResume(PVRSRV_DEVICE_NODE *psDeviceNode)
+int PVRSRVDeviceResume(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	if (PVRSRVSetDeviceSystemPowerState(psDeviceNode,
 										PVRSRV_SYS_POWER_STATE_ON) != PVRSRV_OK)
@@ -423,7 +431,7 @@ int PVRSRVCommonDeviceResume(PVRSRV_DEVICE_NODE *psDeviceNode)
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceOpen
+@Function     PVRSRVDeviceOpen
 @Description  Common device open.
 @Input        psDeviceNode  The device node representing the device being
                             opened by a user mode process
@@ -431,7 +439,7 @@ int PVRSRVCommonDeviceResume(PVRSRV_DEVICE_NODE *psDeviceNode)
                             returned to the user mode process
 @Return       int           0 on success and a Linux error code otherwise
 */ /***************************************************************************/
-int PVRSRVCommonDeviceOpen(PVRSRV_DEVICE_NODE *psDeviceNode,
+int PVRSRVDeviceOpen(PVRSRV_DEVICE_NODE *psDeviceNode,
 						   struct drm_file *psDRMFile)
 {
 	PVRSRV_DATA *psPVRSRVData = PVRSRVGetPVRSRVData();
@@ -440,81 +448,38 @@ int PVRSRVCommonDeviceOpen(PVRSRV_DEVICE_NODE *psDeviceNode,
 	PVRSRV_ERROR eError;
 	int iErr = 0;
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSAcquireBridgeLock();
-#endif
-
 	if (!psPVRSRVData)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "%s: No device data", __func__));
 		iErr = -ENODEV;
-		goto e1;
+		goto out;
 	}
 
-	/* 
+	/*
 	 * If the first attempt already set the state to bad,
-	 * there is no point in going the second time, so get out 
+	 * there is no point in going the second time, so get out
 	 */
 	if (psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_BAD)
-	{    
+	{
 		PVR_DPF((PVR_DBG_ERROR, "%s: Driver already in bad state. Device open failed.",
 				 __func__));
 		iErr = -ENODEV;
-		goto e1; 
+		goto out;
 	}
 
 	if (psDeviceNode->eDevState == PVRSRV_DEVICE_STATE_INIT)
 	{
-		eError = PVRSRVDeviceInitialise(psDeviceNode);
+		eError = PVRSRVCommonDeviceInitialise(psDeviceNode);
 		if (eError != PVRSRV_OK)
 		{
 			PVR_DPF((PVR_DBG_ERROR, "%s: Failed to initialise device (%s)",
-					 __func__, PVRSRVGetErrorStringKM(eError)));
+					 __func__, PVRSRVGetErrorString(eError)));
 			iErr = -ENODEV;
-			goto e1;
+			goto out;
 		}
 
-#if defined(SUPPORT_GPUTRACE_EVENTS)
-		if (PVRGpuTraceEnabled())
-		{
-			PVRSRV_ERROR eError = PVRGpuTraceEnabledSetNoBridgeLock(psDeviceNode,
-			                                                        IMG_TRUE);
-			if (eError != PVRSRV_OK)
-			{
-				PVR_DPF((PVR_DBG_ERROR, "Failed to initialise GPU event tracing"
-				        " (%s)", PVRSRVGetErrorStringKM(eError)));
-			}
-
-			/* below functions will enable FTrace events which in turn will
-			 * execute HWPerf callbacks that set appropriate filter values
-			 * note: unfortunately the functions don't allow to pass private
-			 *       data so they enable events for all of the devices
-			 *       at once, which means that this can happen more than once
-			 *       if there is more than one device */
-
-			/* single events can be enabled by calling trace_set_clr_event()
-			 * with the event name, e.g.:
-			 * trace_set_clr_event("rogue", "rogue_ufo_update", 1) */
-			if (trace_set_clr_event("gpu", NULL, 1))
-			{
-				PVR_DPF((PVR_DBG_ERROR, "Failed to enable \"gpu\" event"
-				        " group"));
-			}
-			else
-			{
-				PVR_LOG(("FTrace events from \"gpu\" group enabled"));
-			}
-			if (trace_set_clr_event("rogue", NULL, 1))
-			{
-				PVR_DPF((PVR_DBG_ERROR, "Failed to enable \"rogue\" event"
-				        " group"));
-			}
-			else
-			{
-				PVR_LOG(("FTrace events from \"rogue\" group enabled"));
-			}
-		}
-
+#if defined(SUPPORT_RGX)
+		PVRGpuTraceInitIfEnabled(psDeviceNode);
 #endif
 	}
 
@@ -524,56 +489,39 @@ int PVRSRVCommonDeviceOpen(PVRSRV_DEVICE_NODE *psDeviceNode,
 	/*
 	 * Here we pass the file pointer which will passed through to our
 	 * OSConnectionPrivateDataInit function where we can save it so
-	 * we can back reference the file structure from it's connection
+	 * we can back reference the file structure from its connection
 	 */
-	eError = PVRSRVConnectionConnect(&pvConnectionData, (void *) &sPrivData);
+	eError = PVRSRVCommonConnectionConnect(&pvConnectionData, (void *) &sPrivData);
 	if (eError != PVRSRV_OK)
 	{
 		iErr = -ENOMEM;
-		goto e1;
+		goto out;
 	}
 
 	psDRMFile->driver_priv = pvConnectionData;
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSReleaseBridgeLock();
-#endif
 
 out:
 	return iErr;
-e1:
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSReleaseBridgeLock();
-#endif
-	goto out;
 }
 
 /**************************************************************************/ /*!
-@Function     PVRSRVCommonDeviceRelease
+@Function     PVRSRVDeviceRelease
 @Description  Common device release.
 @Input        psDeviceNode  The device node for the device that the given file
                             represents
 @Input        psDRMFile     The DRM file data that's being released
 @Return       void
 */ /***************************************************************************/
-void PVRSRVCommonDeviceRelease(PVRSRV_DEVICE_NODE *psDeviceNode,
+void PVRSRVDeviceRelease(PVRSRV_DEVICE_NODE *psDeviceNode,
 							   struct drm_file *psDRMFile)
 {
-	void *pvConnectionData;
+	void *pvConnectionData = psDRMFile->driver_priv;
 
 	PVR_UNREFERENCED_PARAMETER(psDeviceNode);
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSAcquireBridgeLock();
-#endif
-
-	pvConnectionData = psDRMFile->driver_priv;
+	psDRMFile->driver_priv = NULL;
 	if (pvConnectionData)
 	{
-		PVRSRVConnectionDisconnect(pvConnectionData);
-		psDRMFile->driver_priv = NULL;
+		PVRSRVCommonConnectionDisconnect(pvConnectionData);
 	}
-
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSReleaseBridgeLock();
-#endif
 }

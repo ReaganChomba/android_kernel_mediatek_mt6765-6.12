@@ -50,6 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "htbuffer_types.h"
 #include "tlstream.h"
 #include "pvrsrv_tlcommon.h"
+#include "img_defs.h"
 #include "img_types.h"
 #include "pvrsrv_error.h"
 #include "osfunc.h"
@@ -65,19 +66,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 /* number of times to try rewriting a log entry */
 #define HTB_LOG_RETRY_COUNT 5
 
-/* Host Trace Buffer name */
-#define HTB_STREAM_NAME "PVRHTBuffer"
-
 /*************************************************************************/ /*!
   Host Trace Buffer control information structure
 */ /**************************************************************************/
 typedef struct
 {
-	IMG_CHAR *pszBufferName;        /*!< Name to use for the trace buffer,
-                                         this will be required to request
-                                         trace data from TL.
-                                         Once set this may not be changed */
-
 	IMG_UINT32 ui32BufferSize;      /*!< Requested buffer size in bytes
                                          Once set this may not be changed */
 
@@ -109,6 +102,18 @@ typedef struct
 	IMG_UINT32 ui32SyncMarker;
 
 	IMG_BOOL bInitDone;             /* Set by HTBInit, reset by HTBDeInit */
+
+	POS_SPINLOCK hRepeatMarkerLock;     /*!< Spinlock used in HTBLogKM to protect global variables
+	                                     (ByteCount, OSTS, CRTS ClkSpeed)
+	                                     from becoming inconsistent due to calls from
+	                                     both KM and UM */
+
+	IMG_UINT32 ui32ByteCount; /* Byte count used for triggering repeat sync point */
+	/* static variables containing details of previous sync point */
+	IMG_UINT64 ui64OSTS;
+	IMG_UINT64 ui64CRTS;
+	IMG_UINT32 ui32ClkSpeed;
+
 } HTB_CTRL_INFO;
 
 
@@ -133,11 +138,20 @@ static_assert(3 == TL_OPMODE_BLOCK,       "Unexpected value for TL_OPMODE_BLOCK"
 
 static const IMG_UINT32 g_ui32TLBaseFlags; //TL_FLAG_NO_SIGNAL_ON_COMMIT
 
-/* Minimum TL buffer size,
- * large enough for around 60 worst case messages or 200 average messages
+/* Minimum TL buffer size.
+ * Large enough for around 60 worst case messages or 200 average messages
  */
 #define HTB_TL_BUFFER_SIZE_MIN	(0x10000)
 
+/* Minimum concentration of HTB packets in a TL Stream is 60%
+ * If we just put the HTB header in the TL stream (12 bytes), the TL overhead
+ * is 8 bytes for its own header, so for the smallest possible (and most
+ * inefficient) packet we have 3/5 of the buffer used for actual HTB data.
+ * This shift is used as a guaranteed estimation on when to produce a repeat
+ * packet. By shifting the size of the buffer by 1 we effectively /2 this
+ * under the 60% boundary chance we may have overwritten the marker and thus
+ * guaranteed to always have a marker in the stream */
+#define HTB_MARKER_PREDICTION_THRESHOLD(val) (val >> 1)
 
 static HTB_CTRL_INFO g_sCtrl;
 static IMG_BOOL g_bConfigured = IMG_FALSE;
@@ -155,7 +169,7 @@ static IMG_HANDLE g_hTLStream;
 static IMG_UINT32
 _LookupFlags( HTB_OPMODE_CTRL eMode )
 {
-	return (eMode < (sizeof(MapFlags)/sizeof(MapFlags[0])))? MapFlags[eMode]: 0;
+	return (eMode < ARRAY_SIZE(MapFlags)) ? MapFlags[eMode] : 0;
 }
 
 
@@ -183,7 +197,7 @@ static void _HTBLogDebugInfo(
 {
 	PVR_UNREFERENCED_PARAMETER(hDebugRequestHandle);
 
-	if (ui32VerbLevel == DEBUG_REQUEST_VERBOSITY_HIGH)
+	if (DD_VERB_LVL_ENABLED(ui32VerbLevel, DEBUG_REQUEST_VERBOSITY_HIGH))
 	{
 
 		if (g_bConfigured)
@@ -225,7 +239,7 @@ HTBDeviceCreate(
 	PVRSRV_ERROR eError;
 
 	eError = PVRSRVRegisterDbgRequestNotify(&psDeviceNode->hHtbDbgReqNotify,
-			psDeviceNode, &_HTBLogDebugInfo, DEBUG_REQUEST_HTB, NULL);
+			 psDeviceNode, &_HTBLogDebugInfo, DEBUG_REQUEST_HTB, NULL);
 	PVR_LOG_IF_ERROR(eError, "PVRSRVRegisterDbgRequestNotify");
 
 	return eError;
@@ -256,11 +270,6 @@ static IMG_UINT32 g_ui32HTBufferSize = HTB_TL_BUFFER_SIZE_MIN;
 /*
  * AppHint access routine forward definitions
  */
-static PVRSRV_ERROR _HTBSetBufSize(const PVRSRV_DEVICE_NODE *, const void *,
-                                  IMG_UINT32);
-static PVRSRV_ERROR _HTBGetBufSize(const PVRSRV_DEVICE_NODE *, const void *,
-                                  IMG_UINT32 *);
-
 static PVRSRV_ERROR _HTBSetLogGroup(const PVRSRV_DEVICE_NODE *, const void *,
                                     IMG_UINT32);
 static PVRSRV_ERROR _HTBReadLogGroup(const PVRSRV_DEVICE_NODE *, const void *,
@@ -272,77 +281,6 @@ static PVRSRV_ERROR _HTBReadOpMode(const PVRSRV_DEVICE_NODE *, const void *,
                                     IMG_UINT32 *);
 
 static void _OnTLReaderOpenCallback(void *);
-
-extern PVRSRV_ERROR HTB_UpdateFSEntry(IMG_UINT32);
-static PVRSRV_ERROR	_HTBSetBufSize(const PVRSRV_DEVICE_NODE *psDeviceNode,
-                                   const void *psPrivate,
-                                   IMG_UINT32 ui32Value)
-{
-	PVRSRV_ERROR eError = PVRSRV_OK;
-
-	g_ui32HTBufferSize = ui32Value * 1024;
-
-	if (g_ui32HTBufferSize < HTB_TL_BUFFER_SIZE_MIN)
-	{
-		g_ui32HTBufferSize = HTB_TL_BUFFER_SIZE_MIN;
-	}
-	PVR_UNREFERENCED_PARAMETER(psPrivate);
-
-	if (g_sCtrl.ui32BufferSize != g_ui32HTBufferSize)
-	{
-
-		/*
-		 * May need to reconfigure the Stream to reflect new data sizing.
-		 */
-		eError = HTB_UpdateFSEntry(g_ui32HTBufferSize);
-
-		PVR_LOGR_IF_ERROR(eError, "HTB_UpdateFSEntry");
-
-		/*
-		 * Now Close() the old and re-configure the new only if they
-		 * have been already configured.
-		 */
-		if (!g_bConfigured)
-		{
-			return PVRSRV_OK;
-		}
-
-		PVR_DPF((PVR_DBG_WARNING, "%s: Resetting TLStream to %dKiB",
-				__func__, g_ui32HTBufferSize / 1024));
-
-		PVR_ASSERT((g_hTLStream != NULL));
-
-		TLStreamClose(g_hTLStream);
-		g_hTLStream = NULL;
-
-		eError = TLStreamCreate(
-				&g_hTLStream,
-				PVRSRVGetPVRSRVData()->psHostMemDeviceNode,
-				g_sCtrl.pszBufferName,
-				g_sCtrl.ui32BufferSize,
-				_LookupFlags(HTB_OPMODE_DROPOLDEST) | g_ui32TLBaseFlags,
-				_OnTLReaderOpenCallback, NULL, NULL, NULL);
-		PVR_LOGR_IF_ERROR(eError, "TLStreamCreate");
-
-	}
-	return PVRSRV_OK;
-}
-
-/*
- * Return the current value of HTBufferSizeInKB
- */
-static PVRSRV_ERROR _HTBGetBufSize(const PVRSRV_DEVICE_NODE *psDeviceNode,
-                                  const void *psPrivate,
-                                  IMG_UINT32 *pui32Value)
-{
-	*pui32Value = g_ui32HTBufferSize / 1024;
-
-	PVR_UNREFERENCED_PARAMETER(psPrivate);
-
-	return PVRSRV_OK;
-}
-
-extern PVRSRV_ERROR HTB_CreateFSEntry(IMG_UINT32, const IMG_CHAR *);
 
 /************************************************************************/ /*!
  @Function      HTBInit
@@ -358,8 +296,8 @@ HTBInit(void)
 {
 	void			*pvAppHintState = NULL;
 	IMG_UINT32		ui32AppHintDefault;
-	PVRSRV_ERROR	eError;
 	IMG_UINT32		ui32BufBytes;
+	PVRSRV_ERROR	eError;
 
 	if (g_sCtrl.bInitDone)
 	{
@@ -369,12 +307,12 @@ HTBInit(void)
 
 	/*
 	 * Buffer Size can be configured by specifying a value in the AppHint
-	 * This will only take effect if it is a different value to that currently
-	 * being set.
+	 * This will only take effect at module load time so there is no query
+	 * or setting mechanism available.
 	 */
 	PVRSRVAppHintRegisterHandlersUINT32(APPHINT_ID_HTBufferSizeInKB,
-	                                    _HTBGetBufSize,
-	                                    _HTBSetBufSize,
+										NULL,
+										NULL,
 	                                    APPHINT_OF_DRIVER_NO_DEVICE,
 	                                    NULL);
 
@@ -400,8 +338,6 @@ HTBInit(void)
 
 	ui32BufBytes = g_ui32HTBufferSize * 1024;
 
-	g_sCtrl.pszBufferName = HTB_STREAM_NAME;
-
 	/* initialise rest of state */
 	g_sCtrl.ui32BufferSize =
 		(ui32BufBytes < HTB_TL_BUFFER_SIZE_MIN)
@@ -414,20 +350,22 @@ HTBInit(void)
 	g_sCtrl.eLogMode = HTB_LOGMODE_ALLPID;
 	g_sCtrl.bLogDropSignalled = IMG_FALSE;
 
-	/*
-	 * Initialise the debugFS entry point to decode the HTB via
-	 * <path>/pvr/host_trace
-	 */
-
-	eError = HTB_CreateFSEntry(g_sCtrl.ui32BufferSize, HTB_STREAM_NAME);
-
-	PVR_LOGR_IF_ERROR(eError, "HTB_CreateFSEntry");
+	eError = OSSpinLockCreate(&g_sCtrl.hRepeatMarkerLock);
+	PVR_LOG_RETURN_IF_ERROR(eError, "OSSpinLockCreate");
 
 	g_sCtrl.bInitDone = IMG_TRUE;
+
+	/* Log the current driver parameter setting for the HTBufferSizeInKB.
+	 * We do this here as there is no other infrastructure for obtaining
+	 * the value.
+	 */
+	if (g_ui32HTBufferSize != ui32AppHintDefault)
+	{
+		PVR_LOG(("Increasing HTBufferSize to %uKB", g_ui32HTBufferSize));
+	}
+
 	return PVRSRV_OK;
 }
-
-extern void HTB_DestroyFSEntry(void);
 
 /************************************************************************/ /*!
  @Function      HTBDeInit
@@ -440,15 +378,20 @@ extern void HTB_DestroyFSEntry(void);
 PVRSRV_ERROR
 HTBDeInit( void )
 {
+	if (!g_sCtrl.bInitDone)
+		return PVRSRV_OK;
+
 	if (g_hTLStream)
 	{
 		TLStreamClose( g_hTLStream );
 		g_hTLStream = NULL;
 	}
 
-	g_sCtrl.pszBufferName = NULL;
-
-	HTB_DestroyFSEntry();
+	if (g_sCtrl.hRepeatMarkerLock != NULL)
+	{
+		OSSpinLockDestroy(g_sCtrl.hRepeatMarkerLock);
+		g_sCtrl.hRepeatMarkerLock = NULL;
+	}
 
 	g_sCtrl.bInitDone = IMG_FALSE;
 	return PVRSRV_OK;
@@ -511,8 +454,10 @@ _OnTLReaderOpenCallback( void *pvArg )
 {
 	if ( g_hTLStream )
 	{
-		IMG_UINT32 ui32Time = OSClockus();
-		(void) HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_FWSYNC_SCALE,
+		IMG_UINT64 ui64Time;
+		OSClockMonotonicns64(&ui64Time);
+		(void) HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_FWSYNC_MARK_SCALE,
+		              g_sCtrl.ui32SyncMarker,
 		              ((IMG_UINT32)((g_sCtrl.ui64SyncOSTS>>32)&0xffffffff)),
 		              ((IMG_UINT32)(g_sCtrl.ui64SyncOSTS&0xffffffff)),
 		              ((IMG_UINT32)((g_sCtrl.ui64SyncCRTS>>32)&0xffffffff)),
@@ -556,18 +501,19 @@ HTBControlKM(
 	PVRSRV_ERROR eError = PVRSRV_OK;
 	IMG_UINT32 ui32RetryCount = HTB_LOG_RETRY_COUNT;
 	IMG_UINT32 i;
-	IMG_UINT32 ui32Time = OSClockus();
+	IMG_UINT64 ui64Time;
+	OSClockMonotonicns64(&ui64Time);
 
-	if ( !g_bConfigured && g_sCtrl.pszBufferName && ui32NumFlagGroups )
+	if ( !g_bConfigured && ui32NumFlagGroups )
 	{
 		eError = TLStreamCreate(
 				&g_hTLStream,
 				PVRSRVGetPVRSRVData()->psHostMemDeviceNode,
-				g_sCtrl.pszBufferName,
+				HTB_STREAM_NAME,
 				g_sCtrl.ui32BufferSize,
 				_LookupFlags(HTB_OPMODE_DROPOLDEST) | g_ui32TLBaseFlags,
 				_OnTLReaderOpenCallback, NULL, NULL, NULL);
-		PVR_LOGR_IF_ERROR(eError, "TLStreamCreate");
+		PVR_LOG_RETURN_IF_ERROR(eError, "TLStreamCreate");
 		g_bConfigured = IMG_TRUE;
 	}
 
@@ -580,7 +526,7 @@ HTBControlKM(
 			OSReleaseThreadQuanta();
 			eError = TLStreamReconfigure(g_hTLStream, _LookupFlags(g_sCtrl.eOpMode | g_ui32TLBaseFlags));
 		}
-		PVR_LOGR_IF_ERROR(eError, "TLStreamReconfigure");
+		PVR_LOG_RETURN_IF_ERROR(eError, "TLStreamReconfigure");
 	}
 
 	if ( ui32EnablePID )
@@ -625,26 +571,24 @@ HTBControlKM(
 	}
 
 	/* Dump the current configuration state */
-	eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_OPMODE, g_sCtrl.eOpMode);
+	eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_OPMODE, g_sCtrl.eOpMode);
 	PVR_LOG_IF_ERROR(eError, "HTBLog");
-	eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_ENABLE_GROUP, g_auiHTBGroupEnable[0]);
+	eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_ENABLE_GROUP, g_auiHTBGroupEnable[0]);
 	PVR_LOG_IF_ERROR(eError, "HTBLog");
-	eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_LOG_LEVEL, g_sCtrl.ui32LogLevel);
+	eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_LOG_LEVEL, g_sCtrl.ui32LogLevel);
 	PVR_LOG_IF_ERROR(eError, "HTBLog");
-	eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_LOGMODE, g_sCtrl.eLogMode);
+	eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_LOGMODE, g_sCtrl.eLogMode);
 	PVR_LOG_IF_ERROR(eError, "HTBLog");
 	for (i = 0; i < g_sCtrl.ui32PIDCount; i++)
 	{
-		eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_ENABLE_PID, g_sCtrl.aui32EnablePID[i]);
+		eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_ENABLE_PID, g_sCtrl.aui32EnablePID[i]);
 		PVR_LOG_IF_ERROR(eError, "HTBLog");
 	}
-
+	/* Else should never be hit as we set the spd when the power state is updated */
 	if (0 != g_sCtrl.ui32SyncMarker && 0 != g_sCtrl.ui32SyncCalcClkSpd)
 	{
-		eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_FWSYNC_MARK_RPT,
-				g_sCtrl.ui32SyncMarker);
-		PVR_LOG_IF_ERROR(eError, "HTBLog");
-		eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_FWSYNC_SCALE_RPT,
+		eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_FWSYNC_MARK_SCALE,
+				g_sCtrl.ui32SyncMarker,
 				((IMG_UINT32)((g_sCtrl.ui64SyncOSTS>>32)&0xffffffff)), ((IMG_UINT32)(g_sCtrl.ui64SyncOSTS&0xffffffff)),
 				((IMG_UINT32)((g_sCtrl.ui64SyncCRTS>>32)&0xffffffff)), ((IMG_UINT32)(g_sCtrl.ui64SyncCRTS&0xffffffff)),
 				g_sCtrl.ui32SyncCalcClkSpd);
@@ -688,26 +632,59 @@ HTBSyncPartitionMarker(
 	if ( g_hTLStream )
 	{
 		PVRSRV_ERROR eError;
-		IMG_UINT32 ui32Time = OSClockus();
-		eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_FWSYNC_MARK, ui32Marker);
-		if (PVRSRV_OK != eError)
-		{
-			PVR_DPF((PVR_DBG_WARNING, "%s() failed (%s) in %s()", "HTBLog", PVRSRVGETERRORSTRING(eError), __func__));
-		}
+		IMG_UINT64 ui64Time;
+		OSClockMonotonicns64(&ui64Time);
+
+		/* Else should never be hit as we set the spd when the power state is updated */
 		if (0 != g_sCtrl.ui32SyncCalcClkSpd)
 		{
-			eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_FWSYNC_SCALE,
+			eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_FWSYNC_MARK_SCALE,
+					ui32Marker,
 					((IMG_UINT32)((g_sCtrl.ui64SyncOSTS>>32)&0xffffffff)), ((IMG_UINT32)(g_sCtrl.ui64SyncOSTS&0xffffffff)),
 					((IMG_UINT32)((g_sCtrl.ui64SyncCRTS>>32)&0xffffffff)), ((IMG_UINT32)(g_sCtrl.ui64SyncCRTS&0xffffffff)),
 					g_sCtrl.ui32SyncCalcClkSpd);
-			if (PVRSRV_OK != eError)
-			{
-				PVR_DPF((PVR_DBG_WARNING, "%s() failed (%s) in %s()", "HTBLog", PVRSRVGETERRORSTRING(eError), __func__));
-			}
+			PVR_WARN_IF_ERROR(eError, "HTBLog");
 		}
 	}
 }
 
+/*************************************************************************/ /*!
+ @Function      HTBSyncPartitionMarkerRepeat
+ @Description   Write a HTB sync partition marker to the HTB log, given
+                the previous values to repeat.
+
+ @Input         ui33Marker      Marker value
+ @Input         ui64SyncOSTS    previous OSTS
+ @Input         ui64SyncCRTS    previous CRTS
+ @Input         ui32ClkSpeed    previous Clock speed
+
+*/ /**************************************************************************/
+void
+HTBSyncPartitionMarkerRepeat(
+	const IMG_UINT32 ui32Marker,
+	const IMG_UINT64 ui64SyncOSTS,
+	const IMG_UINT64 ui64SyncCRTS,
+	const IMG_UINT32 ui32ClkSpeed
+)
+{
+	if ( g_hTLStream )
+	{
+		PVRSRV_ERROR eError;
+		IMG_UINT64 ui64Time;
+		OSClockMonotonicns64(&ui64Time);
+
+		/* Else should never be hit as we set the spd when the power state is updated */
+		if (0 != ui32ClkSpeed)
+		{
+			eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_FWSYNC_MARK_SCALE,
+					ui32Marker,
+					((IMG_UINT32)((ui64SyncOSTS>>32)&0xffffffffU)), ((IMG_UINT32)(ui64SyncOSTS&0xffffffffU)),
+					((IMG_UINT32)((ui64SyncCRTS>>32)&0xffffffffU)), ((IMG_UINT32)(ui64SyncCRTS&0xffffffffU)),
+					ui32ClkSpeed);
+			PVR_WARN_IF_ERROR(eError, "HTBLog");
+		}
+	}
+}
 
 /*************************************************************************/ /*!
  @Function      HTBSyncScale
@@ -738,19 +715,17 @@ HTBSyncScale(
 	if (g_hTLStream && bLogValues)
 	{
 		PVRSRV_ERROR eError;
-		IMG_UINT32 ui32Time = OSClockus();
-		eError = HTBLog((IMG_HANDLE) NULL, 0, ui32Time, HTB_SF_CTRL_FWSYNC_SCALE,
+		IMG_UINT64 ui64Time;
+		OSClockMonotonicns64(&ui64Time);
+		eError = HTBLog((IMG_HANDLE) NULL, 0, ui64Time, HTB_SF_CTRL_FWSYNC_MARK_SCALE,
+				g_sCtrl.ui32SyncMarker,
 				((IMG_UINT32)((ui64OSTS>>32)&0xffffffff)), ((IMG_UINT32)(ui64OSTS&0xffffffff)),
 				((IMG_UINT32)((ui64CRTS>>32)&0xffffffff)), ((IMG_UINT32)(ui64CRTS&0xffffffff)),
 				ui32CalcClkSpd);
 		/*
 		 * Don't spam the log with non-failure cases
 		 */
-		if (PVRSRV_OK != eError)
-		{
-			PVR_DPF((PVR_DBG_WARNING, "%s() failed (%s) in %s()", "HTBLog",
-				PVRSRVGETERRORSTRING(eError), __func__));
-		}
+		PVR_WARN_IF_ERROR(eError, "HTBLog");
 	}
 }
 
@@ -765,11 +740,11 @@ HTBSyncScale(
                                 with a particular process, but performed by
                                 another can be logged correctly.
 
- @Input			ui32TimeStamp	The timestamp to be associated with this log event
+ @Input         ui64TimeStamp   The timestamp to be associated with this log event
 
- @Input         SF    			The log event ID
+ @Input         SF              The log event ID
 
- @Input			...				Log parameters
+ @Input         ...             Log parameters
 
  @Return        PVRSRV_OK       Success.
 
@@ -777,27 +752,38 @@ HTBSyncScale(
 PVRSRV_ERROR
 HTBLogKM(
 		IMG_UINT32 PID,
-		IMG_UINT32 ui32TimeStamp,
+		IMG_UINT64 ui64TimeStamp,
 		HTB_LOG_SFids SF,
 		IMG_UINT32 ui32NumArgs,
 		IMG_UINT32 * aui32Args
 )
 {
-	/* format of messages is: SF:PID:TIME:[PARn]*
-	 * 32-bit timestamp (us) gives about 1h before looping
-	 * Buffer allocated on the stack so don't need a semaphore to guard it
+	OS_SPINLOCK_FLAGS uiSpinLockFlags;
+	IMG_UINT32 ui32ReturnFlags = 0;
+
+	/* Local snapshot variables of global counters */
+	IMG_UINT64 ui64OSTSSnap;
+	IMG_UINT64 ui64CRTSSnap;
+	IMG_UINT32 ui32ClkSpeedSnap;
+
+	/* format of messages is: SF:PID:TIMEPT1:TIMEPT2:[PARn]*
+	 * Buffer is on the stack so we don't need a semaphore to guard it
 	 */
 	IMG_UINT32 aui32MessageBuffer[HTB_LOG_HEADER_SIZE+HTB_LOG_MAX_PARAMS];
 
 	/* Min HTB size is HTB_TL_BUFFER_SIZE_MIN : 10000 bytes and Max message/
 	 * packet size is 4*(HTB_LOG_HEADER_SIZE+HTB_LOG_MAX_PARAMS) = 72 bytes,
 	 * hence with these constraints this design is unlikely to get
-	 * PVRSRV_ERROR_TLPACKET_SIZE_LIMIT_EXCEEDED error*/
-
+	 * PVRSRV_ERROR_TLPACKET_SIZE_LIMIT_EXCEEDED error
+	 */
 	PVRSRV_ERROR eError = PVRSRV_ERROR_NOT_ENABLED;
 	IMG_UINT32 ui32RetryCount = HTB_LOG_RETRY_COUNT;
 	IMG_UINT32 * pui32Message = aui32MessageBuffer;
 	IMG_UINT32 ui32MessageSize = 4 * (HTB_LOG_HEADER_SIZE+ui32NumArgs);
+
+	PVR_LOG_GOTO_IF_INVALID_PARAM(aui32Args != NULL, eError, ReturnError);
+	PVR_LOG_GOTO_IF_INVALID_PARAM(ui32NumArgs == HTB_SF_PARAMNUM(SF), eError, ReturnError);
+	PVR_LOG_GOTO_IF_INVALID_PARAM(ui32NumArgs <= HTB_LOG_MAX_PARAMS, eError, ReturnError);
 
 	if ( g_hTLStream
 			&& ( 0 == PID || ~0 == PID || HTB_LOGMODE_ALLPID == g_sCtrl.eLogMode || _ValidPID(PID) )
@@ -807,18 +793,19 @@ HTBLogKM(
 	{
 		*pui32Message++ = SF;
 		*pui32Message++ = PID;
-		*pui32Message++ = ui32TimeStamp;
+		*pui32Message++ = ((IMG_UINT32)((ui64TimeStamp>>32)&0xffffffff));
+		*pui32Message++ = ((IMG_UINT32)(ui64TimeStamp&0xffffffff));
 		while ( ui32NumArgs )
 		{
 			ui32NumArgs--;
 			pui32Message[ui32NumArgs] = aui32Args[ui32NumArgs];
 		}
 
-		eError = TLStreamWrite( g_hTLStream, (IMG_UINT8*)aui32MessageBuffer, ui32MessageSize );
+		eError = TLStreamWriteRetFlags( g_hTLStream, (IMG_UINT8*)aui32MessageBuffer, ui32MessageSize, &ui32ReturnFlags );
 		while ( PVRSRV_ERROR_NOT_READY == eError && ui32RetryCount-- )
 		{
 			OSReleaseThreadQuanta();
-			eError = TLStreamWrite( g_hTLStream, (IMG_UINT8*)aui32MessageBuffer, ui32MessageSize );
+			eError = TLStreamWriteRetFlags( g_hTLStream, (IMG_UINT8*)aui32MessageBuffer, ui32MessageSize, &ui32ReturnFlags );
 		}
 
 		if ( PVRSRV_OK == eError )
@@ -833,9 +820,66 @@ HTBLogKM(
 		{
 			g_sCtrl.bLogDropSignalled = IMG_TRUE;
 		}
+
 	}
 
+	if (SF == HTB_SF_CTRL_FWSYNC_MARK_SCALE)
+	{
+		OSSpinLockAcquire(g_sCtrl.hRepeatMarkerLock, uiSpinLockFlags);
+
+		/* If a marker is being placed reset byte count from last marker */
+		g_sCtrl.ui32ByteCount = 0;
+		g_sCtrl.ui64OSTS = (IMG_UINT64)aui32Args[HTB_ARG_OSTS_PT1] << 32 | aui32Args[HTB_ARG_OSTS_PT2];
+		g_sCtrl.ui64CRTS = (IMG_UINT64)aui32Args[HTB_ARG_CRTS_PT1] << 32 | aui32Args[HTB_ARG_CRTS_PT2];
+		g_sCtrl.ui32ClkSpeed = aui32Args[HTB_ARG_CLKSPD];
+
+		OSSpinLockRelease(g_sCtrl.hRepeatMarkerLock, uiSpinLockFlags);
+	}
+	else
+	{
+		OSSpinLockAcquire(g_sCtrl.hRepeatMarkerLock, uiSpinLockFlags);
+		/* Increase global count */
+		g_sCtrl.ui32ByteCount += ui32MessageSize;
+
+		/* Check if packet has overwritten last marker/rpt &&
+		   If the packet count is over half the size of the buffer */
+		if (ui32ReturnFlags & TL_FLAG_OVERWRITE_DETECTED &&
+				 g_sCtrl.ui32ByteCount > HTB_MARKER_PREDICTION_THRESHOLD(g_sCtrl.ui32BufferSize))
+		{
+			/* Take snapshot of global variables */
+			ui64OSTSSnap = g_sCtrl.ui64OSTS;
+			ui64CRTSSnap = g_sCtrl.ui64CRTS;
+			ui32ClkSpeedSnap = g_sCtrl.ui32ClkSpeed;
+			/* Reset global variable counter */
+			g_sCtrl.ui32ByteCount = 0;
+			OSSpinLockRelease(g_sCtrl.hRepeatMarkerLock, uiSpinLockFlags);
+
+			/* Produce a repeat marker */
+			HTBSyncPartitionMarkerRepeat(g_sCtrl.ui32SyncMarker, ui64OSTSSnap, ui64CRTSSnap, ui32ClkSpeedSnap);
+		}
+		else
+		{
+			OSSpinLockRelease(g_sCtrl.hRepeatMarkerLock, uiSpinLockFlags);
+		}
+	}
+
+ReturnError:
 	return eError;
 }
 
+/*************************************************************************/ /*!
+ @Function      HTBIsConfigured
+ @Description   Determine if HTB stream has been configured
+
+ @Input         none
+
+ @Return        IMG_FALSE       Stream has not been configured
+                IMG_TRUE        Stream has been configured
+
+*/ /**************************************************************************/
+IMG_BOOL
+HTBIsConfigured(void)
+{
+	return g_bConfigured;
+}
 /* EOF */

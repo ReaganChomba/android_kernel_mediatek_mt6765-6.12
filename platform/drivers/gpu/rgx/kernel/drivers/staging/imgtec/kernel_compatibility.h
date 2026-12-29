@@ -53,6 +53,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * possible version :)
  */
 
+/* Linux 3.6 introduced seq_vprintf(). Earlier versions don't have this
+ * so we work around the limitation by vsnprintf() + seq_puts().
+ */
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))
+#define seq_vprintf(seq_file, fmt, args) \
+do { \
+	char aszBuffer[512]; /* maximum message buffer size */ \
+	vsnprintf(aszBuffer, sizeof(aszBuffer), fmt, args); \
+	seq_puts(seq_file, aszBuffer); \
+} while (0)
+#endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)) */
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 7, 0))
 
@@ -72,7 +83,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
 
 /* Linux 3.19 removed get_unused_fd() */
-/* get_unused_fd_flags  was introduced in 3.7 */
+/* get_unused_fd_flags was introduced in 3.7 */
 #define get_unused_fd() get_unused_fd_flags(0)
 
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)) */
@@ -121,7 +132,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #if defined(CONFIG_ARM)
 /* Linux 3.13 renamed ioremap_cached to ioremap_cache */
-#define ioremap_cache(cookie,size) ioremap_cached(cookie,size)
+#define ioremap_cache(cookie, size) ioremap_cached(cookie, size)
 #endif /* defined(CONFIG_ARM) */
 
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(3, 13, 0)) */
@@ -153,6 +164,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 #define drm_crtc_send_vblank_event(crtc, e) drm_send_vblank_event((crtc)->dev, drm_crtc_index(crtc), e)
 
+/* seq_has_overflowed() was introduced in 3.19 but the structure elements
+ * have been available since 2.x
+ */
+#include <linux/seq_file.h>
+static inline bool seq_has_overflowed(struct seq_file *m)
+{
+	return m->count == m->size;
+}
+
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)) */
 
 
@@ -169,6 +189,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)) */
 
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 3, 0))
+#define drm_fb_helper_unregister_fbi(fb_helper) \
+	({ \
+		if ((fb_helper) && (fb_helper)->fbdev) \
+			unregister_framebuffer((fb_helper)->fbdev); \
+	})
+#endif
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 0))
 
@@ -191,18 +218,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 /* Linux 4.5 added a new printf-style parameter for debug messages */
 
 #define drm_encoder_init(dev, encoder, funcs, encoder_type, name, ...) \
-        drm_encoder_init(dev, encoder, funcs, encoder_type)
+	drm_encoder_init(dev, encoder, funcs, encoder_type)
 
 #define drm_universal_plane_init(dev, plane, possible_crtcs, funcs, formats, format_count, format_modifiers, type, name, ...) \
-        ({ (void) format_modifiers; drm_universal_plane_init(dev, plane, possible_crtcs, funcs, formats, format_count, type); })
+	({ (void) format_modifiers; drm_universal_plane_init(dev, plane, possible_crtcs, funcs, formats, format_count, type); })
 
 #define drm_crtc_init_with_planes(dev, crtc, primary, cursor, funcs, name, ...) \
-        drm_crtc_init_with_planes(dev, crtc, primary, cursor, funcs)
+	drm_crtc_init_with_planes(dev, crtc, primary, cursor, funcs)
 
 #elif (LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0))
 
 #define drm_universal_plane_init(dev, plane, possible_crtcs, funcs, formats, format_count, format_modifiers, type, name, ...) \
-        ({ (void) format_modifiers; drm_universal_plane_init(dev, plane, possible_crtcs, funcs, formats, format_count, type, name, ##__VA_ARGS__); })
+	({ (void) format_modifiers; drm_universal_plane_init(dev, plane, possible_crtcs, funcs, formats, format_count, type, name, ##__VA_ARGS__); })
 
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)) */
 
@@ -254,6 +281,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 /* Linux 4.9 changed the second argument to a drm_file pointer */
 #define drm_vma_node_is_allowed(node, file_priv) drm_vma_node_is_allowed(node, (file_priv)->filp)
+#define drm_vma_node_allow(node, file_priv) drm_vma_node_allow(node, (file_priv)->filp)
+#define drm_vma_node_revoke(node, file_priv) drm_vma_node_revoke(node, (file_priv)->filp)
 
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)) */
 
@@ -262,6 +291,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define drm_mm_insert_node(mm, node, size) drm_mm_insert_node(mm, node, size, 0, DRM_MM_SEARCH_DEFAULT)
 
 #define drm_helper_mode_fill_fb_struct(dev, fb, mode_cmd) drm_helper_mode_fill_fb_struct(fb, mode_cmd)
+#define drm_fb_helper_init(dev, helper, max_conn_count) \
+	drm_fb_helper_init(dev, helper, 1, max_conn_count)
 
 /*
  * In Linux Kernels >= 4.12 for x86 another level of page tables has been
@@ -296,39 +327,139 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0))
 
+#define drm_dev_put(dev) drm_dev_unref(dev)
+
 #define drm_mode_object_find(dev, file_priv, id, type) drm_mode_object_find(dev, id, type)
 #define drm_encoder_find(dev, file_priv, id) drm_encoder_find(dev, id)
 
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)) */
 
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 16, 0))
+
+#define drm_atomic_helper_check_plane_state(plane_state, crtc_state, \
+											min_scale, max_scale, \
+											can_position, can_update_disabled) \
+	({ \
+		const struct drm_rect __clip = { \
+			.x2 = crtc_state->crtc->mode.hdisplay, \
+			.y2 = crtc_state->crtc->mode.vdisplay, \
+		}; \
+		int __ret = drm_plane_helper_check_state(plane_state, \
+												 &__clip, \
+												 min_scale, max_scale, \
+												 can_position, \
+												 can_update_disabled); \
+		__ret; \
+	})
+
+#elif (LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0))
+
+#define drm_atomic_helper_check_plane_state(plane_state, crtc_state, \
+											min_scale, max_scale, \
+											can_position, can_update_disabled) \
+	({ \
+		const struct drm_rect __clip = { \
+			.x2 = crtc_state->crtc->mode.hdisplay, \
+			.y2 = crtc_state->crtc->mode.vdisplay, \
+		}; \
+		int __ret = drm_atomic_helper_check_plane_state(plane_state, \
+														crtc_state, \
+														&__clip, \
+														min_scale, max_scale, \
+														can_position, \
+														can_update_disabled); \
+		__ret; \
+	})
+
+#endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)) */
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0))
+
+#define drm_connector_attach_encoder(connector, encoder) \
+	drm_mode_connector_attach_encoder(connector, encoder)
+
+#define drm_connector_update_edid_property(connector, edid) \
+	drm_mode_connector_update_edid_property(connector, edid)
+
+#endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)) */
+
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
+
 /*
- * X652 6.12 port: blocks for kernels newer than the DDK release (4.15).
- * Only APIs used by the MT6765 build are covered; see PORTING.md.
+ * Work around architectures, e.g. MIPS, that define copy_from_user and
+ * copy_to_user as macros that call access_ok, as this gets redefined below.
+ * As of kernel 4.12, these functions are no longer defined per-architecture
+ * so this work around isn't needed.
  */
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
-
-#include <linux/string.h>
-
-/*
- * Linux 6.8 removed strlcpy(). The DDK uses its return value (strlen(src))
- * to detect truncation, which strscpy() does not return, so this is the
- * 4.9 lib/string.c:139-149 implementation under a private name.
- */
-static inline size_t pvr_strlcpy(char *dest, const char *src, size_t size)
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
+#if defined(copy_from_user)
+ /*
+  * NOTE: This function should not be called directly as it exists simply to
+  * work around copy_from_user being defined as a macro that calls access_ok.
+  */
+static inline int
+__pvr_copy_from_user(void *to, const void __user *from, unsigned long n)
 {
-	size_t ret = strlen(src);
-
-	if (size) {
-		size_t len = (ret >= size) ? size - 1 : ret;
-
-		memcpy(dest, src, len);
-		dest[len] = '\0';
-	}
-	return ret;
+	return copy_from_user(to, from, n);
 }
-#define strlcpy(dest, src, size) pvr_strlcpy(dest, src, size)
 
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)) */
+#undef copy_from_user
+#define copy_from_user(to, from, n) __copy_from_user(to, from, n)
+#endif
+
+#if defined(copy_to_user)
+ /*
+  * NOTE: This function should not be called directly as it exists simply to
+  * work around copy_to_user being defined as a macro that calls access_ok.
+  */
+static inline int
+__pvr_copy_to_user(void __user *to, const void *from, unsigned long n)
+{
+	return copy_to_user(to, from, n);
+}
+
+#undef copy_to_user
+#define copy_to_user(to, from, n) __copy_to_user(to, from, n)
+#endif
+#endif
+
+/*
+ * Linux 5.0 dropped the type argument.
+ *
+ * This is unused in at least Linux 3.4 and above for all architectures other
+ * than 'um' (User Mode Linux), which stopped using it in 4.2.
+ */
+#if defined(access_ok)
+ /*
+  * NOTE: This function should not be called directly as it exists simply to
+  * work around access_ok being defined as a macro.
+  */
+static inline int
+__pvr_access_ok_compat(int type, const void __user * addr, unsigned long size)
+{
+	return access_ok(type, addr, size);
+}
+
+#undef access_ok
+#define access_ok(addr, size) __pvr_access_ok_compat(0, addr, size)
+#else
+#define access_ok(addr, size) access_ok(0, addr, size)
+#endif
+
+#endif
+
+#if defined(CONFIG_L4)
+
+/*
+ * Headers shouldn't normally be included by this file but this is a special
+ * case to access the memory translation API when running on the L4 ukernel
+ */
+#include <asm/api-l4env/api.h>
+
+#undef page_to_phys
+#define page_to_phys(x) l4x_virt_to_phys((void *)((phys_addr_t)page_to_pfn(x) << PAGE_SHIFT))
+
+#endif /* defined(CONFIG_L4) */
 
 #endif /* __KERNEL_COMPATIBILITY_H__ */

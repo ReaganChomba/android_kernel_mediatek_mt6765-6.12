@@ -1,8 +1,8 @@
 /*************************************************************************/ /*!
 @File
-@Title		Resource Handle Manager
+@Title          Resource Handle Manager
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
-@Description	Provide resource handle management
+@Description    Provide resource handle management
 @License        Dual MIT/GPLv2
 
 The contents of this file are subject to the MIT license as set out below.
@@ -63,14 +63,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "allocmem.h"
 #include "pvr_debug.h"
 #include "connection_server.h"
+#include "pvrsrv.h"
 
 #define	HANDLE_HASH_TAB_INIT_SIZE		32
 
-#define	SET_FLAG(v, f)				((void)((v) |= (f)))
-#define	CLEAR_FLAG(v, f)			((void)((v) &= (IMG_UINT)~(f)))
-#define	TEST_FLAG(v, f)				((IMG_BOOL)(((v) & (f)) != 0))
-
-#define	TEST_ALLOC_FLAG(psHandleData, f)	TEST_FLAG((psHandleData)->eFlag, f)
+#define	TEST_FLAG(v, f) BITMASK_HAS(v, f)
+#define	TEST_ALLOC_FLAG(psHandleData, f) BITMASK_HAS((psHandleData)->eFlag, f)
 
 
 /* Linked list structure. Used for both the list head and list items */
@@ -113,6 +111,15 @@ typedef struct _HANDLE_DATA_
 	 * reference count hits zero
 	 */
 	IMG_UINT32 ui32RefCount;
+
+#if defined(PVRSRV_DEBUG_HANDLE_LOCK)
+	/* Store the handle base used for this handle, so we
+	 * can later access the handle base lock (or check if
+	 * it has been already acquired)
+	 */
+	PVRSRV_HANDLE_BASE *psBase;
+#endif
+
 } HANDLE_DATA;
 
 struct _HANDLE_BASE_
@@ -126,6 +133,9 @@ struct _HANDLE_BASE_
 	 * pointers to handles.
 	 */
 	HASH_TABLE *psHashTab;
+
+	/* Type specific (connection/global/process) Lock handle */
+	POS_LOCK hLock;
 
 	/* Can be connection, process, global */
 	PVRSRV_HANDLE_BASE_TYPE eType;
@@ -148,28 +158,36 @@ enum eHandKey
 /* HAND_KEY is the type of the hash table key */
 typedef uintptr_t HAND_KEY[HAND_KEY_LEN];
 
+typedef struct FREE_HANDLE_DATA_TAG
+{
+	PVRSRV_HANDLE_BASE *psBase;
+	PVRSRV_HANDLE_TYPE eHandleFreeType;
+	/* timing data (ns) to release bridge lock upon the deadline */
+	IMG_UINT64 ui64TimeStart;
+	IMG_UINT64 ui64MaxBridgeTime;
+} FREE_HANDLE_DATA;
+
+typedef struct FREE_KERNEL_HANDLE_DATA_TAG
+{
+	PVRSRV_HANDLE_BASE *psBase;
+	HANDLE_DATA *psProcessHandleData;
+	IMG_HANDLE hKernelHandle;
+} FREE_KERNEL_HANDLE_DATA;
+
 /* Stores a pointer to the function table of the handle back-end in use */
 static HANDLE_IMPL_FUNCTAB const *gpsHandleFuncs;
 
-/*
- * Global lock added to avoid to call the handling functions
- * only in a single threaded context.
- */
-static POS_LOCK gHandleLock;
+static POS_LOCK gKernelHandleLock;
 static IMG_BOOL gbLockInitialised = IMG_FALSE;
 
-void LockHandle(void)
+void LockHandle(PVRSRV_HANDLE_BASE *psBase)
 {
-	lockdep_off();
-	OSLockAcquire(gHandleLock);
-	lockdep_on();
+	OSLockAcquire(psBase->hLock);
 }
 
-void UnlockHandle(void)
+void UnlockHandle(PVRSRV_HANDLE_BASE *psBase)
 {
-	lockdep_off();
-	OSLockRelease(gHandleLock);
-	lockdep_on();
+	OSLockRelease(psBase->hLock);
 }
 
 /*
@@ -184,8 +202,8 @@ PVRSRV_HANDLE_BASE *gpsKernelHandleBase = NULL;
  */
 static inline IMG_UINT32 _HandleRef(HANDLE_DATA *psHandleData)
 {
-#if defined PVRSRV_DEBUG_HANDLE_LOCK
-	if (!OSLockIsLocked(gHandleLock))
+#if defined(PVRSRV_DEBUG_HANDLE_LOCK)
+	if (!OSLockIsLocked(psHandleData->psBase->hLock))
 	{
 		PVR_DPF((PVR_DBG_ERROR, "%s: Handle lock is not locked", __func__));
 		OSDumpStack();
@@ -201,8 +219,8 @@ static inline IMG_UINT32 _HandleRef(HANDLE_DATA *psHandleData)
  */
 static inline IMG_UINT32 _HandleUnref(HANDLE_DATA *psHandleData)
 {
-#if defined PVRSRV_DEBUG_HANDLE_LOCK
-	if (!OSLockIsLocked(gHandleLock))
+#if defined(PVRSRV_DEBUG_HANDLE_LOCK)
+	if (!OSLockIsLocked(psHandleData->psBase->hLock))
 	{
 		PVR_DPF((PVR_DBG_ERROR, "%s: Handle lock is not locked", __func__));
 		OSDumpStack();
@@ -220,7 +238,7 @@ static const IMG_CHAR *HandleTypeToString(PVRSRV_HANDLE_TYPE eType)
 	#define HANDLETYPE(x) \
 			case PVRSRV_HANDLE_TYPE_##x: \
 				return #x;
-	switch(eType)
+	switch (eType)
 	{
 		#include "handle_types.h"
 		#undef HANDLETYPE
@@ -229,25 +247,35 @@ static const IMG_CHAR *HandleTypeToString(PVRSRV_HANDLE_TYPE eType)
 			return "INVALID";
 	}
 }
-#endif /* PVRSRV_NEED_PVR_DPF */
+
+static const IMG_CHAR *HandleBaseTypeToString(PVRSRV_HANDLE_BASE_TYPE eType)
+{
+	#define HANDLEBASETYPE(x) \
+			case PVRSRV_HANDLE_BASE_TYPE_##x: \
+				return #x;
+	switch (eType)
+	{
+		HANDLEBASETYPE(CONNECTION);
+		HANDLEBASETYPE(PROCESS);
+		HANDLEBASETYPE(GLOBAL);
+		#undef HANDLEBASETYPE
+
+		default:
+			return "INVALID";
+	}
+}
+#endif
 
 /*!
-******************************************************************************
-
- @Function	GetHandleData
-
- @Description	Get the handle data structure for a given handle
-
- @Input		psBase - pointer to handle base structure
-		ppsHandleData - location to return pointer to handle data structure
-		hHandle - handle from client
-		eType - handle type or PVRSRV_HANDLE_TYPE_NONE if the
-			handle type is not to be checked.
-
- @Output	ppsHandleData - points to a pointer to the handle data structure
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      GetHandleData
+ @Description   Get the handle data structure for a given handle
+ @Input         psBase - pointer to handle base structure
+                hHandle - handle from client
+                eType - handle type or PVRSRV_HANDLE_TYPE_NONE if the handle
+                        type is not to be checked.
+ @Output        ppsHandleData - pointer to a pointer to the handle data struct
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(GetHandleData)
@@ -264,16 +292,13 @@ PVRSRV_ERROR GetHandleData(PVRSRV_HANDLE_BASE *psBase,
 	eError = gpsHandleFuncs->pfnGetHandleData(psBase->psImplBase,
 						  hHandle,
 						  (void **)&psHandleData);
-	if (eError != PVRSRV_OK)
-	{
-		return eError;
-	}
+	PVR_RETURN_IF_ERROR(eError);
 
 	/*
 	 * Unless PVRSRV_HANDLE_TYPE_NONE was passed in to this function,
 	 * check handle is of the correct type.
 	 */
-	if (eType != PVRSRV_HANDLE_TYPE_NONE && eType != psHandleData->eType)
+	if (unlikely(eType != PVRSRV_HANDLE_TYPE_NONE && eType != psHandleData->eType))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
 			 "GetHandleData: Type mismatch. Lookup request: Handle %p, type: %s (%u) but stored handle is type %s (%u)",
@@ -292,17 +317,13 @@ PVRSRV_ERROR GetHandleData(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	HandleListInit
-
- @Description	Initialise a linked list structure embedded in a handle
-		structure.
-
- @Input		hHandle - handle containing the linked list structure
-		psList - pointer to linked list structure
-		hParent - parent handle or NULL
-
+*******************************************************************************
+ @Function      HandleListInit
+ @Description   Initialise a linked list structure embedded in a handle
+                structure.
+ @Input         hHandle - handle containing the linked list structure
+                psList - pointer to linked list structure
+                hParent - parent handle or NULL
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(HandleListInit)
@@ -316,15 +337,11 @@ void HandleListInit(IMG_HANDLE hHandle, HANDLE_LIST *psList, IMG_HANDLE hParent)
 }
 
 /*!
-******************************************************************************
-
- @Function	InitParentList
-
- @Description	Initialise the children list head in a handle structure.
-		The children are the subhandles of this handle.
-
- @Input		psHandleData - pointer to handle data structure
-
+*******************************************************************************
+ @Function      InitParentList
+ @Description   Initialise the children list head in a handle structure.
+                The children are the subhandles of this handle.
+ @Input         psHandleData - pointer to handle data structure
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(InitParentList)
@@ -338,16 +355,12 @@ void InitParentList(HANDLE_DATA *psHandleData)
 }
 
 /*!
-******************************************************************************
+*******************************************************************************
 
- @Function	InitChildEntry
-
- @Description	Initialise the child list entry in a handle structure.
-		The list entry is used to link together subhandles of
-		a given handle.
-
- @Input		psHandleData - pointer to handle data structure
-
+ @Function      InitChildEntry
+ @Description   Initialise the child list entry in a handle structure. The list
+                entry is used to link together subhandles of a given handle.
+ @Input         psHandleData - pointer to handle data structure
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(InitChildEntry)
@@ -359,17 +372,12 @@ void InitChildEntry(HANDLE_DATA *psHandleData)
 }
 
 /*!
-******************************************************************************
-
- @Function	HandleListIsEmpty
-
- @Description	Determine whether a given linked list is empty.
-
- @Input		hHandle - handle containing the list head
-		psList - pointer to the list head
-
- @Return	IMG_TRUE if the list is empty, IMG_FALSE if it isn't.
-
+*******************************************************************************
+ @Function      HandleListIsEmpty
+ @Description   Determine whether a given linked list is empty.
+ @Input         hHandle - handle containing the list head
+                psList - pointer to the list head
+ @Return        IMG_TRUE if the list is empty, IMG_FALSE if it isn't.
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(HandleListIsEmpty)
@@ -381,7 +389,7 @@ IMG_BOOL HandleListIsEmpty(IMG_HANDLE hHandle, HANDLE_LIST *psList) /* Instead o
 
 	bIsEmpty = (IMG_BOOL)(psList->hNext == hHandle);
 
-#ifdef	DEBUG
+#ifdef DEBUG
 	{
 		IMG_BOOL bIsEmpty2;
 
@@ -395,16 +403,11 @@ IMG_BOOL HandleListIsEmpty(IMG_HANDLE hHandle, HANDLE_LIST *psList) /* Instead o
 
 #ifdef DEBUG
 /*!
-******************************************************************************
-
- @Function	NoChildren
-
- @Description	Determine whether a handle has any subhandles
-
- @Input		psHandleData - pointer to handle data structure
-
- @Return	IMG_TRUE if the handle has no subhandles, IMG_FALSE if it does.
-
+*******************************************************************************
+ @Function      NoChildren
+ @Description   Determine whether a handle has any subhandles
+ @Input         psHandleData - pointer to handle data structure
+ @Return        IMG_TRUE if the handle has no subhandles, IMG_FALSE if it does.
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(NoChildren)
@@ -418,16 +421,11 @@ IMG_BOOL NoChildren(HANDLE_DATA *psHandleData)
 }
 
 /*!
-******************************************************************************
-
- @Function	NoParent
-
- @Description	Determine whether a handle is a subhandle
-
- @Input		psHandleData - pointer to handle data structure
-
- @Return	IMG_TRUE if the handle is not a subhandle, IMG_FALSE if it is.
-
+*******************************************************************************
+ @Function      NoParent
+ @Description   Determine whether a handle is a subhandle
+ @Input         psHandleData - pointer to handle data structure
+ @Return        IMG_TRUE if the handle is not a subhandle, IMG_FALSE if it is.
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(NoParent)
@@ -441,25 +439,18 @@ IMG_BOOL NoParent(HANDLE_DATA *psHandleData)
 
 		return IMG_TRUE;
 	}
-	else
-	{
-		PVR_ASSERT(psHandleData->sSiblings.hParent != NULL);
-	}
+
+	PVR_ASSERT(psHandleData->sSiblings.hParent != NULL);
 	return IMG_FALSE;
 }
 #endif /*DEBUG*/
 
 /*!
-******************************************************************************
-
- @Function	ParentHandle
-
- @Description	Determine the parent of a handle
-
- @Input		psHandleData - pointer to handle data structure
-
- @Return	Parent handle, or NULL if the handle is not a subhandle.
-
+*******************************************************************************
+ @Function      ParentHandle
+ @Description   Determine the parent of a handle
+ @Input         psHandleData - pointer to handle data structure
+ @Return        Parent handle, or NULL if the handle is not a subhandle.
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(ParentHandle)
@@ -494,46 +485,37 @@ HANDLE_LIST *GetHandleListFromHandleAndOffset(PVRSRV_HANDLE_BASE *psBase,
 					      size_t uiEntryOffset)
 {
 	HANDLE_DATA *psHandleData = NULL;
-	PVRSRV_ERROR eError;
 
 	PVR_ASSERT(psBase != NULL);
 
-	eError = GetHandleData(psBase,
-			       &psHandleData,
-			       hEntry,
-			       PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
+	if (GetHandleData(psBase, &psHandleData, hEntry,
+	                  PVRSRV_HANDLE_TYPE_NONE) != PVRSRV_OK)
 	{
 		return NULL;
 	}
 
 	if (hEntry == hParent)
 	{
-		return (HANDLE_LIST *)((IMG_CHAR *)psHandleData + uiParentOffset);
+		return (HANDLE_LIST *)IMG_OFFSET_ADDR(psHandleData, uiParentOffset);
 	}
 	else
 	{
-		return (HANDLE_LIST *)((IMG_CHAR *)psHandleData + uiEntryOffset);
+		return (HANDLE_LIST *)IMG_OFFSET_ADDR(psHandleData, uiEntryOffset);
 	}
 }
 
 /*!
-******************************************************************************
-
- @Function	HandleListInsertBefore
-
- @Description	Insert a handle before a handle currently on the list.
-
- @Input		hEntry - handle to be inserted after
-		psEntry - pointer to handle structure to be inserted after
-		uiParentOffset - offset to list head struct in handle structure
-		hNewEntry - handle to be inserted
-		psNewEntry - pointer to handle structure of item to be inserted
-		uiEntryOffset - offset of list item struct in handle structure
-		hParent - parent handle of hNewEntry
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      HandleListInsertBefore
+ @Description   Insert a handle before a handle currently on the list.
+ @Input         hEntry - handle to be inserted after
+                psEntry - pointer to handle structure to be inserted after
+                uiParentOffset - offset to list head struct in handle structure
+                hNewEntry - handle to be inserted
+                psNewEntry - pointer to handle structure of item to be inserted
+                uiEntryOffset - offset of list item struct in handle structure
+                hParent - parent handle of hNewEntry
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(HandleListInsertBefore)
@@ -550,10 +532,9 @@ PVRSRV_ERROR HandleListInsertBefore(PVRSRV_HANDLE_BASE *psBase,
 {
 	HANDLE_LIST *psPrevEntry;
 
-	if (psBase == NULL || psEntry == NULL || psNewEntry == NULL)
-	{
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psEntry != NULL, "psEntry");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psNewEntry != NULL, "psNewEntry");
 
 	psPrevEntry = GetHandleListFromHandleAndOffset(psBase,
 						       psEntry->hPrev,
@@ -593,17 +574,12 @@ PVRSRV_ERROR HandleListInsertBefore(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	AdoptChild
-
- @Description	Assign a subhandle to a handle
-
- @Input		psParentData - pointer to handle structure of parent handle
-		psChildData - pointer to handle structure of child subhandle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      AdoptChild
+ @Description   Assign a subhandle to a handle
+ @Input         psParentData - pointer to handle structure of parent handle
+                psChildData - pointer to handle structure of child subhandle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(AdoptChild)
@@ -628,19 +604,14 @@ PVRSRV_ERROR AdoptChild(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	HandleListRemove
-
- @Description	Remove a handle from a list
-
- @Input		hEntry - handle to be removed
-		psEntry - pointer to handle structure of item to be removed
-		uiEntryOffset - offset of list item struct in handle structure
-		uiParentOffset - offset to list head struct in handle structure
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      HandleListRemove
+ @Description   Remove a handle from a list
+ @Input         hEntry - handle to be removed
+                psEntry - pointer to handle structure of item to be removed
+                uiEntryOffset - offset of list item struct in handle structure
+                uiParentOffset - offset to list head struct in handle structure
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(HandleListRemove)
@@ -652,10 +623,8 @@ PVRSRV_ERROR HandleListRemove(PVRSRV_HANDLE_BASE *psBase,
 			      size_t uiEntryOffset,
 			      size_t uiParentOffset)
 {
-	if (psBase == NULL || psEntry == NULL)
-	{
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psEntry != NULL, "psEntry");
 
 	if (!HandleListIsEmpty(hEntry, psEntry))
 	{
@@ -698,16 +667,12 @@ PVRSRV_ERROR HandleListRemove(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	UnlinkFromParent
-
- @Description	Remove a subhandle from its parents list
-
- @Input		psHandleData - pointer to handle data structure of child subhandle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      UnlinkFromParent
+ @Description   Remove a subhandle from its parents list
+ @Input         psHandleData - pointer to handle data structure of child
+                               subhandle.
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(UnlinkFromParent)
@@ -724,19 +689,14 @@ PVRSRV_ERROR UnlinkFromParent(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	HandleListIterate
-
- @Description	Iterate over the items in a list
-
- @Input		psHead - pointer to list head
-		uiParentOffset - offset to list head struct in handle structure
-		uiEntryOffset - offset of list item struct in handle structure
-		pfnIterFunc - function to be called for each handle in the list
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      HandleListIterate
+ @Description   Iterate over the items in a list
+ @Input         psHead - pointer to list head
+                uiParentOffset - offset to list head struct in handle structure
+                uiEntryOffset - offset of list item struct in handle structure
+                pfnIterFunc - function to be called for each handle in the list
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(HandleListIterate)
@@ -755,9 +715,9 @@ PVRSRV_ERROR HandleListIterate(PVRSRV_HANDLE_BASE *psBase,
 	PVR_ASSERT(psHead->hParent != NULL);
 
 	/*
- 	 * Follow the next chain from the list head until we reach
- 	 * the list head again, which signifies the end of the list.
- 	 */
+	 * Follow the next chain from the list head until we reach
+	 * the list head again, which signifies the end of the list.
+	 */
 	while (hHandle != hParent)
 	{
 		HANDLE_LIST *psEntry;
@@ -782,10 +742,7 @@ PVRSRV_ERROR HandleListIterate(PVRSRV_HANDLE_BASE *psBase,
 		hNext = psEntry->hNext;
 
 		eError = (*pfnIterFunc)(psBase, hHandle);
-		if (eError != PVRSRV_OK)
-		{
-			return eError;
-		}
+		PVR_RETURN_IF_ERROR(eError);
 
 		hHandle = hNext;
 	}
@@ -794,17 +751,12 @@ PVRSRV_ERROR HandleListIterate(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	IterateOverChildren
-
- @Description	Iterate over the subhandles of a parent handle
-
- @Input		psParentData - pointer to parent handle structure
-		pfnIterFunc - function to be called for each subhandle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      IterateOverChildren
+ @Description   Iterate over the subhandles of a parent handle
+ @Input         psParentData - pointer to parent handle structure
+                pfnIterFunc - function to be called for each subhandle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(IterateOverChildren)
@@ -822,18 +774,12 @@ PVRSRV_ERROR IterateOverChildren(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	ParentIfPrivate
-
- @Description	Return the parent handle if the handle was allocated
-		with PVRSRV_HANDLE_ALLOC_FLAG_PRIVATE, else return
-		NULL
-
- @Input		psHandleData - pointer to handle data structure
-
- @Return	Parent handle, or NULL
-
+*******************************************************************************
+ @Function      ParentIfPrivate
+ @Description   Return the parent handle if the handle was allocated with
+                PVRSRV_HANDLE_ALLOC_FLAG_PRIVATE, else return NULL.
+ @Input         psHandleData - pointer to handle data structure
+ @Return        Parent handle or NULL
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(ParentIfPrivate)
@@ -846,17 +792,13 @@ IMG_HANDLE ParentIfPrivate(HANDLE_DATA *psHandleData)
 }
 
 /*!
-******************************************************************************
-
- @Function	InitKey
-
- @Description	Initialise a hash table key for the current process
-
- @Input		psBase - pointer to handle base structure
-		aKey - pointer to key
-		pvData - pointer to the resource the handle represents
-		eType - type of resource
-
+*******************************************************************************
+ @Function      InitKey
+ @Description   Initialise a hash table key for the current process
+ @Input         aKey - pointer to key
+                psBase - pointer to handle base structure
+                pvData - pointer to the resource the handle represents
+                eType - type of resource
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(InitKey)
@@ -878,21 +820,15 @@ void InitKey(HAND_KEY aKey,
 static PVRSRV_ERROR FreeHandleWrapper(PVRSRV_HANDLE_BASE *psBase, IMG_HANDLE hHandle);
 
 /*!
-******************************************************************************
-
- @Function	FreeHandle
-
- @Description	Free a handle data structure.
-
- @Input		psBase - Pointer to handle base structure
-		hHandle - Handle to be freed
-		eType - Type of the handle to be freed
-		ppvData - Location for data associated with the freed handle
-
- @Output 		ppvData - Points to data that was associated with the freed handle
-
- @Return	PVRSRV_OK or PVRSRV_ERROR
-
+*******************************************************************************
+ @Function      FreeHandle
+ @Description   Free a handle data structure.
+ @Input         psBase - Pointer to handle base structure
+                hHandle - Handle to be freed
+                eType - Type of the handle to be freed
+                ppvData - Location for data associated with the freed handle
+ @Output        ppvData - Points to the data associated with the freed handle
+ @Return        PVRSRV_OK or PVRSRV_ERROR
 ******************************************************************************/
 static PVRSRV_ERROR FreeHandle(PVRSRV_HANDLE_BASE *psBase,
 			       IMG_HANDLE hHandle,
@@ -904,10 +840,7 @@ static PVRSRV_ERROR FreeHandle(PVRSRV_HANDLE_BASE *psBase,
 	PVRSRV_ERROR eError;
 
 	eError = GetHandleData(psBase, &psHandleData, hHandle, eType);
-	if (eError != PVRSRV_OK)
-	{
-		return eError;
-	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "GetHandleData");
 
 	if (_HandleUnref(psHandleData) > 0)
 	{
@@ -924,8 +857,9 @@ static PVRSRV_ERROR FreeHandle(PVRSRV_HANDLE_BASE *psBase,
 		if (eError == PVRSRV_ERROR_RETRY)
 		{
 			PVR_DPF((PVR_DBG_MESSAGE,
-				 "FreeHandle: "
+				 "%s: "
 				 "Got retry while calling release data callback for %p (type = %d)",
+				 __func__,
 				 hHandle,
 				 (IMG_UINT32)psHandleData->eType));
 
@@ -955,28 +889,16 @@ static PVRSRV_ERROR FreeHandle(PVRSRV_HANDLE_BASE *psBase,
 	}
 
 	eError = UnlinkFromParent(psBase, psHandleData);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "FreeHandle: Error whilst unlinking from parent handle (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		return eError;
-	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "UnlinkFromParent");
 
 	/* Free children */
 	eError = IterateOverChildren(psBase, psHandleData, FreeHandleWrapper);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "FreeHandle: Error whilst freeing subhandles (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		return eError;
-	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "IterateOverChildren");
 
 	eError = gpsHandleFuncs->pfnReleaseHandle(psBase->psImplBase,
 						  psHandleData->hHandle,
 						  (void **)&psReleasedHandleData);
-	if (eError == PVRSRV_OK)
+	if (unlikely(eError == PVRSRV_OK))
 	{
 		PVR_ASSERT(psReleasedHandleData == psHandleData);
 	}
@@ -997,18 +919,13 @@ static PVRSRV_ERROR FreeHandleWrapper(PVRSRV_HANDLE_BASE *psBase, IMG_HANDLE hHa
 }
 
 /*!
-******************************************************************************
-
- @Function	FindHandle
-
- @Description	Find handle corresponding to a resource pointer
-
- @Input		psBase - pointer to handle base structure
-		pvData - pointer to resource to be associated with the handle
-		eType - the type of resource
-
- @Return	the handle, or NULL if not found
-
+*******************************************************************************
+ @Function      FindHandle
+ @Description   Find handle corresponding to a resource pointer
+ @Input         psBase - pointer to handle base structure
+                pvData - pointer to resource to be associated with the handle
+                eType - the type of resource
+ @Return        The handle, or NULL if not found
 ******************************************************************************/
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(FindHandle)
@@ -1029,23 +946,17 @@ IMG_HANDLE FindHandle(PVRSRV_HANDLE_BASE *psBase,
 }
 
 /*!
-******************************************************************************
-
- @Function	AllocHandle
-
- @Description	Allocate a new handle
-
- @Input		phHandle - location for new handle
-		pvData - pointer to resource to be associated with the handle
-		eType - the type of resource
-		hParent - parent handle or NULL
-		pfnReleaseData - Function to release resource at handle release
-		                 time
-
- @Output	phHandle - points to new handle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      AllocHandle
+ @Description   Allocate a new handle
+ @Input         phHandle - location for new handle
+                pvData - pointer to resource to be associated with the handle
+                eType - the type of resource
+                hParent - parent handle or NULL
+                pfnReleaseData - Function to release resource at handle release
+                                 time
+ @Output        phHandle - points to new handle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 static PVRSRV_ERROR AllocHandle(PVRSRV_HANDLE_BASE *psBase,
 				IMG_HANDLE *phHandle,
@@ -1071,18 +982,12 @@ static PVRSRV_ERROR AllocHandle(PVRSRV_HANDLE_BASE *psBase,
 	}
 
 	psNewHandleData = OSAllocZMem(sizeof(*psNewHandleData));
-	if (psNewHandleData == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "AllocHandle: Couldn't allocate handle data"));
-		return PVRSRV_ERROR_OUT_OF_MEMORY;
-	}
+	PVR_LOG_RETURN_IF_NOMEM(psNewHandleData, "OSAllocZMem");
 
-	eError = gpsHandleFuncs->pfnAcquireHandle(psBase->psImplBase, &hHandle, psNewHandleData);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "AllocHandle: Failed to acquire a handle"));
-		goto ErrorFreeHandleData;
-	}
+	eError = gpsHandleFuncs->pfnAcquireHandle(psBase->psImplBase, &hHandle,
+	                                          psNewHandleData);
+	PVR_LOG_GOTO_IF_ERROR(eError, "pfnAcquireHandle",
+	                  ErrorFreeHandleData);
 
 	/*
 	 * If a data pointer can be associated with multiple handles, we
@@ -1097,12 +1002,10 @@ static PVRSRV_ERROR AllocHandle(PVRSRV_HANDLE_BASE *psBase,
 		InitKey(aKey, psBase, pvData, eType, hParent);
 
 		/* Put the new handle in the hash table */
-		if (!HASH_Insert_Extended(psBase->psHashTab, aKey, (uintptr_t)hHandle))
-		{
-			PVR_DPF((PVR_DBG_ERROR, "AllocHandle: Couldn't add handle to hash table"));
-			eError = PVRSRV_ERROR_UNABLE_TO_ADD_HANDLE;
-			goto ErrorReleaseHandle;
-		}
+		eError = HASH_Insert_Extended(psBase->psHashTab, aKey, (uintptr_t)hHandle) ?
+		        PVRSRV_OK : PVRSRV_ERROR_UNABLE_TO_ADD_HANDLE;
+		PVR_LOG_GOTO_IF_FALSE(eError == PVRSRV_OK, "couldn't add handle to hash table",
+		                  ErrorReleaseHandle);
 	}
 
 	psNewHandleData->hHandle = hHandle;
@@ -1122,6 +1025,10 @@ static PVRSRV_ERROR AllocHandle(PVRSRV_HANDLE_BASE *psBase,
 	PVR_ASSERT(NoParent(psNewHandleData));
 #endif
 
+#if defined(PVRSRV_DEBUG_HANDLE_LOCK)
+	psNewHandleData->psBase = psBase;
+#endif
+
 	/* Return the new handle to the client */
 	*phHandle = psNewHandleData->hHandle;
 
@@ -1137,22 +1044,16 @@ ErrorFreeHandleData:
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVAllocHandle
-
- @Description	Allocate a handle
-
- @Input		phHandle - location for new handle
-		pvData - pointer to resource to be associated with the handle
-		eType - the type of resource
-		pfnReleaseData - Function to release resource at handle release
-		                 time
-
- @Output	phHandle - points to new handle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVAllocHandle
+ @Description   Allocate a handle
+ @Input         psBase - pointer to handle base structure
+                pvData - pointer to resource to be associated with the handle
+                eType - the type of resource
+                pfnReleaseData - Function to release resource at handle release
+                                 time
+ @Output        phHandle - points to new handle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVAllocHandle(PVRSRV_HANDLE_BASE *psBase,
 			       IMG_HANDLE *phHandle,
@@ -1163,31 +1064,25 @@ PVRSRV_ERROR PVRSRVAllocHandle(PVRSRV_HANDLE_BASE *psBase,
 {
 	PVRSRV_ERROR eError;
 
-	LockHandle();
+	LockHandle(psBase);
 	eError = PVRSRVAllocHandleUnlocked(psBase, phHandle, pvData, eType, eFlag, pfnReleaseData);
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVAllocHandleUnlocked
-
- @Description	Allocate a handle without acquiring/releasing the handle
-		lock. The function assumes you hold the lock when called.
-
- @Input		phHandle - location for new handle
-		pvData - pointer to resource to be associated with the handle
-		eType - the type of resource
-		pfnReleaseData - Function to release resource at handle release
-		                 time
-
- @Output	phHandle - points to new handle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVAllocHandleUnlocked
+ @Description   Allocate a handle without acquiring/releasing the handle lock.
+                The function assumes you hold the lock when called.
+ @Input         phHandle - location for new handle
+                pvData - pointer to resource to be associated with the handle
+                eType - the type of resource
+                pfnReleaseData - Function to release resource at handle release
+                                 time
+ @Output        phHandle - points to new handle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVAllocHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 			       IMG_HANDLE *phHandle,
@@ -1196,50 +1091,27 @@ PVRSRV_ERROR PVRSRVAllocHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 			       PVRSRV_HANDLE_ALLOC_FLAG eFlag,
 			       PFN_HANDLE_RELEASE pfnReleaseData)
 {
-	PVRSRV_ERROR eError;
-
 	*phHandle = NULL;
 
 	/* PVRSRV_HANDLE_TYPE_NONE is reserved for internal use */
 	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto Exit;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(pfnReleaseData != NULL, "pfnReleaseData");
 
-	if (pfnReleaseData == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocHandle: Missing release function"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto Exit;
-	}
-
-	eError = AllocHandle(psBase, phHandle, pvData, eType, eFlag, NULL, pfnReleaseData);
-
-Exit:
-	return eError;
+	return AllocHandle(psBase, phHandle, pvData, eType, eFlag, NULL, pfnReleaseData);
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVAllocSubHandle
-
- @Description	Allocate a subhandle
-
- @Input		phHandle - location for new subhandle
-		pvData - pointer to resource to be associated with the subhandle
-		eType - the type of resource
-		hParent - parent handle
-
- @Output	phHandle - points to new subhandle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVAllocSubHandle
+ @Description   Allocate a subhandle
+ @Input         pvData - pointer to resource to be associated with the subhandle
+                eType - the type of resource
+                hParent - parent handle
+ @Output        phHandle - points to new subhandle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVAllocSubHandle(PVRSRV_HANDLE_BASE *psBase,
 				  IMG_HANDLE *phHandle,
@@ -1250,30 +1122,23 @@ PVRSRV_ERROR PVRSRVAllocSubHandle(PVRSRV_HANDLE_BASE *psBase,
 {
 	PVRSRV_ERROR eError;
 
-	LockHandle();
+	LockHandle(psBase);
 	eError = PVRSRVAllocSubHandleUnlocked(psBase, phHandle, pvData, eType, eFlag, hParent);
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVAllocSubHandleUnlocked
-
- @Description	Allocate a subhandle without acquiring/releasing the
-		handle lock. The function assumes you hold the lock when called.
-
- @Input		phHandle - location for new subhandle
-		pvData - pointer to resource to be associated with the subhandle
-		eType - the type of resource
-		hParent - parent handle
-
- @Output	phHandle - points to new subhandle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVAllocSubHandleUnlocked
+ @Description   Allocate a subhandle without acquiring/releasing the handle
+                lock. The function assumes you hold the lock when called.
+ @Input         pvData - pointer to resource to be associated with the subhandle
+                eType - the type of resource
+                hParent - parent handle
+ @Output        phHandle - points to new subhandle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVAllocSubHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 				  IMG_HANDLE *phHandle,
@@ -1294,40 +1159,25 @@ PVRSRV_ERROR PVRSRVAllocSubHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocSubHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto Exit;
-	}
+	PVR_LOG_GOTO_IF_INVALID_PARAM(psBase, eError, Exit);
 
 	hParentKey = TEST_FLAG(eFlag, PVRSRV_HANDLE_ALLOC_FLAG_PRIVATE) ? hParent : NULL;
 
 	/* Lookup the parent handle */
 	eError = GetHandleData(psBase, &psPHandleData, hParent, PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocSubHandle: Failed to get parent handle structure"));
-		goto Exit;
-	}
+	PVR_LOG_GOTO_IF_FALSE(eError == PVRSRV_OK, "failed to get parent handle structure",
+	                  Exit);
 
 	eError = AllocHandle(psBase, &hHandle, pvData, eType, eFlag, hParentKey, NULL);
-	if (eError != PVRSRV_OK)
-	{
-		goto Exit;
-	}
+	PVR_GOTO_IF_ERROR(eError, Exit);
 
 	eError = GetHandleData(psBase, &psCHandleData, hHandle, PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocSubHandle: Failed to get parent handle structure"));
-
-		/* If we were able to allocate the handle then there should be no reason why we
-		   can't also get it's handle structure. Otherwise something has gone badly wrong. */
-		PVR_ASSERT(eError == PVRSRV_OK);
-
-		goto Exit;
-	}
+	/* If we were able to allocate the handle then there should be no reason why we
+	 * can't also get it's handle structure. Otherwise something has gone badly wrong.
+	 */
+	PVR_ASSERT(eError == PVRSRV_OK);
+	PVR_LOG_GOTO_IF_FALSE(eError == PVRSRV_OK, "Failed to get parent handle structure",
+	                  ExitFreeHandle);
 
 	/*
 	 * Get the parent handle structure again, in case the handle
@@ -1335,46 +1185,31 @@ PVRSRV_ERROR PVRSRVAllocSubHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 	 * of AllocHandle).
 	 */
 	eError = GetHandleData(psBase, &psPHandleData, hParent, PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocSubHandle: Failed to get parent handle structure"));
-
-		(void)FreeHandle(psBase, hHandle, eType, NULL);
-		goto Exit;
-	}
+	PVR_LOG_GOTO_IF_FALSE(eError == PVRSRV_OK, "failed to get parent handle structure",
+	                  ExitFreeHandle);
 
 	eError = AdoptChild(psBase, psPHandleData, psCHandleData);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocSubHandle: Parent handle failed to adopt subhandle"));
-
-		(void)FreeHandle(psBase, hHandle, eType, NULL);
-		goto Exit;
-	}
+	PVR_LOG_GOTO_IF_FALSE(eError == PVRSRV_OK, "parent handle failed to adopt subhandle",
+	                  ExitFreeHandle);
 
 	*phHandle = hHandle;
 
-	eError = PVRSRV_OK;
+	return PVRSRV_OK;
 
+ExitFreeHandle:
+	(void) FreeHandle(psBase, hHandle, eType, NULL);
 Exit:
 	return eError;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVFindHandle
-
- @Description	Find handle corresponding to a resource pointer
-
- @Input		phHandle - location for returned handle
-		pvData - pointer to resource to be associated with the handle
-		eType - the type of resource
-
- @Output	phHandle - points to handle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVFindHandle
+ @Description   Find handle corresponding to a resource pointer
+ @Input         pvData - pointer to resource to be associated with the handle
+                eType - the type of resource
+ @Output        phHandle - points to returned handle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVFindHandle(PVRSRV_HANDLE_BASE *psBase,
 			      IMG_HANDLE *phHandle,
@@ -1383,30 +1218,23 @@ PVRSRV_ERROR PVRSRVFindHandle(PVRSRV_HANDLE_BASE *psBase,
 {
 	PVRSRV_ERROR eError;
 
-	LockHandle();
+	LockHandle(psBase);
 	eError = PVRSRVFindHandleUnlocked(psBase, phHandle, pvData, eType);
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVFindHandleUnlocked
-
- @Description	Find handle corresponding to a resource pointer without
-		acquiring/releasing the handle lock. The function assumes you hold
-		the lock when called.
-
- @Input		phHandle - location for returned handle
-		pvData - pointer to resource to be associated with the handle
-		eType - the type of resource
-
- @Output	phHandle - points to handle
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVFindHandleUnlocked
+ @Description   Find handle corresponding to a resource pointer without
+                acquiring/releasing the handle lock. The function assumes you
+                hold the lock when called.
+ @Input         pvData - pointer to resource to be associated with the handle
+                eType - the type of resource
+ @Output        phHandle - points to the returned handle
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVFindHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 			      IMG_HANDLE *phHandle,
@@ -1414,57 +1242,40 @@ PVRSRV_ERROR PVRSRVFindHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 			      PVRSRV_HANDLE_TYPE eType)
 {
 	IMG_HANDLE hHandle;
-	PVRSRV_ERROR eError;
 
 	/* PVRSRV_HANDLE_TYPE_NONE is reserved for internal use */
 	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVFindHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto Exit;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
 
 	/* See if there is a handle for this data pointer */
 	hHandle = FindHandle(psBase, pvData, eType, NULL);
 	if (hHandle == NULL)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVFindHandle: Error finding handle. Type %u",
+			 "%s: Error finding handle. Type %u",
+			 __func__,
 			 eType));
 
-		eError = PVRSRV_ERROR_HANDLE_NOT_FOUND;
-		goto Exit;
+		return PVRSRV_ERROR_HANDLE_NOT_FOUND;
 	}
 
 	*phHandle = hHandle;
 
-	eError = PVRSRV_OK;
-
-Exit:
-	return eError;
-
+	return PVRSRV_OK;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVLookupHandle
-
- @Description	Lookup the data pointer corresponding to a handle
-
- @Input		ppvData - location to return data pointer
-		hHandle - handle from client
-		eType - handle type
-		bRef - If TRUE, a reference will be added on the handle if the
-		       lookup is successful.
-
- @Output	ppvData - points to the data pointer
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVLookupHandle
+ @Description   Lookup the data pointer corresponding to a handle
+ @Input         hHandle - handle from client
+                eType - handle type
+                bRef - If TRUE, a reference will be added on the handle if the
+                       lookup is successful.
+ @Output        ppvData - points to the return data pointer
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVLookupHandle(PVRSRV_HANDLE_BASE *psBase,
 				void **ppvData,
@@ -1474,32 +1285,25 @@ PVRSRV_ERROR PVRSRVLookupHandle(PVRSRV_HANDLE_BASE *psBase,
 {
 	PVRSRV_ERROR eError;
 
-	LockHandle();
+	LockHandle(psBase);
 	eError = PVRSRVLookupHandleUnlocked(psBase, ppvData, hHandle, eType, bRef);
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVLookupHandleUnlocked
-
- @Description	Lookup the data pointer corresponding to a handle without
- 		acquiring/releasing the handle lock. The function assumes you
-		hold the lock when called.
-
- @Input		ppvData - location to return data pointer
-		hHandle - handle from client
-		eType - handle type
-		bRef - If TRUE, a reference will be added on the handle if the
-		       lookup is successful.
-
- @Output	ppvData - points to the data pointer
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVLookupHandleUnlocked
+ @Description   Lookup the data pointer corresponding to a handle without
+                acquiring/releasing the handle lock. The function assumes you
+                hold the lock when called.
+ @Input         hHandle - handle from client
+                eType - handle type
+                bRef - If TRUE, a reference will be added on the handle if the
+                       lookup is successful.
+ @Output        ppvData - points to the returned data pointer
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVLookupHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 				void **ppvData,
@@ -1514,25 +1318,28 @@ PVRSRV_ERROR PVRSRVLookupHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVLookupHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto Exit;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
 
 	eError = GetHandleData(psBase, &psHandleData, hHandle, eType);
-	if (eError != PVRSRV_OK)
+	if (unlikely(eError != PVRSRV_OK))
 	{
 		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVLookupHandle: Error looking up handle (%s). Handle %p, type %u",
-			 PVRSRVGetErrorStringKM(eError),
+			 "%s: Error looking up handle (%s) for base %p of type %s. Handle %p, type %s",
+			 __func__,
+			 PVRSRVGetErrorString(eError),
+			 psBase,
+			 HandleBaseTypeToString(psBase->eType),
 			 (void*) hHandle,
-			 eType));
+			 HandleTypeToString(eType)));
 #if defined(DEBUG) || defined(PVRSRV_NEED_PVR_DPF)
 		OSDumpStack();
 #endif
-		goto Exit;
+		return eError;
+	}
+
+	if (psHandleData->ui32RefCount == 0)
+	{
+		return PVRSRV_ERROR_HANDLE_INDEX_OUT_OF_RANGE;
 	}
 
 	if (bRef)
@@ -1542,29 +1349,18 @@ PVRSRV_ERROR PVRSRVLookupHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 
 	*ppvData = psHandleData->pvData;
 
-	eError = PVRSRV_OK;
-
-Exit:
-
-	return eError;
+	return PVRSRV_OK;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVLookupSubHandle
-
- @Description	Lookup the data pointer corresponding to a subhandle
-
- @Input		ppvData - location to return data pointer
-		hHandle - handle from client
-		eType - handle type
-		hAncestor - ancestor handle
-
- @Output	ppvData - points to the data pointer
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVLookupSubHandle
+ @Description   Lookup the data pointer corresponding to a subhandle
+ @Input         hHandle - handle from client
+                eType - handle type
+                hAncestor - ancestor handle
+ @Output        ppvData - points to the returned data pointer
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVLookupSubHandle(PVRSRV_HANDLE_BASE *psBase,
 				   void **ppvData,
@@ -1580,21 +1376,17 @@ PVRSRV_ERROR PVRSRVLookupSubHandle(PVRSRV_HANDLE_BASE *psBase,
 	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
 	PVR_ASSERT(gpsHandleFuncs);
 
-	LockHandle();
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVLookupSubHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto ExitUnlock;
-	}
+	LockHandle(psBase);
 
 	eError = GetHandleData(psBase, &psCHandleData, hHandle, eType);
 	if (eError != PVRSRV_OK)
 	{
 		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVLookupSubHandle: Error looking up subhandle (%s). Handle %p, type %u",
-			 PVRSRVGetErrorStringKM(eError),
+			 "%s: Error looking up subhandle (%s). Handle %p, type %u",
+			 __func__,
+			 PVRSRVGetErrorString(eError),
 			 (void*) hHandle,
 			 eType));
 		OSDumpStack();
@@ -1607,7 +1399,9 @@ PVRSRV_ERROR PVRSRVLookupSubHandle(PVRSRV_HANDLE_BASE *psBase,
 		eError = GetHandleData(psBase, &psPHandleData, ParentHandle(psPHandleData), PVRSRV_HANDLE_TYPE_NONE);
 		if (eError != PVRSRV_OK)
 		{
-			PVR_DPF((PVR_DBG_ERROR,"PVRSRVLookupSubHandle: Subhandle doesn't belong to given ancestor"));
+			PVR_DPF((PVR_DBG_ERROR,
+				 "%s: Subhandle doesn't belong to given ancestor",
+				 __func__));
 			eError = PVRSRV_ERROR_INVALID_SUBHANDLE;
 			goto ExitUnlock;
 		}
@@ -1618,83 +1412,19 @@ PVRSRV_ERROR PVRSRVLookupSubHandle(PVRSRV_HANDLE_BASE *psBase,
 	eError = PVRSRV_OK;
 
 ExitUnlock:
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
-/*!
-******************************************************************************
-
- @Function	PVRSRVGetParentHandle
-
- @Description	Lookup the parent of a handle
-
- @Input		phParent - location for returning parent handle
-		hHandle - handle for which the parent handle is required
-		eType - handle type
-		hParent - parent handle
-
- @Output	*phParent - parent handle, or NULL if there is no parent
-
- @Return	Error code or PVRSRV_OK.  Note that not having a parent is
-		not regarded as an error.
-
-******************************************************************************/
-PVRSRV_ERROR PVRSRVGetParentHandle(PVRSRV_HANDLE_BASE *psBase,
-				   IMG_HANDLE *phParent,
-				   IMG_HANDLE hHandle,
-				   PVRSRV_HANDLE_TYPE eType)
-{
-	HANDLE_DATA *psHandleData = NULL;
-	PVRSRV_ERROR eError;
-
-	/* PVRSRV_HANDLE_TYPE_NONE is reserved for internal use */
-	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
-	PVR_ASSERT(gpsHandleFuncs);
-
-	LockHandle();
-
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVGetParentHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto ExitUnlock;
-	}
-
-	eError = GetHandleData(psBase, &psHandleData, hHandle, eType);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVGetParentHandle: Error looking up subhandle (%s). Type %u",
-			 PVRSRVGetErrorStringKM(eError),
-			 eType));
-		OSDumpStack();
-		goto ExitUnlock;
-	}
-
-	*phParent = ParentHandle(psHandleData);
-
-	eError = PVRSRV_OK;
-
-ExitUnlock:
-	UnlockHandle();
-
-	return eError;
-}
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVReleaseHandle
-
- @Description	Release a handle that is no longer needed
-
- @Input 	hHandle - handle from client
-		eType - handle type
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVReleaseHandle
+ @Description   Release a handle that is no longer needed
+ @Input         hHandle - handle from client
+                eType - handle type
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVReleaseHandle(PVRSRV_HANDLE_BASE *psBase,
 				 IMG_HANDLE hHandle,
@@ -1702,64 +1432,43 @@ PVRSRV_ERROR PVRSRVReleaseHandle(PVRSRV_HANDLE_BASE *psBase,
 {
 	PVRSRV_ERROR eError;
 
-	LockHandle();
+	LockHandle(psBase);
 	eError = PVRSRVReleaseHandleUnlocked(psBase, hHandle, eType);
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVReleaseHandleUnlocked
-
- @Description	Release a handle that is no longer needed without
- 		acquiring/releasing the handle lock. The function assumes you
-		hold the lock when called.
-
- @Input 	hHandle - handle from client
-		eType - handle type
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVReleaseHandleUnlocked
+ @Description   Release a handle that is no longer needed without
+                acquiring/releasing the handle lock. The function assumes you
+                hold the lock when called.
+ @Input         hHandle - handle from client
+                eType - handle type
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVReleaseHandleUnlocked(PVRSRV_HANDLE_BASE *psBase,
 				 IMG_HANDLE hHandle,
 				 PVRSRV_HANDLE_TYPE eType)
 {
-	PVRSRV_ERROR eError;
-
 	/* PVRSRV_HANDLE_TYPE_NONE is reserved for internal use */
 	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVReleaseHandle: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto Exit;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
 
-	eError = FreeHandle(psBase, hHandle, eType, NULL);
-
-Exit:
-
-	return eError;
+	return FreeHandle(psBase, hHandle, eType, NULL);
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVPurgeHandles
-
- @Description	Purge handles for a given handle base
-
- @Input 	psBase - pointer to handle base structure
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVPurgeHandles
+ @Description   Purge handles for a given handle base
+ @Input         psBase - pointer to handle base structure
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVPurgeHandles(PVRSRV_HANDLE_BASE *psBase)
 {
@@ -1767,36 +1476,208 @@ PVRSRV_ERROR PVRSRVPurgeHandles(PVRSRV_HANDLE_BASE *psBase)
 
 	PVR_ASSERT(gpsHandleFuncs);
 
-	LockHandle();
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVPurgeHandles: Missing handle base"));
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto ExitUnlock;
-	}
-
+	LockHandle(psBase);
 	eError = gpsHandleFuncs->pfnPurgeHandles(psBase->psImplBase);
-
-ExitUnlock:
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return eError;
 }
 
+static PVRSRV_ERROR HandleUnrefAndMaybeMarkForFree(PVRSRV_HANDLE_BASE *psBase,
+                                      IMG_HANDLE hHandle,
+                                      PVRSRV_HANDLE_TYPE eType);
+
+static PVRSRV_ERROR HandleUnrefAndMaybeMarkForFreeWrapper(PVRSRV_HANDLE_BASE *psBase,
+                                                          IMG_HANDLE hHandle)
+{
+	return HandleUnrefAndMaybeMarkForFree(psBase, hHandle, PVRSRV_HANDLE_TYPE_NONE);
+}
+
+static PVRSRV_ERROR HandleUnrefAndMaybeMarkForFree(PVRSRV_HANDLE_BASE *psBase,
+                                                   IMG_HANDLE hHandle,
+                                                   PVRSRV_HANDLE_TYPE eType)
+{
+	HANDLE_DATA *psHandleData = NULL;
+	PVRSRV_ERROR eError;
+
+	eError = GetHandleData(psBase, &psHandleData, hHandle, eType);
+	PVR_RETURN_IF_ERROR(eError);
+
+	if (psHandleData->ui32RefCount == 0)
+	{
+		/* the handle is already in the destruction phase
+		 * i.e. its refcount has already reached 0
+		 */
+		return PVRSRV_OK;
+	}
+
+	if (_HandleUnref(psHandleData) > 0)
+	{
+		/* this handle still has references so do not destroy it
+		 * or the underlying object yet
+		 */
+		return PVRSRV_ERROR_OBJECT_STILL_REFERENCED;
+	}
+
+	/* Prepare children for destruction */
+	eError = IterateOverChildren(psBase, psHandleData,
+	                             HandleUnrefAndMaybeMarkForFreeWrapper);
+	PVR_LOG_RETURN_IF_ERROR(eError, "IterateOverChildren->HandleUnrefAndMaybeMarkForFree");
+
+	return PVRSRV_OK;
+}
+
+static PVRSRV_ERROR HandleFreePrivData(PVRSRV_HANDLE_BASE *psBase,
+                                       IMG_HANDLE hHandle,
+                                       PVRSRV_HANDLE_TYPE eType);
+
+static PVRSRV_ERROR HandleFreePrivDataWrapper(PVRSRV_HANDLE_BASE *psBase,
+                                              IMG_HANDLE hHandle)
+{
+	return HandleFreePrivData(psBase, hHandle, PVRSRV_HANDLE_TYPE_NONE);
+}
+
+static PVRSRV_ERROR HandleFreePrivData(PVRSRV_HANDLE_BASE *psBase,
+                                       IMG_HANDLE hHandle,
+                                       PVRSRV_HANDLE_TYPE eType)
+{
+	HANDLE_DATA *psHandleData = NULL;
+	PVRSRV_ERROR eError;
+
+	eError = GetHandleData(psBase, &psHandleData, hHandle, eType);
+	PVR_RETURN_IF_ERROR(eError);
+
+	/* Call the release data callback for each reference on the handle */
+	if (psHandleData->pfnReleaseData != NULL)
+	{
+		eError = psHandleData->pfnReleaseData(psHandleData->pvData);
+		if (eError == PVRSRV_ERROR_RETRY)
+		{
+			PVR_DPF((PVR_DBG_MESSAGE,
+				 "FreeHandle: "
+				 "Got retry while calling release data callback for %p (type = %d)",
+				 hHandle,
+				 (IMG_UINT32)psHandleData->eType));
+
+			return eError;
+		}
+		else if (eError != PVRSRV_OK)
+		{
+			return eError;
+		}
+
+		/* we don't need this so make sure it's not called on
+		 * the pvData for the second time
+		 */
+		psHandleData->pfnReleaseData = NULL;
+	}
+
+	/* Free children's data */
+	eError = IterateOverChildren(psBase, psHandleData,
+	                             HandleFreePrivDataWrapper);
+	PVR_LOG_RETURN_IF_ERROR(eError, "IterateOverChildren->HandleFreePrivData");
+
+	return PVRSRV_OK;
+}
+
+static PVRSRV_ERROR HandleFreeDestroy(PVRSRV_HANDLE_BASE *psBase,
+                                     IMG_HANDLE hHandle,
+                                     PVRSRV_HANDLE_TYPE eType);
+
+static PVRSRV_ERROR HandleFreeDestroyWrapper(PVRSRV_HANDLE_BASE *psBase,
+                                         IMG_HANDLE hHandle)
+{
+	return HandleFreeDestroy(psBase, hHandle, PVRSRV_HANDLE_TYPE_NONE);
+}
+
+static PVRSRV_ERROR HandleFreeDestroy(PVRSRV_HANDLE_BASE *psBase,
+                                      IMG_HANDLE hHandle,
+                                      PVRSRV_HANDLE_TYPE eType)
+{
+	HANDLE_DATA *psHandleData = NULL;
+	HANDLE_DATA *psReleasedHandleData;
+	PVRSRV_ERROR eError;
+
+	eError = GetHandleData(psBase, &psHandleData, hHandle, eType);
+	PVR_RETURN_IF_ERROR(eError);
+
+	eError = UnlinkFromParent(psBase, psHandleData);
+	PVR_LOG_RETURN_IF_ERROR(eError, "UnlinkFromParent");
+
+	if (!TEST_ALLOC_FLAG(psHandleData, PVRSRV_HANDLE_ALLOC_FLAG_MULTI))
+	{
+		HAND_KEY aKey;
+		IMG_HANDLE hRemovedHandle;
+
+		InitKey(aKey, psBase, psHandleData->pvData, psHandleData->eType,
+		        ParentIfPrivate(psHandleData));
+
+		hRemovedHandle = (IMG_HANDLE) HASH_Remove_Extended(psBase->psHashTab,
+		                                                   aKey);
+
+		PVR_ASSERT(hRemovedHandle != NULL);
+		PVR_ASSERT(hRemovedHandle == psHandleData->hHandle);
+		PVR_UNREFERENCED_PARAMETER(hRemovedHandle);
+	}
+
+	/* Free children */
+	eError = IterateOverChildren(psBase, psHandleData, HandleFreeDestroyWrapper);
+	PVR_LOG_RETURN_IF_ERROR(eError, "IterateOverChildren->HandleFreeDestroy");
+
+	eError = gpsHandleFuncs->pfnReleaseHandle(psBase->psImplBase,
+	                                          psHandleData->hHandle,
+	                                          (void **)&psReleasedHandleData);
+	OSFreeMem(psHandleData);
+	PVR_LOG_RETURN_IF_ERROR(eError, "pfnReleaseHandle");
+
+	return PVRSRV_OK;
+}
+
+PVRSRV_ERROR PVRSRVReleaseHandleStagedUnlock(PVRSRV_HANDLE_BASE *psBase,
+                                             IMG_HANDLE hHandle,
+                                             PVRSRV_HANDLE_TYPE eType)
+{
+	PVRSRV_ERROR eError;
+
+	PVR_ASSERT(eType != PVRSRV_HANDLE_TYPE_NONE);
+	PVR_ASSERT(gpsHandleFuncs);
+
+	PVR_LOG_RETURN_IF_FALSE(psBase != NULL, "psBase invalid",
+	                        PVRSRV_ERROR_INVALID_PARAMS);
+
+	eError = HandleUnrefAndMaybeMarkForFree(psBase, hHandle, eType);
+	if (eError == PVRSRV_ERROR_OBJECT_STILL_REFERENCED)
+	{
+		return PVRSRV_OK;
+	}
+	else if (eError != PVRSRV_OK)
+	{
+		return eError;
+	}
+
+	UnlockHandle(psBase);
+
+	eError = HandleFreePrivData(psBase, hHandle, eType);
+	if (eError != PVRSRV_OK)
+	{
+		LockHandle(psBase);
+		return eError;
+	}
+
+	LockHandle(psBase);
+
+	return HandleFreeDestroy(psBase, hHandle, eType);
+}
+
 /*!
-******************************************************************************
-
- @Function	PVRSRVAllocHandleBase
-
- @Description	Allocate a handle base structure for a process
-
- @Input 	ppsBase - pointer to handle base structure pointer
-
- @Output	ppsBase - points to handle base structure pointer
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVAllocHandleBase
+ @Description   Allocate a handle base structure for a process
+ @Input         eType - handle type
+ @Output        ppsBase - points to handle base structure pointer
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVAllocHandleBase(PVRSRV_HANDLE_BASE **ppsBase,
                                    PVRSRV_HANDLE_BASE_TYPE eType)
@@ -1804,61 +1685,45 @@ PVRSRV_ERROR PVRSRVAllocHandleBase(PVRSRV_HANDLE_BASE **ppsBase,
 	PVRSRV_HANDLE_BASE *psBase;
 	PVRSRV_ERROR eError;
 
-	if (gpsHandleFuncs == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocHandleBase: Handle management not initialised"));
-		return PVRSRV_ERROR_NOT_READY;
-	}
-
-	LockHandle();
-
-	if (ppsBase == NULL)
-	{
-		eError = PVRSRV_ERROR_INVALID_PARAMS;
-		goto ErrorUnlock;
-	}
+	PVR_LOG_RETURN_IF_FALSE(gpsHandleFuncs != NULL, "handle management not initialised",
+	                  PVRSRV_ERROR_NOT_READY);
+	PVR_LOG_RETURN_IF_INVALID_PARAM(ppsBase != NULL, "ppsBase");
 
 	psBase = OSAllocZMem(sizeof(*psBase));
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocHandleBase: Couldn't allocate handle base"));
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto ErrorUnlock;
-	}
+	PVR_LOG_RETURN_IF_NOMEM(psBase, "psBase");
+
+	eError = OSLockCreate(&psBase->hLock);
+	PVR_LOG_GOTO_IF_ERROR(eError, "OSLockCreate", ErrorFreeHandleBase);
 
 	psBase->eType = eType;
 
+	LockHandle(psBase);
+
 	eError = gpsHandleFuncs->pfnCreateHandleBase(&psBase->psImplBase);
-	if (eError != PVRSRV_OK)
-	{
-		goto ErrorFreeHandleBase;
-	}
+	PVR_GOTO_IF_ERROR(eError, ErrorUnlock);
 
 	psBase->psHashTab = HASH_Create_Extended(HANDLE_HASH_TAB_INIT_SIZE,
 						 sizeof(HAND_KEY),
 						 HASH_Func_Default,
 						 HASH_Key_Comp_Default);
-	if (psBase->psHashTab == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVAllocHandleBase: Couldn't create data pointer hash table"));
-		eError = PVRSRV_ERROR_UNABLE_TO_CREATE_HASH_TABLE;
-		goto ErrorDestroyHandleBase;
-	}
+	PVR_LOG_GOTO_IF_FALSE(psBase->psHashTab != NULL, "couldn't create data pointer"
+	                  " hash table", ErrorDestroyHandleBase);
 
 	*ppsBase = psBase;
 
-	UnlockHandle();
+	UnlockHandle(psBase);
 
 	return PVRSRV_OK;
 
 ErrorDestroyHandleBase:
 	(void)gpsHandleFuncs->pfnDestroyHandleBase(psBase->psImplBase);
 
+ErrorUnlock:
+	UnlockHandle(psBase);
+	OSLockDestroy(psBase->hLock);
+
 ErrorFreeHandleBase:
 	OSFreeMem(psBase);
-
-ErrorUnlock:
-	UnlockHandle();
 
 	return eError;
 }
@@ -1879,22 +1744,14 @@ static PVRSRV_ERROR CountHandleDataWrapper(IMG_HANDLE hHandle, void *pvData)
 
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psData == NULL ||
-	    psData->psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "CountHandleDataWrapper: Missing free data"));
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psData != NULL, "psData");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psData->psBase != NULL, "psData->psBase");
 
 	eError = GetHandleData(psData->psBase,
 			       &psHandleData,
 			       hHandle,
 			       PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "CountHandleDataWrapper: Couldn't get handle data for handle"));
-		return eError;
-	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "GetHandleData");
 
 	if (psHandleData != NULL)
 	{
@@ -1913,63 +1770,100 @@ static PVRSRV_ERROR ListHandlesInBase(IMG_HANDLE hHandle, void *pvData)
 
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psBase == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Missing base", __func__));
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psBase != NULL, "psBase");
 
 	eError = GetHandleData(psBase,
 			       &psHandleData,
 			       hHandle,
 			       PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Couldn't get handle data for handle", __func__));
-		return eError;
-	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "GetHandleData");
 
 	if (psHandleData != NULL)
 	{
-		PVR_DPF((PVR_DBG_WARNING, "    Handle: %6u, Refs: %3u, Type: %s (%u)",
+		PVR_DPF((PVR_DBG_WARNING, "    Handle: %6u, Refs: %3u, Type: %s (%u), pvData<%p>",
 				(IMG_UINT32) (uintptr_t) psHandleData->hHandle,
 				psHandleData->ui32RefCount,
 				HandleTypeToString(psHandleData->eType),
-				psHandleData->eType));
+				psHandleData->eType,
+				psHandleData->pvData));
 	}
 
 	return PVRSRV_OK;
 }
 
-
-
 #endif /* defined(DEBUG) */
-
-typedef struct FREE_HANDLE_DATA_TAG
-{
-	PVRSRV_HANDLE_BASE *psBase;
-	PVRSRV_HANDLE_TYPE eHandleFreeType;
-	/* timing data (ns) to release bridge lock upon the deadline */
-	IMG_UINT64 ui64TimeStart;
-	IMG_UINT64 ui64MaxBridgeTime;
-} FREE_HANDLE_DATA;
 
 static INLINE IMG_BOOL _CheckIfMaxTimeExpired(IMG_UINT64 ui64TimeStart, IMG_UINT64 ui64MaxBridgeTime)
 {
-	IMG_UINT64 ui64Diff;
-	IMG_UINT64 ui64Now = OSClockns64();
+	/* unsigned arithmetic is well defined so this will wrap around correctly */
+	return (OSClockns64() - ui64TimeStart) >= ui64MaxBridgeTime;
+}
 
-	if (ui64Now >= ui64TimeStart)
+static PVRSRV_ERROR FreeKernelHandlesWrapperIterKernel(IMG_HANDLE hHandle, void *pvData)
+{
+	FREE_KERNEL_HANDLE_DATA *psData = (FREE_KERNEL_HANDLE_DATA *)pvData;
+	HANDLE_DATA *psKernelHandleData = NULL;
+	PVRSRV_ERROR eError;
+
+	PVR_ASSERT(gpsHandleFuncs);
+
+	/* Get kernel handle data. */
+	eError = GetHandleData(KERNEL_HANDLE_BASE,
+			    &psKernelHandleData,
+			    hHandle,
+			    PVRSRV_HANDLE_TYPE_NONE);
+	PVR_LOG_RETURN_IF_ERROR(eError, "GetHandleData");
+
+	if (psKernelHandleData->pvData == psData->psProcessHandleData->pvData)
 	{
-		ui64Diff = ui64Now - ui64TimeStart;
-	}
-	else
-	{
-		/* time has wrapped around */
-		ui64Diff = (UINT64_MAX - ui64TimeStart) + ui64Now;
+		/* This kernel handle belongs to our process handle. */
+		psData->hKernelHandle = hHandle;
 	}
 
-	return ui64Diff >= ui64MaxBridgeTime;
+	return PVRSRV_OK;
+}
+
+static PVRSRV_ERROR FreeKernelHandlesWrapperIterProcess(IMG_HANDLE hHandle, void *pvData)
+{
+	FREE_KERNEL_HANDLE_DATA *psData = (FREE_KERNEL_HANDLE_DATA *)pvData;
+	PVRSRV_ERROR eError;
+
+	PVR_ASSERT(gpsHandleFuncs);
+
+	/* Get process handle data. */
+	eError = GetHandleData(psData->psBase,
+			    &psData->psProcessHandleData,
+			    hHandle,
+			    PVRSRV_HANDLE_TYPE_NONE);
+	PVR_LOG_RETURN_IF_ERROR(eError, "GetHandleData");
+
+	if (psData->psProcessHandleData->eFlag == PVRSRV_HANDLE_ALLOC_FLAG_MULTI
+#if defined(SUPPORT_INSECURE_EXPORT)
+		|| psData->psProcessHandleData->eType == PVRSRV_HANDLE_TYPE_PVRSRV_FENCE_EXPORT
+#endif
+		)
+	{
+		/* Only multi alloc process handles might be in kernel handle base. */
+		psData->hKernelHandle = NULL;
+		/* Iterate over kernel handles. */
+		eError = gpsHandleFuncs->pfnIterateOverHandles(KERNEL_HANDLE_BASE->psImplBase,
+									&FreeKernelHandlesWrapperIterKernel,
+									(void *)psData);
+		PVR_LOG_RETURN_IF_FALSE(eError == PVRSRV_OK, "failed to iterate over kernel handles",
+		                  eError);
+
+		if (psData->hKernelHandle)
+		{
+			/* Release kernel handle which belongs to our process handle. */
+			eError = gpsHandleFuncs->pfnReleaseHandle(KERNEL_HANDLE_BASE->psImplBase,
+						psData->hKernelHandle,
+						NULL);
+			PVR_LOG_RETURN_IF_FALSE(eError == PVRSRV_OK, "couldn't release kernel handle",
+			                  eError);
+		}
+	}
+
+	return PVRSRV_OK;
 }
 
 static PVRSRV_ERROR FreeHandleDataWrapper(IMG_HANDLE hHandle, void *pvData)
@@ -1980,23 +1874,16 @@ static PVRSRV_ERROR FreeHandleDataWrapper(IMG_HANDLE hHandle, void *pvData)
 
 	PVR_ASSERT(gpsHandleFuncs);
 
-	if (psData == NULL ||
-	    psData->psBase == NULL ||
-	    psData->eHandleFreeType == PVRSRV_HANDLE_TYPE_NONE)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "FreeHandleDataWrapper: Missing free data"));
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psData != NULL, "psData");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psData->psBase != NULL, "psData->psBase");
+	PVR_LOG_RETURN_IF_INVALID_PARAM(psData->eHandleFreeType != PVRSRV_HANDLE_TYPE_NONE,
+	                          "psData->eHandleFreeType");
 
 	eError = GetHandleData(psData->psBase,
 			       &psHandleData,
 			       hHandle,
 			       PVRSRV_HANDLE_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "FreeHandleDataWrapper: Couldn't get handle data for handle"));
-		return eError;
-	}
+	PVR_LOG_RETURN_IF_ERROR(eError, "GetHandleData");
 
 	if (psHandleData == NULL || psHandleData->eType != psData->eHandleFreeType)
 	{
@@ -2013,8 +1900,9 @@ static PVRSRV_ERROR FreeHandleDataWrapper(IMG_HANDLE hHandle, void *pvData)
 			if (eError == PVRSRV_ERROR_RETRY)
 			{
 				PVR_DPF((PVR_DBG_MESSAGE,
-					 "FreeHandleDataWrapper: "
+					 "%s: "
 					 "Got retry while calling release data callback for %p (type = %d)",
+					 __func__,
 					 hHandle,
 					 (IMG_UINT32)psHandleData->eType));
 
@@ -2048,10 +1936,7 @@ static PVRSRV_ERROR FreeHandleDataWrapper(IMG_HANDLE hHandle, void *pvData)
 	}
 
 	eError = gpsHandleFuncs->pfnSetHandleData(psData->psBase->psImplBase, hHandle, NULL);
-	if (eError != PVRSRV_OK)
-	{
-		return eError;
-	}
+	PVR_RETURN_IF_ERROR(eError);
 
 	OSFreeMem(psHandleData);
 
@@ -2059,50 +1944,63 @@ static PVRSRV_ERROR FreeHandleDataWrapper(IMG_HANDLE hHandle, void *pvData)
 	 * lock, invoke the scheduler and reacquire the lock */
 	if ((psData->ui64MaxBridgeTime != 0) && _CheckIfMaxTimeExpired(psData->ui64TimeStart, psData->ui64MaxBridgeTime))
 	{
-		PVR_DPF((PVR_DBG_MESSAGE, "FreeResourceByCriteria: Lock timeout (timeout: %" IMG_UINT64_FMTSPEC")",
-								            psData->ui64MaxBridgeTime));
-		UnlockHandle();
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-		OSReleaseBridgeLock();
-#endif
+		PVR_DPF((PVR_DBG_MESSAGE,
+			 "%s: Lock timeout (timeout: %" IMG_UINT64_FMTSPEC")",
+			 __func__,
+			 psData->ui64MaxBridgeTime));
+		/* UnlockHandle(psData->psBase); - func only run in single thread ctx */
 		/* Invoke the scheduler to check if other processes are waiting for the lock */
 		OSReleaseThreadQuanta();
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-		OSAcquireBridgeLock();
-#endif
-		LockHandle();
+		/* LockHandle(psData->psBase); - func only run in single thread ctx */
 		/* Set again lock timeout and reset the counter */
 		psData->ui64TimeStart = OSClockns64();
-		PVR_DPF((PVR_DBG_MESSAGE, "FreeResourceByCriteria: Lock acquired again"));
+		PVR_DPF((PVR_DBG_MESSAGE, "%s: Lock acquired again", __func__));
 	}
 
 	return PVRSRV_OK;
 }
 
-static PVRSRV_HANDLE_TYPE g_aeOrderedFreeList[] =
+/* The Ordered Array of PVRSRV_HANDLE_TYPE Enum Entries.
+ *
+ *   Some handles must be destroyed prior to other handles,
+ *   such relationships are established with respect to handle types.
+ *   Therefore elements of this array have to maintain specific order,
+ *   e.g. the PVRSRV_HANDLE_TYPE_RGX_KM_HW_RT_DATASET must be placed
+ *   before PVRSRV_HANDLE_TYPE_RGX_FREELIST.
+ *
+ *   If ordering is incorrect driver may fail on the ground of cleanup
+ *   routines. Unfortunately, we can mainly rely on the actual definition of
+ *   the array, there is no explicit information about all relationships
+ *   between handle types. These relationships do not necessarily come from
+ *   bridge-specified handle attributes such as 'sub handle' and 'parent
+ *   handle'. They may come from internal/private ref-counters contained by
+ *   objects referenced by our kernel handles.
+ *
+ *   For example, at the bridge level, PVRSRV_HANDLE_TYPE_RGX_KM_HW_RT_DATASET
+ *   and PVRSRV_HANDLE_TYPE_RGX_FREELIST have no explicit relationship, meaning
+ *   none of them is a sub-handle for the other.
+ *   However the freelist contains internal ref-count that is decremented by
+ *   the destroy routine for KM_HW_RT_DATASET.
+ *
+ *   BE CAREFUL when adding/deleting/moving handle types.
+ */
+static const PVRSRV_HANDLE_TYPE g_aeOrderedFreeList[] =
 {
 	PVRSRV_HANDLE_TYPE_EVENT_OBJECT_CONNECT,
 	PVRSRV_HANDLE_TYPE_SHARED_EVENT_OBJECT,
 	PVRSRV_HANDLE_TYPE_RGX_FW_MEMDESC,
-	PVRSRV_HANDLE_TYPE_RGX_RTDATA_CLEANUP,
+	PVRSRV_HANDLE_TYPE_RGX_KM_HW_RT_DATASET,
 	PVRSRV_HANDLE_TYPE_RGX_FREELIST,
-	PVRSRV_HANDLE_TYPE_RGX_RPM_FREELIST,
-	PVRSRV_HANDLE_TYPE_RGX_SERVER_RPM_CONTEXT,
 	PVRSRV_HANDLE_TYPE_RGX_MEMORY_BLOCK,
 	PVRSRV_HANDLE_TYPE_RGX_POPULATION,
 	PVRSRV_HANDLE_TYPE_RGX_FWIF_ZSBUFFER,
-	PVRSRV_HANDLE_TYPE_RGX_FWIF_RENDERTARGET,
 	PVRSRV_HANDLE_TYPE_RGX_SERVER_RENDER_CONTEXT,
 	PVRSRV_HANDLE_TYPE_RGX_SERVER_TQ_CONTEXT,
 	PVRSRV_HANDLE_TYPE_RGX_SERVER_TQ_TDM_CONTEXT,
 	PVRSRV_HANDLE_TYPE_RGX_SERVER_COMPUTE_CONTEXT,
-	PVRSRV_HANDLE_TYPE_RGX_SERVER_RAY_CONTEXT,
 	PVRSRV_HANDLE_TYPE_RGX_SERVER_KICKSYNC_CONTEXT,
 	PVRSRV_HANDLE_TYPE_RI_HANDLE,
 	PVRSRV_HANDLE_TYPE_SYNC_RECORD_HANDLE,
-	PVRSRV_HANDLE_TYPE_SERVER_OP_COOKIE,
-	PVRSRV_HANDLE_TYPE_SERVER_SYNC_PRIMITIVE,
-	PVRSRV_HANDLE_TYPE_SERVER_SYNC_EXPORT,
 	PVRSRV_HANDLE_TYPE_SYNC_PRIMITIVE_BLOCK,
 	PVRSRV_HANDLE_TYPE_PVRSRV_TIMELINE_SERVER,
 	PVRSRV_HANDLE_TYPE_PVRSRV_FENCE_EXPORT,
@@ -2128,29 +2026,115 @@ static PVRSRV_HANDLE_TYPE g_aeOrderedFreeList[] =
 };
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVFreeHandleBase
-
- @Description	Free a handle base structure
-
- @Input 	psBase - pointer to handle base structure
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVFreeKernelHandles
+ @Description   Free kernel handles which belongs to process handles
+ @Input         psBase - pointer to handle base structure
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
-PVRSRV_ERROR PVRSRVFreeHandleBase(PVRSRV_HANDLE_BASE *psBase, IMG_UINT64 ui64MaxBridgeTime)
+PVRSRV_ERROR PVRSRVFreeKernelHandles(PVRSRV_HANDLE_BASE *psBase)
 {
-#if defined(DEBUG)
-	COUNT_HANDLE_DATA sCountData = { };
-#endif
-	FREE_HANDLE_DATA sHandleData = { };
-	IMG_UINT32 i;
+	FREE_KERNEL_HANDLE_DATA sHandleData = {NULL};
 	PVRSRV_ERROR eError;
 
 	PVR_ASSERT(gpsHandleFuncs);
 
-	LockHandle();
+	LockHandle(psBase);
+
+	sHandleData.psBase = psBase;
+	/* Iterate over process handles. */
+	eError = gpsHandleFuncs->pfnIterateOverHandles(psBase->psImplBase,
+								&FreeKernelHandlesWrapperIterProcess,
+								(void *)&sHandleData);
+	PVR_LOG_GOTO_IF_ERROR(eError, "pfnIterateOverHandles", ExitUnlock);
+
+	eError = PVRSRV_OK;
+
+ExitUnlock:
+	UnlockHandle(psBase);
+
+	return eError;
+}
+
+/*!
+*******************************************************************************
+ @Function      PVRSRVRetrieveProcessHandleBase
+ @Description   Returns a pointer to the process handle base for the current
+                process. If the current process is the cleanup thread, then the
+                process handle base for the process currently being cleaned up
+                is returned
+ @Return        Pointer to the process handle base, or NULL if not found.
+******************************************************************************/
+PVRSRV_HANDLE_BASE *PVRSRVRetrieveProcessHandleBase(void)
+{
+	PVRSRV_HANDLE_BASE *psHandleBase = NULL;
+	PROCESS_HANDLE_BASE *psProcHandleBase = NULL;
+	PVRSRV_DATA *psPvrData = PVRSRVGetPVRSRVData();
+	IMG_PID ui32PurgePid = PVRSRVGetPurgeConnectionPid();
+
+	OSLockAcquire(psPvrData->hProcessHandleBase_Lock);
+
+	/* Check to see if we're being called from the cleanup thread... */
+	if ((OSGetCurrentClientProcessIDKM() == psPvrData->cleanupThreadPid) &&
+		(ui32PurgePid > 0))
+	{
+		/* Check to see if the cleanup thread has already removed the
+		 * process handle base from the HASH table.
+		 */
+		psHandleBase = psPvrData->psProcessHandleBaseBeingFreed;
+		/* psHandleBase shouldn't be null, as cleanup thread
+		 * should be removing this from the HASH table before
+		 * we get here, so assert if not.
+		 */
+		PVR_ASSERT(psHandleBase);
+	}
+	else
+	{
+		/* Not being called from the cleanup thread, so return the process
+		 * handle base for the current process.
+		 */
+		psProcHandleBase = (PROCESS_HANDLE_BASE*) HASH_Retrieve(psPvrData->psProcessHandleBase_Table,
+																OSGetCurrentClientProcessIDKM());
+	}
+	OSLockRelease(psPvrData->hProcessHandleBase_Lock);
+
+	if (psHandleBase == NULL && psProcHandleBase != NULL)
+	{
+		psHandleBase = psProcHandleBase->psHandleBase;
+	}
+	return psHandleBase;
+}
+
+/*!
+*******************************************************************************
+ @Function      PVRSRVFreeHandleBase
+ @Description   Free a handle base structure
+ @Input         psBase - pointer to handle base structure
+ @Return        Error code or PVRSRV_OK
+******************************************************************************/
+PVRSRV_ERROR PVRSRVFreeHandleBase(PVRSRV_HANDLE_BASE *psBase, IMG_UINT64 ui64MaxBridgeTime)
+{
+#if defined(DEBUG)
+	COUNT_HANDLE_DATA sCountData = {NULL};
+#endif
+	FREE_HANDLE_DATA sHandleData = {NULL};
+	IMG_UINT32 i;
+	PVRSRV_ERROR eError;
+	PVRSRV_DATA *psPVRSRVData = PVRSRVGetPVRSRVData();
+	IMG_PID uiCleanupPid = psPVRSRVData->cleanupThreadPid;
+
+	PVR_ASSERT(gpsHandleFuncs);
+
+	/* LockHandle(psBase); - func only run in single thread ctx */
+
+	/* If this is a process handle base being freed by the cleanup
+	 * thread, store this in psPVRSRVData->psProcessHandleBaseBeingFreed
+	 */
+	if ((OSGetCurrentClientProcessIDKM() == uiCleanupPid) &&
+	    (psBase->eType == PVRSRV_HANDLE_BASE_TYPE_PROCESS))
+	{
+		psPVRSRVData->psProcessHandleBaseBeingFreed = psBase;
+	}
 
 	sHandleData.psBase = psBase;
 	sHandleData.ui64TimeStart = OSClockns64();
@@ -2164,13 +2148,7 @@ PVRSRV_ERROR PVRSRVFreeHandleBase(PVRSRV_HANDLE_BASE *psBase, IMG_UINT64 ui64Max
 	eError = gpsHandleFuncs->pfnIterateOverHandles(psBase->psImplBase,
 						       &CountHandleDataWrapper,
 						       (void *)&sCountData);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVFreeHandleBase: Failed to perform handle count (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		goto ExitUnlock;
-	}
+	PVR_LOG_GOTO_IF_ERROR(eError, "pfnIterateOverHandles", ExitUnlock);
 
 	if (sCountData.uiHandleDataCount != 0)
 	{
@@ -2188,9 +2166,9 @@ PVRSRV_ERROR PVRSRVFreeHandleBase(PVRSRV_HANDLE_BASE *psBase, IMG_UINT64 ui64Max
 		if (bList)
 		{
 			PVR_DPF((PVR_DBG_WARNING, "-------- Listing Handles --------"));
-			eError = gpsHandleFuncs->pfnIterateOverHandles(psBase->psImplBase,
-										   &ListHandlesInBase,
-										   psBase);
+			(void) gpsHandleFuncs->pfnIterateOverHandles(psBase->psImplBase,
+			                                             &ListHandlesInBase,
+			                                             psBase);
 			PVR_DPF((PVR_DBG_WARNING, "-------- Done Listing    --------"));
 		}
 	}
@@ -2210,10 +2188,7 @@ PVRSRV_ERROR PVRSRVFreeHandleBase(PVRSRV_HANDLE_BASE *psBase, IMG_UINT64 ui64Max
 		eError = gpsHandleFuncs->pfnIterateOverHandles(psBase->psImplBase,
 							       &FreeHandleDataWrapper,
 							       (void *)&sHandleData);
-		if (eError != PVRSRV_OK)
-		{
-			goto ExitUnlock;
-		}
+		PVR_GOTO_IF_ERROR(eError, ExitUnlock);
 	}
 
 
@@ -2223,30 +2198,29 @@ PVRSRV_ERROR PVRSRVFreeHandleBase(PVRSRV_HANDLE_BASE *psBase, IMG_UINT64 ui64Max
 	}
 
 	eError = gpsHandleFuncs->pfnDestroyHandleBase(psBase->psImplBase);
-	if (eError != PVRSRV_OK)
-	{
-		goto ExitUnlock;
-	}
+	PVR_GOTO_IF_ERROR(eError, ExitUnlock);
 
+	/* UnlockHandle(psBase); - func only run in single thread ctx */
+	OSLockDestroy(psBase->hLock);
 	OSFreeMem(psBase);
 
-	eError = PVRSRV_OK;
+	return eError;
 
 ExitUnlock:
-	UnlockHandle();
+	if (OSGetCurrentClientProcessIDKM() == uiCleanupPid)
+	{
+		psPVRSRVData->psProcessHandleBaseBeingFreed = NULL;
+	}
+	/* UnlockHandle(psBase); - func only run in single thread ctx */
 
 	return eError;
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVHandleInit
-
- @Description	Initialise handle management
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVHandleInit
+ @Description   Initialise handle management
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVHandleInit(void)
 {
@@ -2256,43 +2230,21 @@ PVRSRV_ERROR PVRSRVHandleInit(void)
 	PVR_ASSERT(gpsHandleFuncs == NULL);
 	PVR_ASSERT(!gbLockInitialised);
 
-	eError = OSLockCreate(&gHandleLock, LOCK_TYPE_PASSIVE);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVHandleInit: Creation of handle global lock failed (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		return eError;
-	}
+	eError = OSLockCreate(&gKernelHandleLock);
+	PVR_LOG_RETURN_IF_ERROR(eError, "OSLockCreate");
+
 	gbLockInitialised = IMG_TRUE;
 
 	eError = PVRSRVHandleGetFuncTable(&gpsHandleFuncs);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVHandleInit: PVRSRVHandleGetFuncTable failed (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		goto ErrorHandleDeinit;
-	}
+	PVR_LOG_GOTO_IF_ERROR(eError, "PVRSRVHandleGetFuncTable", ErrorHandleDeinit);
 
 	eError = PVRSRVAllocHandleBase(&gpsKernelHandleBase,
 	                               PVRSRV_HANDLE_BASE_TYPE_GLOBAL);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVHandleInit: PVRSRVAllocHandleBase failed (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		goto ErrorHandleDeinit;
-	}
+	PVR_LOG_GOTO_IF_ERROR(eError, "PVRSRVAllocHandleBase", ErrorHandleDeinit);
 
 	eError = gpsHandleFuncs->pfnEnableHandlePurging(gpsKernelHandleBase->psImplBase);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR,
-			 "PVRSRVHandleInit: PVRSRVEnableHandlePurging failed (%s)",
-			 PVRSRVGetErrorStringKM(eError)));
-		goto ErrorHandleDeinit;
-	}
+	PVR_LOG_GOTO_IF_ERROR(eError, "pfnEnableHandlePurging",
+	                  ErrorHandleDeinit);
 
 	return PVRSRV_OK;
 
@@ -2303,14 +2255,10 @@ ErrorHandleDeinit:
 }
 
 /*!
-******************************************************************************
-
- @Function	PVRSRVHandleDeInit
-
- @Description	De-initialise handle management
-
- @Return	Error code or PVRSRV_OK
-
+*******************************************************************************
+ @Function      PVRSRVHandleDeInit
+ @Description   De-initialise handle management
+ @Return        Error code or PVRSRV_OK
 ******************************************************************************/
 PVRSRV_ERROR PVRSRVHandleDeInit(void)
 {
@@ -2329,7 +2277,7 @@ PVRSRV_ERROR PVRSRVHandleDeInit(void)
 			{
 				PVR_DPF((PVR_DBG_ERROR,
 					 "PVRSRVHandleDeInit: FreeHandleBase failed (%s)",
-					 PVRSRVGetErrorStringKM(eError)));
+					 PVRSRVGetErrorString(eError)));
 			}
 		}
 
@@ -2346,7 +2294,7 @@ PVRSRV_ERROR PVRSRVHandleDeInit(void)
 
 	if (gbLockInitialised)
 	{
-		OSLockDestroy(gHandleLock);
+		OSLockDestroy(gKernelHandleLock);
 		gbLockInitialised = IMG_FALSE;
 	}
 

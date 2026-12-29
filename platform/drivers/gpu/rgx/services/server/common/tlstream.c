@@ -81,46 +81,61 @@ static INLINE IMG_UINT32 suggestAllocSize(IMG_UINT32 ui32LRead,
 
 	/* This could be written in fewer lines using the ? operator but it
 		would not be kind to potential readers of this source at all. */
-	if ( ui32LRead > ui32LWrite )                          /* Buffer WRAPPED */
+	if (ui32LRead > ui32LWrite)                          /* Buffer WRAPPED */
 	{
-		if ( (ui32LRead - ui32LWrite) > (sizeof(PVRSRVTL_PACKETHDR) + ui32ReqSizeMin + (IMG_INT) BUFFER_RESERVED_SPACE) )
+		if ((ui32LRead - ui32LWrite) > (sizeof(PVRSRVTL_PACKETHDR) + ui32ReqSizeMin + (IMG_INT) BUFFER_RESERVED_SPACE))
 		{
-			ui32AvSpace =  ui32LRead - ui32LWrite - sizeof(PVRSRVTL_PACKETHDR) - (IMG_INT) BUFFER_RESERVED_SPACE;
+			ui32AvSpace = ui32LRead - ui32LWrite - sizeof(PVRSRVTL_PACKETHDR) - (IMG_INT) BUFFER_RESERVED_SPACE;
 		}
 	}
 	else                                                  /* Normal, no wrap */
 	{
-		if ( (ui32CBSize - ui32LWrite) > (sizeof(PVRSRVTL_PACKETHDR) + ui32ReqSizeMin + (IMG_INT) BUFFER_RESERVED_SPACE) )
+		if ((ui32CBSize - ui32LWrite) > (sizeof(PVRSRVTL_PACKETHDR) + ui32ReqSizeMin + (IMG_INT) BUFFER_RESERVED_SPACE))
 		{
-			ui32AvSpace =  ui32CBSize - ui32LWrite - sizeof(PVRSRVTL_PACKETHDR) - (IMG_INT) BUFFER_RESERVED_SPACE;
+			ui32AvSpace = ui32CBSize - ui32LWrite - sizeof(PVRSRVTL_PACKETHDR) - (IMG_INT) BUFFER_RESERVED_SPACE;
 		}
-		else if ( (ui32LRead - 0) > (sizeof(PVRSRVTL_PACKETHDR) + ui32ReqSizeMin + (IMG_INT) BUFFER_RESERVED_SPACE) )
+		else if ((ui32LRead - 0) > (sizeof(PVRSRVTL_PACKETHDR) + ui32ReqSizeMin + (IMG_INT) BUFFER_RESERVED_SPACE))
 		{
-			ui32AvSpace =  ui32LRead - sizeof(PVRSRVTL_PACKETHDR) - (IMG_INT) BUFFER_RESERVED_SPACE;
+			ui32AvSpace = ui32LRead - sizeof(PVRSRVTL_PACKETHDR) - (IMG_INT) BUFFER_RESERVED_SPACE;
 		}
 	}
-    /* The max size of a TL packet currently is UINT16. adjust accordingly */
+	/* The max size of a TL packet currently is UINT16. adjust accordingly */
 	return MIN(ui32AvSpace, ui32MaxPacketSize);
 }
 
 /* Returns bytes left in the buffer. Negative if there is not any.
- * two 4b aligned values are reserved, one for the write failed buffer flag
+ * two 8b aligned values are reserved, one for the write failed buffer flag
  * and one to be able to distinguish the buffer full state to the buffer
  * empty state.
  * Always returns free space -8 even when the "write failed" packet may be
  * already in the stream before this write. */
 static INLINE IMG_INT
-cbSpaceLeft(IMG_UINT32 ui32Read, IMG_UINT32 ui32Write, IMG_UINT32 ui32size)
+circbufSpaceLeft(IMG_UINT32 ui32Read, IMG_UINT32 ui32Write, IMG_UINT32 ui32size)
 {
-	/* We need to reserve 4b (one packet) in the buffer to be able to tell empty
+	/* We need to reserve 8b (one packet) in the buffer to be able to tell empty
 	 * buffers from full buffers and one more for packet write fail packet */
-	if ( ui32Read > ui32Write )
+	if (ui32Read > ui32Write)
 	{
 		return (IMG_INT)ui32Read - (IMG_INT)ui32Write - (IMG_INT)BUFFER_RESERVED_SPACE;
 	}
 	else
 	{
 		return (IMG_INT)ui32size - ((IMG_INT)ui32Write - (IMG_INT)ui32Read) - (IMG_INT)BUFFER_RESERVED_SPACE;
+	}
+}
+
+IMG_UINT32 TLStreamGetUT(IMG_HANDLE hStream)
+{
+	PTL_STREAM psStream = (PTL_STREAM) hStream;
+	IMG_UINT32 ui32LRead = psStream->ui32Read, ui32LWrite = psStream->ui32Write;
+
+	if (ui32LWrite >= ui32LRead)
+	{
+		return (ui32LWrite-ui32LRead);
+	}
+	else
+	{
+		return (psStream->ui32Size-ui32LRead+ui32LWrite);
 	}
 }
 
@@ -140,7 +155,7 @@ PVRSRV_ERROR TLAllocSharedMemIfNull(IMG_HANDLE hStream)
 	                            PVRSRV_MEMALLOCFLAG_GPU_READABLE |
 	                            PVRSRV_MEMALLOCFLAG_CPU_WRITE_COMBINE |
 	                            PVRSRV_MEMALLOCFLAG_KERNEL_CPU_MAPPABLE |
-	                            PVRSRV_MEMALLOCFLAG_CPU_LOCAL;  // TL for now is only used by host driver, so cpulocal mem suffices
+	                            PVRSRV_MEMALLOCFLAG_CPU_LOCAL; /* TL for now is only used by host driver, so cpulocal mem suffices */
 
 	/* Exit if memory has already been allocated. */
 	if (psStream->pbyBuffer != NULL)
@@ -161,11 +176,11 @@ PVRSRV_ERROR TLAllocSharedMemIfNull(IMG_HANDLE hStream)
 	                                  uiMemFlags,
 	                                  pszBufferLabel,
 	                                  &psStream->psStreamMemDesc);
-	PVR_LOGG_IF_ERROR(eError, "DevmemAllocateExportable", e0);
+	PVR_LOG_GOTO_IF_ERROR(eError, "DevmemAllocateExportable", e0);
 
 	eError = DevmemAcquireCpuVirtAddr(psStream->psStreamMemDesc,
 	                                  (void**) &psStream->pbyBuffer);
-	PVR_LOGG_IF_ERROR(eError, "DevmemAcquireCpuVirtAddr", e1);
+	PVR_LOG_GOTO_IF_ERROR(eError, "DevmemAcquireCpuVirtAddr", e1);
 
 	return PVRSRV_OK;
 
@@ -191,30 +206,39 @@ void TLFreeSharedMem(IMG_HANDLE hStream)
 	}
 }
 
+/* Special space left routine for TL_FLAG_PERMANENT_NO_WRAP streams */
+static INLINE IMG_UINT
+bufSpaceLeft(IMG_UINT32 ui32Read, IMG_UINT32 ui32Write, IMG_UINT32 ui32size)
+{
+	 /* buffers from full buffers and one more for packet write fail packet */
+	PVR_ASSERT(ui32Read<=ui32Write);
+	return ui32size - ui32Write;
+}
+
 /*******************************************************************************
  * TL Server public API implementation.
  ******************************************************************************/
 PVRSRV_ERROR
 TLStreamCreate(IMG_HANDLE *phStream,
-			   PVRSRV_DEVICE_NODE *psDevNode,
-			   IMG_CHAR *szStreamName,
-			   IMG_UINT32 ui32Size,
-			   IMG_UINT32 ui32StreamFlags,
+               PVRSRV_DEVICE_NODE *psDevNode,
+               const IMG_CHAR *szStreamName,
+               IMG_UINT32 ui32Size,
+               IMG_UINT32 ui32StreamFlags,
                TL_STREAM_ONREADEROPENCB pfOnReaderOpenCB,
-               void *pvOnRederOpenUD,
+               void *pvOnReaderOpenUD,
                TL_STREAM_SOURCECB pfProducerCB,
                void *pvProducerUD)
 {
-	PTL_STREAM     psTmp;
-	PVRSRV_ERROR   eError;
-	IMG_HANDLE     hEventList;
-	PTL_SNODE      psn;
-	TL_OPMODE      eOpMode;
+	PTL_STREAM    psTmp;
+	PVRSRV_ERROR  eError;
+	IMG_HANDLE    hEventList;
+	PTL_SNODE     psn;
+	TL_OPMODE     eOpMode;
 
 	PVR_DPF_ENTERED;
-	/* Sanity checks:  */
+	/* Sanity checks: */
 	/* non NULL handler required */
-	if ( NULL == phStream )
+	if (NULL == phStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -223,7 +247,7 @@ TLStreamCreate(IMG_HANDLE *phStream,
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
-	if ( NULL == psDevNode )
+	if (NULL == psDevNode)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -241,7 +265,7 @@ TLStreamCreate(IMG_HANDLE *phStream,
 
 	/* Check if there already exists a stream with this name. */
 	psn = TLFindStreamNodeByName( szStreamName );
-	if ( NULL != psn )
+	if (NULL != psn)
 	{
 		eError = PVRSRV_ERROR_ALREADY_EXISTS;
 		goto e0;
@@ -249,37 +273,45 @@ TLStreamCreate(IMG_HANDLE *phStream,
 
 	/* Allocate stream structure container (stream struct) for the new stream */
 	psTmp = OSAllocZMem(sizeof(TL_STREAM));
-	if ( NULL == psTmp )
+	if (NULL == psTmp)
 	{
 		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
 		goto e0;
 	}
 
-	OSStringCopy(psTmp->szName, szStreamName);
+	OSStringLCopy(psTmp->szName, szStreamName, PRVSRVTL_MAX_STREAM_NAME_SIZE);
 
-	if ( ui32StreamFlags & TL_FLAG_FORCE_FLUSH )
+	if (ui32StreamFlags & TL_FLAG_FORCE_FLUSH)
 	{
 		psTmp->bWaitForEmptyOnDestroy = IMG_TRUE;
 	}
 
-	psTmp->bNoSignalOnCommit = (ui32StreamFlags&TL_FLAG_NO_SIGNAL_ON_COMMIT) ?  IMG_TRUE : IMG_FALSE;
+	psTmp->bNoSignalOnCommit = (ui32StreamFlags&TL_FLAG_NO_SIGNAL_ON_COMMIT) ? IMG_TRUE : IMG_FALSE;
+	psTmp->bNoWrapPermanent = (ui32StreamFlags&TL_FLAG_PERMANENT_NO_WRAP) ? IMG_TRUE : IMG_FALSE;
 
 	psTmp->eOpMode = eOpMode;
-
-	eError = OSEventObjectCreate(NULL, &psTmp->hProducerEventObj);
-	if (eError != PVRSRV_OK)
+	if (psTmp->eOpMode == TL_OPMODE_BLOCK)
 	{
-		goto e1;
+		/* Only allow drop properties to be mixed with no-wrap type streams
+		 * since space does not become available when reads take place hence
+		 * no point blocking.
+		 */
+		if (psTmp->bNoWrapPermanent)
+		{
+			eError = PVRSRV_ERROR_INVALID_PARAMS;
+			goto e1;
+		}
 	}
+
+	/* Additional synchronisation object required for some streams e.g. blocking */
+	eError = OSEventObjectCreate(NULL, &psTmp->hProducerEventObj);
+	PVR_GOTO_IF_ERROR(eError, e1);
 	/* Create an event handle for this kind of stream */
 	eError = OSEventObjectOpen(psTmp->hProducerEventObj, &psTmp->hProducerEvent);
-	if (eError != PVRSRV_OK)
-	{
-		goto e2;
-	}
+	PVR_GOTO_IF_ERROR(eError, e2);
 
 	psTmp->pfOnReaderOpenCallback = pfOnReaderOpenCB;
-	psTmp->pvOnReaderOpenUserData = pvOnRederOpenUD;
+	psTmp->pvOnReaderOpenUserData = pvOnReaderOpenUD;
 	/* Remember producer supplied CB and data for later */
 	psTmp->pfProducerCallback = (void(*)(void))pfProducerCB;
 	psTmp->pvProducerUserData = pvProducerUD;
@@ -288,46 +320,45 @@ TLStreamCreate(IMG_HANDLE *phStream,
 
 	/* Round the requested bytes to a multiple of array elements' size, eg round 3 to 4 */
 	psTmp->ui32Size = PVRSRVTL_ALIGN(ui32Size);
+
+	/* Signalling from TLStreamCommit is deferred until buffer is slightly (~12%) filled */
+	psTmp->ui32ThresholdUsageForSignal = psTmp->ui32Size >> 3;
 	psTmp->ui32MaxPacketSize = GET_TL_MAX_PACKET_SIZE(psTmp->ui32Size);
 	psTmp->ui32Read = 0;
 	psTmp->ui32Write = 0;
 	psTmp->ui32Pending = NOTHING_PENDING;
 	psTmp->psDevNode = psDevNode;
 	psTmp->bReadPending = IMG_FALSE;
+	psTmp->bSignalPending = IMG_FALSE;
+
+#if defined(TL_BUFFER_STATS)
+	OSAtomicWrite(&psTmp->bNoReaderSinceFirstReserve, 0);
+	/* Setting MAX possible value for "minimum" time to full,
+	 * helps in the logic which calculates this time */
+	psTmp->ui32MinTimeToFullInUs = IMG_UINT32_MAX;
+#endif
+
 	/* Memory will be allocated on first connect to the stream */
 	if (!(ui32StreamFlags & TL_FLAG_ALLOCATE_ON_FIRST_OPEN))
 	{
 		/* Allocate memory for the circular buffer and export it to user space. */
 		eError = TLAllocSharedMemIfNull(psTmp);
-		PVR_LOGG_IF_ERROR(eError, "TLAllocSharedMem", e3);
+		PVR_LOG_GOTO_IF_ERROR(eError, "TLAllocSharedMem", e3);
 	}
 
 	/* Synchronisation object to synchronise with user side data transfers. */
 	eError = OSEventObjectCreate(psTmp->szName, &hEventList);
-	if (eError != PVRSRV_OK)
-	{
-		goto e4;
-	}
+	PVR_GOTO_IF_ERROR(eError, e4);
 
-	eError = OSLockCreate (&psTmp->hStreamWLock, LOCK_TYPE_PASSIVE);
-	if (eError != PVRSRV_OK)
-	{
-		goto e5;
-	}
+	eError = OSLockCreate (&psTmp->hStreamWLock);
+	PVR_GOTO_IF_ERROR(eError, e5);
 
-	eError = OSLockCreate (&psTmp->hReadLock, LOCK_TYPE_PASSIVE);
-	if (eError != PVRSRV_OK)
-	{
-		goto e6;
-	}
+	eError = OSLockCreate (&psTmp->hReadLock);
+	PVR_GOTO_IF_ERROR(eError, e6);
 
 	/* Now remember the stream in the global TL structures */
 	psn = TLMakeSNode(hEventList, (TL_STREAM *)psTmp, NULL);
-	if (psn == NULL)
-	{
-		eError=PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto e7;
-	}
+	PVR_GOTO_IF_NOMEM(psn, eError, e7);
 
 	/* Stream node created, now reset the write reference count to 1
 	 * (i.e. this context's reference) */
@@ -389,7 +420,7 @@ void TLStreamReset(IMG_HANDLE hStream)
 		eError = OSEventObjectWaitTimeout(psStream->psNode->hReadEventObj, 100);
 		if (eError != PVRSRV_ERROR_TIMEOUT && eError != PVRSRV_OK)
 		{
-			PVR_LOGRN_IF_ERROR(eError, "OSEventObjectWaitTimeout");
+			PVR_LOG_RETURN_VOID_IF_ERROR(eError, "OSEventObjectWaitTimeout");
 		}
 
 		OSLockAcquire(psStream->hStreamWLock);
@@ -435,7 +466,7 @@ TLStreamReconfigure(
 
 	PVR_DPF_ENTERED;
 
-	if ( NULL == hStream )
+	if (NULL == hStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -453,7 +484,7 @@ TLStreamReconfigure(
 	 * while its mode is being reconfigured
 	 */
 	OSLockAcquire (psTmp->hStreamWLock);
-	if ( NOTHING_PENDING != psTmp->ui32Pending )
+	if (NOTHING_PENDING != psTmp->ui32Pending)
 	{
 		OSLockRelease (psTmp->hStreamWLock);
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_NOT_READY);
@@ -462,23 +493,35 @@ TLStreamReconfigure(
 	OSLockRelease (psTmp->hStreamWLock);
 
 	psTmp->eOpMode = eOpMode;
+	if (psTmp->eOpMode == TL_OPMODE_BLOCK)
+	{
+		/* Only allow drop properties to be mixed with no-wrap type streams
+		 * since space does not become available when reads take place hence
+		 * no point blocking.
+		 */
+		if (psTmp->bNoWrapPermanent)
+		{
+			eError = PVRSRV_ERROR_INVALID_PARAMS;
+			goto e1;
+		}
+	}
 
 	OSLockAcquire (psTmp->hStreamWLock);
 	psTmp->ui32Pending = NOTHING_PENDING;
 	OSLockRelease (psTmp->hStreamWLock);
-
+e1:
 	PVR_DPF_RETURN_RC(eError);
 }
 
 PVRSRV_ERROR
-TLStreamOpen(IMG_HANDLE *phStream,
-             IMG_CHAR   *szStreamName)
+TLStreamOpen(IMG_HANDLE     *phStream,
+             const IMG_CHAR *szStreamName)
 {
- 	PTL_SNODE  psTmpSNode;
+	PTL_SNODE psTmpSNode;
 
 	PVR_DPF_ENTERED;
 
-	if ( NULL == phStream || NULL == szStreamName )
+	if (NULL == phStream || NULL == szStreamName)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -491,7 +534,7 @@ TLStreamOpen(IMG_HANDLE *phStream,
 	/* Search for a stream node with a matching stream name */
 	psTmpSNode = TLFindStreamNodeByName(szStreamName);
 
-	if ( NULL == psTmpSNode )
+	if (NULL == psTmpSNode)
 	{
 		OSLockRelease (TLGGD()->hTLGDLock);
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_NOT_FOUND);
@@ -525,7 +568,7 @@ TLStreamClose(IMG_HANDLE hStream)
 
 	PVR_DPF_ENTERED;
 
-	if ( NULL == hStream )
+	if (NULL == hStream)
 	{
 		PVR_DPF((PVR_DBG_WARNING,
 				 "TLStreamClose failed as NULL stream handler passed, nothing done."));
@@ -541,7 +584,7 @@ TLStreamClose(IMG_HANDLE hStream)
 	/* Decrement write reference counter of the stream */
 	psTmp->psNode->uiWRefCount--;
 
-	if ( 0 != psTmp->psNode->uiWRefCount )
+	if (0 != psTmp->psNode->uiWRefCount)
 	{
 		/* The stream is still being used in other context(s) do not destroy
 		 * anything */
@@ -561,7 +604,7 @@ TLStreamClose(IMG_HANDLE hStream)
 	{
 		/* Now we try removing this TL_STREAM from TL_GLOBAL_DATA */
 
-		if ( psTmp->bWaitForEmptyOnDestroy == IMG_TRUE )
+		if (psTmp->bWaitForEmptyOnDestroy)
 		{
 			/* We won't require the TL_STREAM lock to be acquired here for accessing its read
 			 * and write offsets. REASON: We are here because there is no producer context
@@ -600,24 +643,52 @@ TLStreamClose(IMG_HANDLE hStream)
 	}
 }
 
+/*
+ * DoTLSetPacketHeader
+ *
+ * Ensure that whenever we update a Header we always add the RESERVED field
+ */
+static inline void DoTLSetPacketHeader(PVRSRVTL_PPACKETHDR, IMG_UINT32);
+static inline void
+DoTLSetPacketHeader(PVRSRVTL_PPACKETHDR pHdr,
+				IMG_UINT32 ui32Val)
+{
+	PVR_ASSERT(((size_t)pHdr & (size_t)(PVRSRVTL_PACKET_ALIGNMENT - 1)) == 0);
+
+	/* Check that this is a correctly aligned packet header. */
+	if (((size_t)pHdr & (size_t)(PVRSRVTL_PACKET_ALIGNMENT - 1)) != 0)
+	{
+		/* Should return an error because the header is misaligned */
+		PVR_DPF((PVR_DBG_ERROR, "%s: Misaligned header @ %p", __func__, pHdr));
+		pHdr->uiTypeSize = ui32Val;
+	}
+	else
+	{
+		pHdr->uiTypeSize = ui32Val;
+		pHdr->uiReserved = PVRSRVTL_PACKETHDR_RESERVED;
+	}
+}
+
 static PVRSRV_ERROR
 DoTLStreamReserve(IMG_HANDLE hStream,
 				IMG_UINT8 **ppui8Data,
 				IMG_UINT32 ui32ReqSize,
-                IMG_UINT32 ui32ReqSizeMin,
+				IMG_UINT32 ui32ReqSizeMin,
 				PVRSRVTL_PACKETTYPE ePacketType,
-				IMG_UINT32* pui32AvSpace)
+				IMG_UINT32* pui32AvSpace,
+				IMG_UINT32* pui32Flags)
 {
 	PTL_STREAM psTmp;
 	IMG_UINT32 *pui32Buf, ui32LRead, ui32LWrite, ui32LPending, lReqSizeAligned, lReqSizeActual, ui32CreateFreeSpace;
 	IMG_INT pad, iFreeSpace;
 	IMG_UINT8 *pui8IncrRead = NULL;
-	PVRSRV_ERROR eError;
+	PVRSRVTL_PPACKETHDR pHdr;
 
 	PVR_DPF_ENTERED;
 	if (pui32AvSpace) *pui32AvSpace = 0;
+	if (pui32Flags) *pui32Flags = 0;
 
-	if (( NULL == hStream ))
+	if (NULL == hStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -635,19 +706,33 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 	 * this function from other context(s) fail with PVRSRV_ERROR_NOT_READY */
 	OSLockAcquire (psTmp->hStreamWLock);
 
+#if defined(TL_BUFFER_STATS)
+	/* If writing into an empty buffer, start recording time-to-full */
+	if (psTmp->ui32Read == psTmp->ui32Write)
+	{
+		OSAtomicWrite(&psTmp->bNoReaderSinceFirstReserve, 1);
+		psTmp->ui32TimeStart = OSClockus();
+	}
+
+	if (ui32ReqSize > psTmp->ui32MaxReserveWatermark)
+	{
+		psTmp->ui32MaxReserveWatermark = ui32ReqSize;
+	}
+#endif
+
 	/* Get a local copy of the stream buffer parameters */
 	ui32LRead  = psTmp->ui32Read;
 	ui32LWrite = psTmp->ui32Write;
 	ui32LPending = psTmp->ui32Pending;
 
-	/*  Multiple pending reserves are not supported. */
-	if ( NOTHING_PENDING != ui32LPending )
+	/* Multiple pending reserves are not supported. */
+	if (NOTHING_PENDING != ui32LPending)
 	{
 		OSLockRelease (psTmp->hStreamWLock);
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_NOT_READY);
 	}
 
-	if ( psTmp->ui32MaxPacketSize < lReqSizeAligned )
+	if (psTmp->ui32MaxPacketSize < lReqSizeAligned)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "Requested Size: %u > TL Max Packet size: %u", lReqSizeAligned, psTmp->ui32MaxPacketSize));
 		psTmp->ui32Pending = NOTHING_PENDING;
@@ -657,17 +742,17 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 			if (*pui32AvSpace == 0 && psTmp->eOpMode == TL_OPMODE_DROP_OLDEST)
 			{
 				*pui32AvSpace = psTmp->ui32MaxPacketSize;
-				PVR_DPF((PVR_DBG_MESSAGE, "Opmode is Drop_Oldest, so Available Space changed to: %u\n", *pui32AvSpace));
+				PVR_DPF((PVR_DBG_MESSAGE, "Opmode is Drop_Oldest, so Available Space changed to: %u", *pui32AvSpace));
 			}
 		}
 		OSLockRelease (psTmp->hStreamWLock);
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_TLPACKET_SIZE_LIMIT_EXCEEDED);
 	}
 
-	/* Prevent other threads from entering this region before we are done updating
-	 * the pending value and write offset (incase of padding). This is not exactly
-	 * a lock but a signal for other contexts that there is a TLStreamCommit operation
-	 * pending on this stream */
+	/* Prevent other threads from entering this region before we are done
+	 * updating the pending value and write offset (in case of padding). This
+	 * is not exactly a lock but a signal for other contexts that there is a
+	 * TLStreamCommit operation pending on this stream */
 	psTmp->ui32Pending = 0;
 
 	OSLockRelease (psTmp->hStreamWLock);
@@ -685,14 +770,25 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 	}
 
 	lReqSizeActual = lReqSizeAligned + sizeof(PVRSRVTL_PACKETHDR) + pad;
-	iFreeSpace = cbSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size);
+	if (psTmp->bNoWrapPermanent)
+	{
+		iFreeSpace = bufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size);
+	}
+	else
+	{
+		iFreeSpace = circbufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size);
+	}
 
 	if (iFreeSpace < (IMG_INT) lReqSizeActual)
 	{
 		/* If this is a blocking reserve and there is not enough space then wait. */
 		if (psTmp->eOpMode == TL_OPMODE_BLOCK)
 		{
-			while ( ( cbSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size)
+			/* Stream create should stop us entering here when
+			 * psTmp->bNoWrapPermanent is true as it does not make sense to
+			 * block on permanent data streams. */
+			PVR_ASSERT(psTmp->bNoWrapPermanent == IMG_FALSE);
+			while ( ( circbufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size)
 				 <(IMG_INT) lReqSizeActual ) )
 			{
 				/* The TL bridge is lockless now, so changing to OSEventObjectWait() */
@@ -707,24 +803,24 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 		{
 			OSLockAcquire(psTmp->hReadLock);
 
-			while(psTmp->bReadPending)
+			while (psTmp->bReadPending)
 			{
 				PVR_DPF((PVR_DBG_MESSAGE, "Waiting for the pending read operation to complete."));
 				OSLockRelease(psTmp->hReadLock);
 #if defined(TL_BUFFER_STATS)
-				psTmp->ui32CntWriteWaits++;
+				TL_COUNTER_INC(psTmp->ui32CntWriteWaits);
 #endif
-				eError = OSEventObjectWaitTimeout(psTmp->hProducerEvent, READ_PENDING_TIMEOUT_US);
+				(void) OSEventObjectWaitTimeout(psTmp->hProducerEvent, READ_PENDING_TIMEOUT_US);
 				OSLockAcquire(psTmp->hReadLock);
 			}
 
 #if defined(TL_BUFFER_STATS)
-			psTmp->ui32CntWriteSuccesses++;
+			TL_COUNTER_INC(psTmp->ui32CntWriteSuccesses);
 #endif
 			ui32LRead = psTmp->ui32Read;
 
-			if (cbSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size)
-			     < (IMG_INT) lReqSizeActual)
+			if ( circbufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size)
+			     < (IMG_INT) lReqSizeActual )
 			{
 				ui32CreateFreeSpace = 5 * (psTmp->ui32Size / 100);
 				if (ui32CreateFreeSpace < lReqSizeActual)
@@ -732,7 +828,7 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 					ui32CreateFreeSpace = lReqSizeActual;
 				}
 
-				while(ui32CreateFreeSpace > (IMG_UINT32)cbSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size))
+				while (ui32CreateFreeSpace > (IMG_UINT32)circbufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size))
 				{
 					pui8IncrRead = &psTmp->pbyBuffer[ui32LRead];
 					ui32LRead += (sizeof(PVRSRVTL_PACKETHDR) + PVRSRVTL_ALIGN( GET_PACKET_DATA_LEN(pui8IncrRead) ));
@@ -746,11 +842,14 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 				psTmp->ui32Read = ui32LRead;
 				pui8IncrRead = &psTmp->pbyBuffer[psTmp->ui32Read];
 
-				GET_PACKET_HDR(pui8IncrRead)->uiTypeSize = SET_PACKETS_DROPPED( GET_PACKET_HDR(pui8IncrRead) );
+				pHdr = GET_PACKET_HDR(pui8IncrRead);
+				DoTLSetPacketHeader(pHdr, SET_PACKETS_DROPPED(pHdr));
 			}
 			/* else fall through as there is enough space now to write the data */
 
 			OSLockRelease(psTmp->hReadLock);
+			/* If we accepted a flag var set the OVERWRITE bit*/
+			if (pui32Flags) *pui32Flags |= TL_FLAG_OVERWRITE_DETECTED;
 		}
 		/* No data overwriting, insert write_failed flag and return */
 		else if (psTmp->eOpMode == TL_OPMODE_DROP_NEWER)
@@ -761,19 +860,21 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 
 			/* This flag should not be inserted two consecutive times, so
 			 * check the last ui32 in case it was a packet drop packet. */
-			pui32Buf =  ui32LWrite
+			pui32Buf = ui32LWrite
 					  ?
-					    (IMG_UINT32*)&psTmp->pbyBuffer[ui32LWrite - sizeof(PVRSRVTL_PACKETHDR)]
+					    (void *)&psTmp->pbyBuffer[ui32LWrite - sizeof(PVRSRVTL_PACKETHDR)]
 					   : // Previous four bytes are not guaranteed to be a packet header...
-					    (IMG_UINT32*)&psTmp->pbyBuffer[psTmp->ui32Size - PVRSRVTL_PACKET_ALIGNMENT];
+					    (void *)&psTmp->pbyBuffer[psTmp->ui32Size - PVRSRVTL_PACKET_ALIGNMENT];
 
+			pHdr = GET_PACKET_HDR(pui32Buf);
 			if ( PVRSRVTL_PACKETTYPE_MOST_RECENT_WRITE_FAILED
 				 !=
-				 GET_PACKET_TYPE( (PVRSRVTL_PACKETHDR*)pui32Buf ) )
+				 GET_PACKET_TYPE( pHdr ) )
 			{
 				/* Insert size-stamped packet header */
-				pui32Buf = (IMG_UINT32*)&psTmp->pbyBuffer[ui32LWrite];
-				*pui32Buf = PVRSRVTL_SET_PACKET_WRITE_FAILED;
+				pui32Buf = (void *)&psTmp->pbyBuffer[ui32LWrite];
+				pHdr = GET_PACKET_HDR(pui32Buf);
+				DoTLSetPacketHeader(pHdr, PVRSRVTL_SET_PACKET_WRITE_FAILED);
 				ui32LWrite += sizeof(PVRSRVTL_PACKETHDR);
 				ui32LWrite %= psTmp->ui32Size;
 				iFreeSpace -= sizeof(PVRSRVTL_PACKETHDR);
@@ -788,35 +889,57 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 			{
 				*pui32AvSpace = suggestAllocSize(ui32LRead, ui32LWrite, psTmp->ui32Size, ui32ReqSizeMin, psTmp->ui32MaxPacketSize);
 			}
+
+			/* Inform call of permanent stream misuse, no space left,
+			 * the size of the stream will need to be increased. */
+			if (psTmp->bNoWrapPermanent)
+			{
+				PVR_DPF_RETURN_RC(PVRSRV_ERROR_STREAM_NOT_ENOUGH_SPACE);
+			}
+
 			PVR_DPF_RETURN_RC(PVRSRV_ERROR_STREAM_FULL);
 		}
 	}
 
 	/* The easy case: buffer has enough space to hold the requested packet (data + header) */
-	if ( (cbSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size))
-		>= (IMG_INT) lReqSizeActual )
+
+	/* Should we treat the buffer as non-circular buffer? */
+	if (psTmp->bNoWrapPermanent)
 	{
-		if ( pad )
+		iFreeSpace = bufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size);
+	}
+	else
+	{
+		iFreeSpace = circbufSpaceLeft(ui32LRead, ui32LWrite, psTmp->ui32Size);
+	}
+
+	if (iFreeSpace >= (IMG_INT) lReqSizeActual)
+	{
+		if (pad)
 		{
 			/* Inserting padding packet. */
-			pui32Buf = (IMG_UINT32*)&psTmp->pbyBuffer[ui32LWrite];
-			*pui32Buf = PVRSRVTL_SET_PACKET_PADDING(pad-sizeof(PVRSRVTL_PACKETHDR));
+			pui32Buf = (void *)&psTmp->pbyBuffer[ui32LWrite];
+			pHdr = GET_PACKET_HDR(pui32Buf);
+			DoTLSetPacketHeader(pHdr,
+				PVRSRVTL_SET_PACKET_PADDING(pad-sizeof(PVRSRVTL_PACKETHDR)));
 
 			/* CAUTION: the used pad value should always result in a properly
 			 *          aligned ui32LWrite pointer, which in this case is 0 */
 			ui32LWrite = (ui32LWrite + pad) % psTmp->ui32Size;
 			/* Detect unaligned pad value */
-			PVR_ASSERT( ui32LWrite == 0);
+			PVR_ASSERT(ui32LWrite == 0);
 		}
 		/* Insert size-stamped packet header */
-		pui32Buf = (IMG_UINT32*) &psTmp->pbyBuffer[ui32LWrite];
+		pui32Buf = (void *) &psTmp->pbyBuffer[ui32LWrite];
 
-		*pui32Buf = PVRSRVTL_SET_PACKET_HDR(ui32ReqSize, ePacketType);
+		pHdr = GET_PACKET_HDR(pui32Buf);
+		DoTLSetPacketHeader(pHdr,
+			PVRSRVTL_SET_PACKET_HDR(ui32ReqSize, ePacketType));
 
 		/* return the next position in the buffer to the user */
-		*ppui8Data =  &psTmp->pbyBuffer[ ui32LWrite+sizeof(PVRSRVTL_PACKETHDR) ];
+		*ppui8Data = &psTmp->pbyBuffer[ ui32LWrite+sizeof(PVRSRVTL_PACKETHDR) ];
 
-		/* update pending offset: size stamp + data  */
+		/* update pending offset: size stamp + data */
 		ui32LPending = lReqSizeAligned + sizeof(PVRSRVTL_PACKETHDR);
 	}
 	else
@@ -834,7 +957,7 @@ DoTLStreamReserve(IMG_HANDLE hStream,
 	OSLockRelease (psTmp->hStreamWLock);
 
 #if defined(TL_BUFFER_STATS)
-	psTmp->ui32CntNumWriteSuccess++;
+	TL_COUNTER_INC(psTmp->ui32CntNumWriteSuccess);
 #endif
 
 	PVR_DPF_RETURN_OK;
@@ -845,7 +968,7 @@ TLStreamReserve(IMG_HANDLE hStream,
 				IMG_UINT8 **ppui8Data,
 				IMG_UINT32 ui32Size)
 {
-	return DoTLStreamReserve(hStream, ppui8Data, ui32Size, ui32Size, PVRSRVTL_PACKETTYPE_DATA, NULL);
+	return DoTLStreamReserve(hStream, ppui8Data, ui32Size, ui32Size, PVRSRVTL_PACKETTYPE_DATA, NULL, NULL);
 }
 
 PVRSRV_ERROR
@@ -853,9 +976,27 @@ TLStreamReserve2(IMG_HANDLE hStream,
                 IMG_UINT8  **ppui8Data,
                 IMG_UINT32 ui32Size,
                 IMG_UINT32 ui32SizeMin,
-                IMG_UINT32* pui32Available)
+                IMG_UINT32* pui32Available,
+                IMG_BOOL* pbIsReaderConnected)
 {
-	return DoTLStreamReserve(hStream, ppui8Data, ui32Size, ui32SizeMin, PVRSRVTL_PACKETTYPE_DATA, pui32Available);
+	PVRSRV_ERROR eError;
+
+	eError = DoTLStreamReserve(hStream, ppui8Data, ui32Size, ui32SizeMin, PVRSRVTL_PACKETTYPE_DATA, pui32Available, NULL);
+	if (eError != PVRSRV_OK && pbIsReaderConnected != NULL)
+	{
+		*pbIsReaderConnected = TLStreamIsOpenForReading(hStream);
+	}
+
+	return eError;
+}
+
+PVRSRV_ERROR
+TLStreamReserveReturnFlags(IMG_HANDLE hStream,
+						   IMG_UINT8  **ppui8Data,
+						   IMG_UINT32 ui32Size,
+						   IMG_UINT32* pui32Flags)
+{
+	return DoTLStreamReserve(hStream, ppui8Data, ui32Size, ui32Size, PVRSRVTL_PACKETTYPE_DATA, NULL, pui32Flags);
 }
 
 PVRSRV_ERROR
@@ -865,9 +1006,13 @@ TLStreamCommit(IMG_HANDLE hStream, IMG_UINT32 ui32ReqSize)
 	IMG_UINT32 ui32LRead, ui32OldWrite, ui32LWrite, ui32LPending;
 	PVRSRV_ERROR eError;
 
+#if defined(TL_BUFFER_STATS)
+	IMG_UINT32 ui32UnreadBytes;
+#endif
+
 	PVR_DPF_ENTERED;
 
-	if ( NULL == hStream )
+	if (NULL == hStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -892,26 +1037,28 @@ TLStreamCommit(IMG_HANDLE hStream, IMG_UINT32 ui32ReqSize)
 	/* Update pointer to written data. */
 	ui32LWrite = (ui32LWrite + ui32ReqSize) % psTmp->ui32Size;
 
-	/* and reset LPending to 0 since data are now submitted  */
+	/* and reset LPending to 0 since data are now submitted */
 	ui32LPending = NOTHING_PENDING;
 
-	/* Calculate high water mark for debug purposes */
 #if defined(TL_BUFFER_STATS)
+	/* Calculate new number of bytes unread */
+	if (ui32LWrite > ui32LRead)
 	{
-		IMG_UINT32 tmp = 0;
-		if (ui32LWrite > ui32LRead)
-		{
-			tmp = (ui32LWrite-ui32LRead);
-		}
-		else if (ui32LWrite < ui32LRead)
-		{
-			tmp = (psTmp->ui32Size-ui32LRead+ui32LWrite);
-		} /* else equal, ignore */
+		ui32UnreadBytes = (ui32LWrite-ui32LRead);
+	}
+	else if (ui32LWrite < ui32LRead)
+	{
+		ui32UnreadBytes = (psTmp->ui32Size-ui32LRead+ui32LWrite);
+	}
+	else
+	{ /* else equal, ignore */
+		ui32UnreadBytes = 0;
+	}
 
-		if (tmp > psTmp->ui32BufferUt)
-		{
-			psTmp->ui32BufferUt = tmp;
-		}
+	/* Calculate high water mark for debug purposes */
+	if (ui32UnreadBytes > psTmp->ui32BufferUt)
+	{
+		psTmp->ui32BufferUt = ui32UnreadBytes;
 	}
 #endif
 
@@ -928,19 +1075,61 @@ TLStreamCommit(IMG_HANDLE hStream, IMG_UINT32 ui32ReqSize)
 	psTmp->ui32Write = ui32LWrite;
 	psTmp->ui32Pending = ui32LPending;
 
-	OSLockRelease (psTmp->hStreamWLock);
+	TL_COUNTER_ADD(psTmp->ui32ProducerByteCount, ui32ReqSize);
+	TL_COUNTER_INC(psTmp->ui32NumCommits);
 
-	/* If  we have transitioned from an empty buffer to a non-empty buffer,
-	 * signal any consumers that may be waiting */
-	if (ui32OldWrite == ui32LRead && !psTmp->bNoSignalOnCommit)
+#if defined(TL_BUFFER_STATS)
+	/* IF there has been no-reader since first reserve on an empty-buffer,
+	 * AND current utilisation is considerably high (90%), calculate the
+	 * time taken to fill up the buffer */
+	if ((OSAtomicRead(&psTmp->bNoReaderSinceFirstReserve) == 1) &&
+	    (TLStreamGetUT(psTmp) >= 90 * psTmp->ui32Size/100))
 	{
-		/* Signal consumers that may be waiting */
-		eError = OSEventObjectSignal(psTmp->psNode->hReadEventObj);
-		if ( eError != PVRSRV_OK)
+		IMG_UINT32 ui32TimeToFullInUs = OSClockus() - psTmp->ui32TimeStart;
+		if (psTmp->ui32MinTimeToFullInUs > ui32TimeToFullInUs)
 		{
-			PVR_DPF_RETURN_RC(eError);
+			psTmp->ui32MinTimeToFullInUs = ui32TimeToFullInUs;
+		}
+		/* Following write ensures ui32MinTimeToFullInUs doesn't lose its
+		 * real (expected) value in case there is no reader until next Commit call */
+		OSAtomicWrite(&psTmp->bNoReaderSinceFirstReserve, 0);
+	}
+#endif
+
+	if (!psTmp->bNoSignalOnCommit)
+	{
+		/* If we have transitioned from an empty buffer to a non-empty buffer, we
+		 * must signal possibly waiting consumer. BUT, let the signal be "deferred"
+		 * until buffer is at least 'ui32ThresholdUsageForSignal' bytes full. This
+		 * avoids a race between OSEventObjectSignal and OSEventObjectWaitTimeout
+		 * (in TLServerAcquireDataKM), where a "signal" might happen before "wait",
+		 * resulting into signal being lost and stream-reader waiting even though
+		 * buffer is no-more empty */
+		if (ui32OldWrite == ui32LRead)
+		{
+			psTmp->bSignalPending = IMG_TRUE;
+		}
+
+		if (psTmp->bSignalPending && (TLStreamGetUT(psTmp) >= psTmp->ui32ThresholdUsageForSignal))
+		{
+			TL_COUNTER_INC(psTmp->ui32SignalsSent);
+			psTmp->bSignalPending = IMG_FALSE;
+
+			/* Signal consumers that may be waiting */
+			eError = OSEventObjectSignal(psTmp->psNode->hReadEventObj);
+			if (eError != PVRSRV_OK)
+			{
+				OSLockRelease (psTmp->hStreamWLock);
+				PVR_DPF_RETURN_RC(eError);
+			}
+		}
+		else
+		{
+			TL_COUNTER_INC(psTmp->ui32SignalNotSent);
 		}
 	}
+	OSLockRelease (psTmp->hStreamWLock);
+
 	PVR_DPF_RETURN_OK;
 }
 
@@ -952,13 +1141,13 @@ TLStreamWrite(IMG_HANDLE hStream, IMG_UINT8 *pui8Src, IMG_UINT32 ui32Size)
 
 	PVR_DPF_ENTERED;
 
-	if ( NULL == hStream )
+	if (NULL == hStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
 
 	eError = TLStreamReserve(hStream, &pbyDest, ui32Size);
-	if ( PVRSRV_OK != eError )
+	if (PVRSRV_OK != eError)
 	{
 		PVR_DPF_RETURN_RC(eError);
 	}
@@ -966,7 +1155,37 @@ TLStreamWrite(IMG_HANDLE hStream, IMG_UINT8 *pui8Src, IMG_UINT32 ui32Size)
 	{
 		OSDeviceMemCopy((void*)pbyDest, (void*)pui8Src, ui32Size);
 		eError = TLStreamCommit(hStream, ui32Size);
-		if ( PVRSRV_OK != eError )
+		if (PVRSRV_OK != eError)
+		{
+			PVR_DPF_RETURN_RC(eError);
+		}
+	}
+
+	PVR_DPF_RETURN_OK;
+}
+
+PVRSRV_ERROR
+TLStreamWriteRetFlags(IMG_HANDLE hStream, IMG_UINT8 *pui8Src, IMG_UINT32 ui32Size, IMG_UINT32 *pui32Flags){
+	IMG_BYTE *pbyDest = NULL;
+	PVRSRV_ERROR eError;
+
+	PVR_DPF_ENTERED;
+
+	if (NULL == hStream)
+	{
+		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
+	}
+
+	eError = TLStreamReserveReturnFlags(hStream, &pbyDest, ui32Size, pui32Flags);
+	if (PVRSRV_OK != eError)
+	{
+		PVR_DPF_RETURN_RC(eError);
+	}
+	else
+	{
+		OSDeviceMemCopy((void*)pbyDest, (void*)pui8Src, ui32Size);
+		eError = TLStreamCommit(hStream, ui32Size);
+		if (PVRSRV_OK != eError)
 		{
 			PVR_DPF_RETURN_RC(eError);
 		}
@@ -977,11 +1196,12 @@ TLStreamWrite(IMG_HANDLE hStream, IMG_UINT8 *pui8Src, IMG_UINT32 ui32Size)
 
 void TLStreamInfo(IMG_HANDLE hStream, PTL_STREAM_INFO psInfo)
 {
- 	IMG_DEVMEM_SIZE_T actual_req_size;
+	IMG_DEVMEM_SIZE_T actual_req_size;
 	IMG_DEVMEM_ALIGN_T align = 4; /* Low dummy value so the real value can be obtained */
 
- 	actual_req_size = 2;
-	DevmemExportalignAdjustSizeAndAlign(OSGetPageShift(), &actual_req_size, &align);
+	actual_req_size = 2;
+	/* ignore error as OSGetPageShift() should always return correct value */
+	(void) DevmemExportalignAdjustSizeAndAlign(OSGetPageShift(), &actual_req_size, &align);
 
 	psInfo->headerSize = sizeof(PVRSRVTL_PACKETHDR);
 	psInfo->minReservationSize = sizeof(IMG_UINT32);
@@ -991,20 +1211,38 @@ void TLStreamInfo(IMG_HANDLE hStream, PTL_STREAM_INFO psInfo)
 }
 
 PVRSRV_ERROR
-TLStreamMarkEOS(IMG_HANDLE psStream)
+TLStreamMarkEOS(IMG_HANDLE psStream, IMG_BOOL bRemoveOld)
 {
+	PTL_STREAM   psTmp;
 	PVRSRV_ERROR eError;
-	IMG_UINT8* pData;
+	IMG_UINT8*   pData;
 
 	PVR_DPF_ENTERED;
 
-	if ( NULL == psStream )
+	if (NULL == psStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
 
-	eError = DoTLStreamReserve(psStream, &pData, 0, 0, PVRSRVTL_PACKETTYPE_MARKER_EOS, NULL);
-	if ( PVRSRV_OK !=  eError )
+	psTmp = (PTL_STREAM)psStream;
+
+	/* Do not support EOS packets on permanent stream buffers at present,
+	 * EOS is best used with streams where data is consumed. */
+	if (psTmp->bNoWrapPermanent)
+	{
+		PVR_DPF_RETURN_RC(PVRSRV_ERROR_STREAM_MISUSE);
+	}
+
+	if (bRemoveOld)
+	{
+		eError = DoTLStreamReserve(psStream, &pData, 0, 0, PVRSRVTL_PACKETTYPE_MARKER_EOS_REMOVEOLD, NULL, NULL);
+	}
+	else
+	{
+	eError = DoTLStreamReserve(psStream, &pData, 0, 0, PVRSRVTL_PACKETTYPE_MARKER_EOS, NULL, NULL);
+	}
+
+	if (PVRSRV_OK != eError)
 	{
 		PVR_DPF_RETURN_RC(eError);
 	}
@@ -1036,8 +1274,8 @@ _TLStreamMarkOC(IMG_HANDLE hStream, PVRSRVTL_PACKETTYPE ePacketType)
 	ui32Size = OSStringLength(psStream->szName) + 1;
 
 	eError = DoTLStreamReserve(psStream->psNotifStream, &pData, ui32Size,
-	                           ui32Size, ePacketType, NULL);
-	if ( PVRSRV_OK != eError)
+	                           ui32Size, ePacketType, NULL, NULL);
+	if (PVRSRV_OK != eError)
 	{
 		PVR_DPF_RETURN_RC(eError);
 	}
@@ -1067,7 +1305,7 @@ TLStreamSync(IMG_HANDLE psStream)
 
 	PVR_DPF_ENTERED;
 
-	if ( NULL == psStream )
+	if (NULL == psStream)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
@@ -1079,6 +1317,7 @@ TLStreamSync(IMG_HANDLE psStream)
 		 (!(psTmp->psNode->psRDesc->ui32Flags & PVRSRV_STREAM_FLAG_ACQUIRE_NONBLOCKING)) &&
 			psTmp->ui32Read != psTmp->ui32Write)
 	{
+		TL_COUNTER_INC(psTmp->ui32ManSyncs);
 		eError = OSEventObjectSignal(psTmp->psNode->hReadEventObj);
 	}
 
@@ -1086,9 +1325,22 @@ TLStreamSync(IMG_HANDLE psStream)
 }
 
 IMG_BOOL
+TLStreamIsOpenForReading(IMG_HANDLE hStream)
+{
+	PTL_STREAM psTmp;
+
+	PVR_DPF_ENTERED;
+
+	PVR_ASSERT(hStream);
+	psTmp = (PTL_STREAM)hStream;
+
+	PVR_DPF_RETURN_VAL(psTmp->psNode->psRDesc != NULL);
+}
+
+IMG_BOOL
 TLStreamOutOfData(IMG_HANDLE hStream)
 {
-	PTL_STREAM   psTmp;
+	PTL_STREAM psTmp;
 
 	PVR_DPF_ENTERED;
 
@@ -1096,9 +1348,35 @@ TLStreamOutOfData(IMG_HANDLE hStream)
 	psTmp = (PTL_STREAM)hStream;
 
 	/* If both pointers are equal then the buffer is empty */
-	PVR_DPF_RETURN_VAL( psTmp->ui32Read == psTmp->ui32Write );
+	PVR_DPF_RETURN_VAL(psTmp->ui32Read == psTmp->ui32Write);
 }
 
+
+PVRSRV_ERROR
+TLStreamResetProducerByteCount(IMG_HANDLE hStream, IMG_UINT32 ui32Value)
+{
+	PTL_STREAM   psTmp;
+	IMG_UINT32   ui32LRead, ui32LWrite;
+	PVRSRV_ERROR eErr = PVRSRV_OK;
+
+	PVR_DPF_ENTERED;
+
+	PVR_ASSERT(hStream);
+	psTmp = (PTL_STREAM)hStream;
+	ui32LRead = psTmp->ui32Read;
+	ui32LWrite = psTmp->ui32Write;
+
+	if (ui32LRead != ui32LWrite)
+	{
+		eErr = PVRSRV_ERROR_STREAM_MISUSE;
+	}
+#if defined(TL_BUFFER_STATS)
+	psTmp->ui32ProducerByteCount = ui32Value;
+#else
+	PVR_UNREFERENCED_PARAMETER(ui32Value);
+#endif
+	PVR_DPF_RETURN_RC(eErr);
+}
 /*
  * Internal stream APIs to server part of Transport Layer, declared in
  * header tlintern.h. Direct pointers to stream objects are used here as
@@ -1121,17 +1399,34 @@ TLStreamAcquireReadPos(PTL_STREAM psStream,
 	{
 		if (!OSTryLockAcquire(psStream->hReadLock))
 		{
-			PVR_DPF((PVR_DBG_WARNING, "Read lock on the stream is acquired by some writer, "
-						  "hence reader failed to acquire read lock."));
+			/*
+			 * This is a normal event when the system is under load.
+			 * An example of how to produce this is to run testrunner /
+			 * regression/ddk_test_seq2_host_fw_mem.conf with HTB / pvrhtbd
+			 * configured as
+			 *
+			 * # pvrdebug -log trace -loggroups main,pow,debug \
+			 * -hostloggroups main,ctrl,sync,brg -hostlogtype dropoldest
+			 *
+			 * # pvrhtbd -hostloggroups main,ctrl,sync,brg
+			 *
+			 * We will see a small number of these collisions but as this is
+			 * an expected calling path, and an expected return code, we drop
+			 * the severity to just be a debug MESSAGE instead of WARNING
+			 */
+			PVR_DPF((PVR_DBG_MESSAGE,
+			    "%s: Read lock on stream '%s' is acquired by some writer, "
+			    "hence reader failed to acquire read lock.", __func__,
+			    psStream->szName));
 #if defined(TL_BUFFER_STATS)
-			psStream->ui32CntReadFails++;
+			TL_COUNTER_INC(psStream->ui32CntReadFails);
 #endif
 			PVR_DPF_RETURN_VAL(0);
 		}
 	}
 
 #if defined(TL_BUFFER_STATS)
-	psStream->ui32CntReadSuccesses++;
+	TL_COUNTER_INC(psStream->ui32CntReadSuccesses);
 #endif
 
 	/* Grab a local copy */
@@ -1167,6 +1462,11 @@ TLStreamAcquireReadPos(PTL_STREAM psStream,
 		PVR_DPF_RETURN_VAL(0);
 	}
 
+#if defined(TL_BUFFER_STATS)
+	/* The moment reader knows it will see a non-zero data, it marks its presence in writer's eyes */
+	OSAtomicWrite (&psStream->bNoReaderSinceFirstReserve, 0);
+#endif
+
 	/* Data is available to read... */
 	*puiReadOffset = ui32LRead;
 
@@ -1175,24 +1475,31 @@ TLStreamAcquireReadPos(PTL_STREAM psStream,
 	 *		ui32LWrite, ui32LRead, psStream->ui32Size));
 	 */
 
-	if ( ui32LRead > ui32LWrite )
-	{	/* CB has wrapped around.
-		 * Return the first contiguous piece of memory, ie [ReadLen,EndOfBuffer]
+	if (ui32LRead > ui32LWrite)
+	{	/* CB has wrapped around. */
+		PVR_ASSERT(!psStream->bNoWrapPermanent);
+		/* Return the first contiguous piece of memory, ie [ReadLen,EndOfBuffer]
 		 * and let a subsequent AcquireReadPos read the rest of the Buffer */
 		/*PVR_DPF((PVR_DBG_VERBOSE, "TLStreamAcquireReadPos buffer has wrapped"));*/
 		uiReadLen = psStream->ui32Size - ui32LRead;
+		TL_COUNTER_INC(psStream->ui32AcquireRead2);
 	}
 	else
-	{	// CB has not wrapped
+	{	/* CB has not wrapped */
 		uiReadLen = ui32LWrite - ui32LRead;
+		TL_COUNTER_INC(psStream->ui32AcquireRead1);
 	}
 
 	PVR_DPF_RETURN_VAL(uiReadLen);
 }
 
-void
-TLStreamAdvanceReadPos(PTL_STREAM psStream, IMG_UINT32 uiReadLen)
+PVRSRV_ERROR
+TLStreamAdvanceReadPos(PTL_STREAM psStream,
+                       IMG_UINT32 uiReadLen,
+                       IMG_UINT32 uiOrigReadLen)
 {
+	IMG_UINT32 uiNewReadPos;
+
 	PVR_DPF_ENTERED;
 
 	PVR_ASSERT(psStream);
@@ -1205,8 +1512,29 @@ TLStreamAdvanceReadPos(PTL_STREAM psStream, IMG_UINT32 uiReadLen)
 	 */
 
 	/* Update the read offset by the length provided in a circular manner.
-	 * Assuming the update to be atomic hence, avoiding use of locks */
-	psStream->ui32Read = (psStream->ui32Read + uiReadLen) % psStream->ui32Size;
+	 * Assuming the update to be atomic hence, avoiding use of locks
+	 */
+	uiNewReadPos = (psStream->ui32Read + uiReadLen) % psStream->ui32Size;
+
+	/* Must validate length is on a packet boundary, for
+	 * TLReleaseDataLess calls.
+	 */
+	if (uiReadLen != uiOrigReadLen) /* buffer not empty */
+	{
+		PVRSRVTL_PPACKETHDR psHdr = GET_PACKET_HDR(psStream->pbyBuffer+uiNewReadPos);
+		PVRSRVTL_PACKETTYPE eType = GET_PACKET_TYPE(psHdr);
+
+		if ((psHdr->uiReserved != PVRSRVTL_PACKETHDR_RESERVED) ||
+			(eType == PVRSRVTL_PACKETTYPE_UNDEF) ||
+			(eType >= PVRSRVTL_PACKETTYPE_LAST))
+		{
+			PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_ALIGNMENT);
+		}
+		/* else OK, on a packet boundary */
+	}
+	/* else no check needed */
+
+	psStream->ui32Read = uiNewReadPos;
 
 	if (psStream->eOpMode == TL_OPMODE_DROP_OLDEST)
 	{
@@ -1224,17 +1552,49 @@ TLStreamAdvanceReadPos(PTL_STREAM psStream, IMG_UINT32 uiReadLen)
 	{
 		PVRSRV_ERROR eError;
 		eError = OSEventObjectSignal(psStream->hProducerEventObj);
-		if ( eError != PVRSRV_OK)
+		if (eError != PVRSRV_OK)
 		{
 			PVR_DPF((PVR_DBG_WARNING,
 					 "Error in TLStreamAdvanceReadPos: OSEventObjectSignal returned:%u",
 					 eError));
+			/* We've failed to notify the producer event. This means there may
+			 * be a delay in generating more data to be consumed until the next
+			 * Write() generating action occurs.
+			 */
 		}
 	}
 
 	PVR_DPF((PVR_DBG_VERBOSE,
 			 "TLStreamAdvanceReadPos Read now at: %d",
 			psStream->ui32Read));
+	PVR_DPF_RETURN_OK;
+}
+
+void
+TLStreamResetReadPos(PTL_STREAM psStream)
+{
+	PVR_DPF_ENTERED;
+
+	PVR_ASSERT(psStream);
+
+	if (psStream->bNoWrapPermanent)
+	{
+
+		/* Update the read offset by the length provided in a circular manner.
+		 * Assuming the update to be atomic hence, avoiding use of locks */
+		psStream->ui32Read = 0;
+
+		PVR_DPF((PVR_DBG_VERBOSE,
+				 "TLStreamResetReadPos Read now at: %d",
+					psStream->ui32Read));
+	}
+	else
+	{
+		/* else for other stream types this is a no-op */
+		PVR_DPF((PVR_DBG_VERBOSE,
+				"No need to reset read position of circular tlstream"));
+	}
+
 	PVR_DPF_RETURN;
 }
 
@@ -1261,15 +1621,4 @@ TLStreamGetBufferPointer(PTL_STREAM psStream)
 	PVR_ASSERT(psStream);
 
 	PVR_DPF_RETURN_VAL(psStream->psStreamMemDesc);
-}
-
-IMG_BOOL
-TLStreamEOS(PTL_STREAM psStream)
-{
-	PVR_DPF_ENTERED;
-
-	PVR_ASSERT(psStream);
-
-	/* If both pointers are equal then the buffer is empty */
-	PVR_DPF_RETURN_VAL( psStream->ui32Read == psStream->ui32Write );
 }

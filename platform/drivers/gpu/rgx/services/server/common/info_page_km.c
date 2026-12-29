@@ -60,7 +60,7 @@ PVRSRV_ERROR InfoPageCreate(PVRSRV_DATA *psData)
 
     PVR_ASSERT(psData != NULL);
 
-    /* Create the CacheOp information page */
+    /* Allocate single page of memory for driver information page */
     eError = DevmemAllocateExportable(psData->psHostMemDeviceNode,
                                       OSGetPageSize(),
                                       OSGetPageSize(),
@@ -68,20 +68,19 @@ PVRSRV_ERROR InfoPageCreate(PVRSRV_DATA *psData)
                                       uiMemFlags,
                                       "PVRSRVInfoPage",
                                       &psData->psInfoPageMemDesc);
-    PVR_LOGG_IF_ERROR(eError, "DevmemAllocateExportable", e0);
+    PVR_LOG_GOTO_IF_ERROR(eError, "DevmemAllocateExportable", e0);
 
     eError =  DevmemAcquireCpuVirtAddr(psData->psInfoPageMemDesc,
                                        (void **) &psData->pui32InfoPage);
-    PVR_LOGG_IF_ERROR(eError, "DevmemAllocateExportable", e0);
+    PVR_LOG_GOTO_IF_ERROR(eError, "DevmemAllocateExportable", e0);
 
-    /* This PMR is also used for deferring timelines, global flush & logging KM
-     * requests in debug */
+    /* Look-up the memory descriptor PMR handle */
     eError = DevmemLocalGetImportHandle(psData->psInfoPageMemDesc,
                                         (void **) &psData->psInfoPagePMR);
-    PVR_LOGG_IF_ERROR(eError, "DevmemLocalGetImportHandle", e0);
+    PVR_LOG_GOTO_IF_ERROR(eError, "DevmemLocalGetImportHandle", e0);
 
-    eError = OSLockCreate(&psData->hInfoPageLock, LOCK_TYPE_PASSIVE);
-    PVR_LOGG_IF_ERROR(eError, "OSLockCreate", e0);
+    eError = OSLockCreate(&psData->hInfoPageLock);
+    PVR_LOG_GOTO_IF_ERROR(eError, "OSLockCreate", e0);
 
     return PVRSRV_OK;
 
@@ -115,9 +114,9 @@ PVRSRV_ERROR PVRSRVAcquireInfoPageKM(PMR **ppsPMR)
 {
     PVRSRV_DATA *psData = PVRSRVGetPVRSRVData();
 
-    PVR_LOGR_IF_FALSE(psData->psInfoPageMemDesc != NULL, "invalid MEMDESC"
+    PVR_LOG_RETURN_IF_FALSE(psData->psInfoPageMemDesc != NULL, "invalid MEMDESC"
                       " handle", PVRSRV_ERROR_INVALID_PARAMS);
-    PVR_LOGR_IF_FALSE(psData->psInfoPagePMR != NULL, "invalid PMR handle",
+    PVR_LOG_RETURN_IF_FALSE(psData->psInfoPagePMR != NULL, "invalid PMR handle",
                       PVRSRV_ERROR_INVALID_PARAMS);
 
     /* Copy the PMR import handle back */

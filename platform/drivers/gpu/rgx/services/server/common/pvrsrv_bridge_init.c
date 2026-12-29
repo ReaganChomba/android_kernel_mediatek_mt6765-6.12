@@ -70,48 +70,33 @@ PVRSRV_ERROR DeinitSRVCOREBridge(void);
 PVRSRV_ERROR InitSYNCBridge(void);
 PVRSRV_ERROR DeinitSYNCBridge(void);
 
-#if defined(SUPPORT_SERVER_SYNC)
-#if defined(SUPPORT_INSECURE_EXPORT)
-PVRSRV_ERROR InitSYNCEXPORTBridge(void);
-PVRSRV_ERROR DeinitSYNCEXPORTBridge(void);
-#endif
-#if defined(SUPPORT_SECURE_EXPORT)
-PVRSRV_ERROR InitSYNCSEXPORTBridge(void);
-PVRSRV_ERROR DeinitSYNCSEXPORTBridge(void);
-#endif
-#endif /* defined(SUPPORT_SERVER_SYNC) */
-
-#if defined (SUPPORT_RGX)
+#if defined(SUPPORT_RGX)
 PVRSRV_ERROR InitRGXTA3DBridge(void);
 PVRSRV_ERROR DeinitRGXTA3DBridge(void);
+#if defined(SUPPORT_RGXTQ_BRIDGE)
 PVRSRV_ERROR InitRGXTQBridge(void);
 PVRSRV_ERROR DeinitRGXTQBridge(void);
+#endif /* defined(SUPPORT_RGXTQ_BRIDGE) */
 PVRSRV_ERROR InitRGXTQ2Bridge(void);
 PVRSRV_ERROR DeinitRGXTQ2Bridge(void);
 PVRSRV_ERROR InitRGXCMPBridge(void);
 PVRSRV_ERROR DeinitRGXCMPBridge(void);
-#if !defined(EXCLUDE_BREAKPOINT_BRIDGE)
-PVRSRV_ERROR InitBREAKPOINTBridge(void);
-PVRSRV_ERROR DeinitBREAKPOINTBridge(void);
+#if defined(SUPPORT_USC_BREAKPOINT)
+PVRSRV_ERROR InitRGXBREAKPOINTBridge(void);
+PVRSRV_ERROR DeinitRGXBREAKPOINTBridge(void);
 #endif
-PVRSRV_ERROR InitDEBUGMISCBridge(void);
-PVRSRV_ERROR DeinitDEBUGMISCBridge(void);
+PVRSRV_ERROR InitRGXFWDBGBridge(void);
+PVRSRV_ERROR DeinitRGXFWDBGBridge(void);
 PVRSRV_ERROR InitRGXHWPERFBridge(void);
 PVRSRV_ERROR DeinitRGXHWPERFBridge(void);
-PVRSRV_ERROR InitRGXRAYBridge(void);
-PVRSRV_ERROR DeinitRGXRAYBridge(void);
-#if !defined(EXCLUDE_REGCONFIG_BRIDGE)
-PVRSRV_ERROR InitREGCONFIGBridge(void);
-PVRSRV_ERROR DeinitREGCONFIGBridge(void);
+#if !defined(EXCLUDE_RGXREGCONFIG_BRIDGE)
+PVRSRV_ERROR InitRGXREGCONFIGBridge(void);
+PVRSRV_ERROR DeinitRGXREGCONFIGBridge(void);
 #endif
-PVRSRV_ERROR InitTIMERQUERYBridge(void);
-PVRSRV_ERROR DeinitTIMERQUERYBridge(void);
 PVRSRV_ERROR InitRGXKICKSYNCBridge(void);
 PVRSRV_ERROR DeinitRGXKICKSYNCBridge(void);
-#if defined(SUPPORT_SIGNAL_FILTER)
 PVRSRV_ERROR InitRGXSIGNALSBridge(void);
 PVRSRV_ERROR DeinitRGXSIGNALSBridge(void);
-#endif
 #endif /* SUPPORT_RGX */
 PVRSRV_ERROR InitCACHEBridge(void);
 PVRSRV_ERROR DeinitCACHEBridge(void);
@@ -125,14 +110,12 @@ PVRSRV_ERROR DeinitHTBUFFERBridge(void);
 #endif
 PVRSRV_ERROR InitPVRTLBridge(void);
 PVRSRV_ERROR DeinitPVRTLBridge(void);
-#if defined(PVR_RI_DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
 PVRSRV_ERROR InitRIBridge(void);
 PVRSRV_ERROR DeinitRIBridge(void);
 #endif
-#if defined(SUPPORT_PAGE_FAULT_DEBUG)
 PVRSRV_ERROR InitDEVICEMEMHISTORYBridge(void);
 PVRSRV_ERROR DeinitDEVICEMEMHISTORYBridge(void);
-#endif
 #if defined(SUPPORT_VALIDATION_BRIDGE)
 PVRSRV_ERROR InitVALIDATIONBridge(void);
 PVRSRV_ERROR DeinitVALIDATIONBridge(void);
@@ -141,10 +124,8 @@ PVRSRV_ERROR DeinitVALIDATIONBridge(void);
 PVRSRV_ERROR InitTUTILSBridge(void);
 PVRSRV_ERROR DeinitTUTILSBridge(void);
 #endif
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 PVRSRV_ERROR InitSYNCTRACKINGBridge(void);
 PVRSRV_ERROR DeinitSYNCTRACKINGBridge(void);
-#endif
 #if defined(SUPPORT_WRAP_EXTMEM)
 PVRSRV_ERROR InitMMEXTMEMBridge(void);
 PVRSRV_ERROR DeinitMMEXTMEMBridge(void);
@@ -156,7 +137,7 @@ PVRSRV_ERROR DeinitSYNCFALLBACKBridge(void);
 
 
 PVRSRV_ERROR
-CommonBridgeInit(void)
+ServerBridgeInit(void)
 {
 	PVRSRV_ERROR eError;
 
@@ -167,17 +148,6 @@ CommonBridgeInit(void)
 
 	eError = InitSYNCBridge();
 	PVR_LOG_IF_ERROR(eError, "InitSYNCBridge");
-
-#if defined(SUPPORT_SERVER_SYNC)
-#if defined(SUPPORT_INSECURE_EXPORT)
-	eError = InitSYNCEXPORTBridge();
-	PVR_LOG_IF_ERROR(eError, "InitSYNCEXPORTBridge");
-#endif
-#if defined(SUPPORT_SECURE_EXPORT)
-	eError = InitSYNCSEXPORTBridge();
-	PVR_LOG_IF_ERROR(eError, "InitSYNCSEXPORTBridge");
-#endif
-#endif /* defined(SUPPORT_SERVER_SYNC) */
 
 #if defined(PDUMP)
 	eError = InitPDUMPCTRLBridge();
@@ -221,7 +191,7 @@ CommonBridgeInit(void)
 	eError = InitPVRTLBridge();
 	PVR_LOG_IF_ERROR(eError, "InitPVRTLBridge");
 
-#if defined(PVR_RI_DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
 	eError = InitRIBridge();
 	PVR_LOG_IF_ERROR(eError, "InitRIBridge");
 #endif
@@ -236,32 +206,29 @@ CommonBridgeInit(void)
 	PVR_LOG_IF_ERROR(eError, "InitTUTILSBridge");
 #endif
 
-#if defined(SUPPORT_PAGE_FAULT_DEBUG)
 	eError = InitDEVICEMEMHISTORYBridge();
 	PVR_LOG_IF_ERROR(eError, "InitDEVICEMEMHISTORYBridge");
-#endif
 
-
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 	eError = InitSYNCTRACKINGBridge();
 	PVR_LOG_IF_ERROR(eError, "InitSYNCTRACKINGBridge");
-#endif
 
-#if defined (SUPPORT_RGX)
+#if defined(SUPPORT_RGX)
 
+#if defined(SUPPORT_RGXTQ_BRIDGE)
 	eError = InitRGXTQBridge();
 	PVR_LOG_IF_ERROR(eError, "InitRGXTQBridge");
+#endif /* defined(SUPPORT_RGXTQ_BRIDGE) */
 
 	eError = InitRGXTA3DBridge();
 	PVR_LOG_IF_ERROR(eError, "InitRGXTA3DBridge");
 
-	#if !defined(EXCLUDE_BREAKPOINT_BRIDGE)
-	eError = InitBREAKPOINTBridge();
-	PVR_LOG_IF_ERROR(eError, "InitBREAKPOINTBridge");
+	#if defined(SUPPORT_USC_BREAKPOINT)
+	eError = InitRGXBREAKPOINTBridge();
+	PVR_LOG_IF_ERROR(eError, "InitRGXBREAKPOINTBridge");
 #endif
 
-	eError = InitDEBUGMISCBridge();
-	PVR_LOG_IF_ERROR(eError, "InitDEBUGMISCBridge");
+	eError = InitRGXFWDBGBridge();
+	PVR_LOG_IF_ERROR(eError, "InitRGXFWDBGBridge");
 
 #if defined(PDUMP)
 	eError = InitRGXPDUMPBridge();
@@ -271,13 +238,10 @@ CommonBridgeInit(void)
 	eError = InitRGXHWPERFBridge();
 	PVR_LOG_IF_ERROR(eError, "InitRGXHWPERFBridge");
 
-#if !defined(EXCLUDE_REGCONFIG_BRIDGE)
-	eError = InitREGCONFIGBridge();
-	PVR_LOG_IF_ERROR(eError, "InitREGCONFIGBridge");
+#if !defined(EXCLUDE_RGXREGCONFIG_BRIDGE)
+	eError = InitRGXREGCONFIGBridge();
+	PVR_LOG_IF_ERROR(eError, "InitRGXREGCONFIGBridge");
 #endif
-
-	eError = InitTIMERQUERYBridge();
-	PVR_LOG_IF_ERROR(eError, "InitTIMERQUERYBridge");
 
 	eError = InitRGXKICKSYNCBridge();
 	PVR_LOG_IF_ERROR(eError, "InitRGXKICKSYNCBridge");
@@ -301,7 +265,7 @@ CommonBridgeInit(void)
 }
 
 PVRSRV_ERROR
-CommonBridgeDeInit(void)
+ServerBridgeDeInit(void)
 {
 	PVRSRV_ERROR eError;
 
@@ -310,134 +274,116 @@ CommonBridgeDeInit(void)
 
 #if defined(SUPPORT_FALLBACK_FENCE_SYNC)
 	eError = DeinitSYNCFALLBACKBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSYNCFALLBACKBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitSYNCFALLBACKBridge");
 #endif
 
 #if defined(SUPPORT_WRAP_EXTMEM)
 	eError = DeinitMMEXTMEMBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitMMEXTMEMBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitMMEXTMEMBridge");
 #endif
 
 	eError = DeinitSRVCOREBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSRVCOREBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitSRVCOREBridge");
 
 	eError = DeinitSYNCBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSYNCBridge");
-
-#if defined(SUPPORT_SERVER_SYNC)
-#if defined(SUPPORT_INSECURE_EXPORT)
-	eError = DeinitSYNCEXPORTBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSYNCEXPORTBridge");
-#endif
-
-#if defined(SUPPORT_SECURE_EXPORT)
-	eError = DeinitSYNCSEXPORTBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSYNCSEXPORTBridge");
-#endif
-#endif /* defined(SUPPORT_SERVER_SYNC) */
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitSYNCBridge");
 
 #if defined(PDUMP)
 	eError = DeinitPDUMPCTRLBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitPDUMPCTRLBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitPDUMPCTRLBridge");
 #endif
 
 	eError = DeinitMMBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitMMBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitMMBridge");
 
 #if !defined(EXCLUDE_CMM_BRIDGE)
 	eError = DeinitCMMBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitCMMBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitCMMBridge");
 #endif
 
 #if defined(PDUMP)
 	eError = DeinitPDUMPMMBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitPDUMPMMBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitPDUMPMMBridge");
 
 	eError = DeinitPDUMPBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitPDUMPBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitPDUMPBridge");
 #endif
 
 #if defined(PVR_TESTING_UTILS)
 	eError = DeinitTUTILSBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitTUTILSBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitTUTILSBridge");
 #endif
 
 #if defined(SUPPORT_DISPLAY_CLASS)
 	eError = DeinitDCBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitDCBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitDCBridge");
 #endif
 
 	eError = DeinitCACHEBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitCACHEBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitCACHEBridge");
 
 #if defined(SUPPORT_SECURE_EXPORT)
 	eError = DeinitSMMBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSMMBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitSMMBridge");
 #endif
 
 #if !defined(EXCLUDE_HTBUFFER_BRIDGE)
 	eError = DeinitHTBUFFERBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitHTBUFFERBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitHTBUFFERBridge");
 #endif
 
 	eError = DeinitPVRTLBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitPVRTLBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitPVRTLBridge");
 
 #if defined(SUPPORT_VALIDATION_BRIDGE)
 	eError = DeinitVALIDATIONBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitVALIDATIONBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitVALIDATIONBridge");
 #endif
 
-#if defined(PVR_RI_DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
 	eError = DeinitRIBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitRIBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRIBridge");
 #endif
 
-#if defined(SUPPORT_PAGE_FAULT_DEBUG)
 	eError = DeinitDEVICEMEMHISTORYBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitDEVICEMEMHISTORYBridge");
-#endif
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitDEVICEMEMHISTORYBridge");
 
-
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 	eError = DeinitSYNCTRACKINGBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitSYNCTRACKINGBridge");
-#endif
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitSYNCTRACKINGBridge");
 
-#if defined (SUPPORT_RGX)
+#if defined(SUPPORT_RGX)
 
+#if defined(SUPPORT_RGXTQ_BRIDGE)
 	eError = DeinitRGXTQBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitRGXTQBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXTQBridge");
+#endif /* defined(SUPPORT_RGXTQ_BRIDGE) */
 
 	eError = DeinitRGXTA3DBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitRGXTA3DBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXTA3DBridge");
 
-#if !defined(EXCLUDE_BREAKPOINT_BRIDGE)
-	eError = DeinitBREAKPOINTBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitBREAKPOINTBridge");
+#if defined(SUPPORT_USC_BREAKPOINT)
+	eError = DeinitRGXBREAKPOINTBridge();
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXBREAKPOINTBridge");
 #endif
 
-	eError = DeinitDEBUGMISCBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitDEBUGMISCBridge");
+	eError = DeinitRGXFWDBGBridge();
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXFWDBGBridge");
 
 #if defined(PDUMP)
 	eError = DeinitRGXPDUMPBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitRGXPDUMPBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXPDUMPBridge");
 #endif
 
 	eError = DeinitRGXHWPERFBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitRGXHWPERFBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXHWPERFBridge");
 
-#if !defined(EXCLUDE_REGCONFIG_BRIDGE)
-	eError = DeinitREGCONFIGBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitREGCONFIGBridge");
+#if !defined(EXCLUDE_RGXREGCONFIG_BRIDGE)
+	eError = DeinitRGXREGCONFIGBridge();
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXREGCONFIGBridge");
 #endif
 
-	eError = DeinitTIMERQUERYBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitTIMERQUERYBridge");
-
 	eError = DeinitRGXKICKSYNCBridge();
-	PVR_LOGR_IF_ERROR(eError, "DeinitRGXKICKSYNCBridge");
+	PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXKICKSYNCBridge");
 
 #endif /* SUPPORT_RGX */
 
@@ -450,32 +396,26 @@ DeviceDepBridgeInit(IMG_UINT64 ui64Features)
 {
 	PVRSRV_ERROR eError;
 
-	if(ui64Features & RGX_FEATURE_COMPUTE_BIT_MASK)
+#if defined(RGX_FEATURE_COMPUTE_BIT_MASK)
+	if (ui64Features & RGX_FEATURE_COMPUTE_BIT_MASK)
+#endif
 	{
 		eError = InitRGXCMPBridge();
-		PVR_LOGR_IF_ERROR(eError, "InitRGXCMPBridge");
+		PVR_LOG_RETURN_IF_ERROR(eError, "InitRGXCMPBridge");
 	}
 
-#if defined(SUPPORT_SIGNAL_FILTER)
-	if(ui64Features & RGX_FEATURE_SIGNAL_SNOOPING_BIT_MASK)
+	if (ui64Features & RGX_FEATURE_SIGNAL_SNOOPING_BIT_MASK)
 	{
 		eError = InitRGXSIGNALSBridge();
-		PVR_LOGR_IF_ERROR(eError, "InitRGXCMPBridge");
+		PVR_LOG_RETURN_IF_ERROR(eError, "InitRGXCMPBridge");
 	}
-#endif
 
-#if defined(RGX_FEATURE_RAY_TRACING)
-	if(ui64Features & RGX_FEATURE_RAY_TRACING_DEPRECATED_BIT_MASK)
-	{
-		eError = InitRGXRAYBridge();
-		PVR_LOGR_IF_ERROR(eError, "InitRGXRAYBridge");
-	}
+#if defined(RGX_FEATURE_FASTRENDER_DM_BIT_MASK)
+	if (ui64Features & RGX_FEATURE_FASTRENDER_DM_BIT_MASK)
 #endif
-
-	if(ui64Features & RGX_FEATURE_FASTRENDER_DM_BIT_MASK)
 	{
 		eError = InitRGXTQ2Bridge();
-		PVR_LOGR_IF_ERROR(eError, "InitRGXTQ2Bridge");
+		PVR_LOG_RETURN_IF_ERROR(eError, "InitRGXTQ2Bridge");
 	}
 
 	return PVRSRV_OK;
@@ -486,36 +426,28 @@ DeviceDepBridgeDeInit(IMG_UINT64 ui64Features)
 {
 	PVRSRV_ERROR eError;
 
-	if(ui64Features & RGX_FEATURE_COMPUTE_BIT_MASK)
+#if defined(RGX_FEATURE_COMPUTE_BIT_MASK)
+	if (ui64Features & RGX_FEATURE_COMPUTE_BIT_MASK)
+#endif
 	{
 		eError = DeinitRGXCMPBridge();
-		PVR_LOGR_IF_ERROR(eError, "DeinitRGXCMPBridge");
+		PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXCMPBridge");
 	}
 
-#if defined(SUPPORT_SIGNAL_FILTER)
-	if(ui64Features & RGX_FEATURE_SIGNAL_SNOOPING_BIT_MASK)
+	if (ui64Features & RGX_FEATURE_SIGNAL_SNOOPING_BIT_MASK)
 	{
 		eError = DeinitRGXSIGNALSBridge();
-		PVR_LOGR_IF_ERROR(eError, "DeinitRGXSIGNALSBridge");
+		PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXSIGNALSBridge");
 	}
-#endif
 
-#if defined(RGX_FEATURE_RAY_TRACING)
-	if(ui64Features & RGX_FEATURE_RAY_TRACING_DEPRECATED_BIT_MASK)
-	{
-		eError = DeinitRGXRAYBridge();
-		PVR_LOGR_IF_ERROR(eError, "DeinitRGXRAYBridge");
-	}
+#if defined(RGX_FEATURE_COMPUTE_BIT_MASK)
+	if (ui64Features & RGX_FEATURE_FASTRENDER_DM_BIT_MASK)
 #endif
-
-	if(ui64Features & RGX_FEATURE_FASTRENDER_DM_BIT_MASK)
 	{
 		eError = DeinitRGXTQ2Bridge();
-		PVR_LOGR_IF_ERROR(eError, "DeinitRGXTQ2Bridge");
+		PVR_LOG_RETURN_IF_ERROR(eError, "DeinitRGXTQ2Bridge");
 	}
 
 	return PVRSRV_OK;
 }
 #endif /* SUPPORT_RGX */
-
-

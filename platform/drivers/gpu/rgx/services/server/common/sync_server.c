@@ -41,6 +41,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 #include "img_types.h"
+#include "img_defs.h"
 #include "sync_server.h"
 #include "allocmem.h"
 #include "device.h"
@@ -56,12 +57,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "connection_server.h"
 #include "htbuffer.h"
 #include "rgxhwperf.h"
+#include "info_page.h"
 
 #include "sync_checkpoint_internal.h"
 #include "sync_checkpoint.h"
 
 /* Include this to obtain MAX_SYNC_CHECKPOINTS_PER_FENCE */
 #include "sync_checkpoint_external.h"
+
+/* Include this to obtain PVRSRV_MAX_DEV_VARS */
+#include "pvrsrv_devvar.h"
 
 #if defined(SUPPORT_SECURE_EXPORT)
 #include "ossecure_export.h"
@@ -75,12 +80,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define SYNC_ADDR_LIST_DEBUG 0
 
 /* Set maximum number of FWAddrs that can be accommodated in a SYNC_ADDR_LIST.
- * This should allow for PVRSRV_MAX_SYNC_PRIMS sync prims plus
- * MAX_SYNC_CHECKPOINTS_PER_FENCE sync checkpoints plus one further sync prim
- * to accommodate the additional sync prim update returned by Native
- * sync implementation (used for timeline debug).
+ * This should allow for PVRSRV_MAX_DEV_VARS dev vars plus
+ * MAX_SYNC_CHECKPOINTS_PER_FENCE sync checkpoints for check fences.
+ * The same SYNC_ADDR_LIST is also used to hold UFOs for updates. While this
+ * may need to accommodate the additional sync prim update returned by Native
+ * sync implementation (used for timeline debug), the size calculated from
+ * PVRSRV_MAX_DEV_VARS+MAX_SYNC_CHECKPOINTS_PER_FENCE should be ample.
  */
-#define PVRSRV_MAX_SYNC_ADDR_LIST_SIZE (PVRSRV_MAX_SYNC_PRIMS+MAX_SYNC_CHECKPOINTS_PER_FENCE+1)
+#define PVRSRV_MAX_SYNC_ADDR_LIST_SIZE (PVRSRV_MAX_DEV_VARS+MAX_SYNC_CHECKPOINTS_PER_FENCE)
+/* Check that helper functions will not be preparing longer lists of
+ * UFOs than the FW can handle.
+ */
+static_assert(PVRSRV_MAX_SYNC_ADDR_LIST_SIZE <= RGXFWIF_CCB_CMD_MAX_UFOS,
+              "PVRSRV_MAX_SYNC_ADDR_LIST_SIZE > RGXFWIF_CCB_CMD_MAX_UFOS.");
 
 /* Max number of syncs allowed in a sync prim op */
 #define SYNC_PRIM_OP_MAX_SYNCS 1024
@@ -97,61 +109,6 @@ struct _SYNC_PRIMITIVE_BLOCK_
 	PRGXFWIF_UFO_ADDR		uiFWAddr;	/*!< The firmware address of the sync prim block */
 };
 
-struct _SERVER_SYNC_PRIMITIVE_
-{
-	PVRSRV_DEVICE_NODE		*psDevNode;
-	PVRSRV_CLIENT_SYNC_PRIM *psSync;
-	IMG_UINT32				ui32NextOp;
-	ATOMIC_T				sRefCount;
-	IMG_UINT32				ui32UID;
-	IMG_UINT32				ui32LastSyncRequesterID;
-	DLLIST_NODE				sSyncServerListNode;
-	/* PDump only data */
-	IMG_BOOL				bSWOperation;
-	IMG_BOOL				bSWOpStartedInCaptRange;
-	IMG_UINT32				ui32LastHWUpdate;
-	IMG_BOOL				bPDumped;
-	POS_LOCK				hLock; /*!< used to make ServerSyncQueue*Op calls atomic */
-	IMG_CHAR				szClassName[SYNC_MAX_CLASS_NAME_LEN];
-};
-
-struct _SERVER_SYNC_EXPORT_
-{
-	SERVER_SYNC_PRIMITIVE *psSync;
-};
-
-struct _SERVER_OP_COOKIE_
-{
-	IMG_BOOL				bActive;
-	/*
-		Client syncblock(s) info.
-		If this changes update the calculation of ui32BlockAllocSize
-	*/
-	IMG_UINT32				ui32SyncBlockCount;
-	SYNC_PRIMITIVE_BLOCK	**papsSyncPrimBlock;
-
-	/*
-		Client sync(s) info.
-		If this changes update the calculation of ui32ClientAllocSize
-	*/
-	IMG_UINT32				ui32ClientSyncCount;
-	IMG_UINT32				*paui32SyncBlockIndex;
-	IMG_UINT32				*paui32Index;
-	IMG_UINT32				*paui32Flags;
-	IMG_UINT32				*paui32FenceValue;
-	IMG_UINT32				*paui32UpdateValue;
-
-	/*
-		Server sync(s) info
-		If this changes update the calculation of ui32ServerAllocSize
-	*/
-	IMG_UINT32				ui32ServerSyncCount;
-	SERVER_SYNC_PRIMITIVE	**papsServerSync;
-	IMG_UINT32				*paui32ServerFenceValue;
-	IMG_UINT32				*paui32ServerUpdateValue;
-
-};
-
 struct _SYNC_CONNECTION_DATA_
 {
 	DLLIST_NODE	sListHead;  /*!< list of sync block associated with / created against this connection */
@@ -159,7 +116,6 @@ struct _SYNC_CONNECTION_DATA_
 	POS_LOCK	hLock;      /*!< lock protecting the list of sync blocks */
 };
 
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 #define DECREMENT_WITH_WRAP(value, sz) ((value) ? ((value) - 1) : ((sz) - 1))
 
 /* this is the max number of syncs we will search or dump
@@ -178,24 +134,14 @@ struct SYNC_RECORD
 {
 	PVRSRV_DEVICE_NODE		*psDevNode;
 	SYNC_PRIMITIVE_BLOCK	*psServerSyncPrimBlock;	/*!< handle to _SYNC_PRIMITIVE_BLOCK_ */
-	IMG_UINT32				ui32SyncOffset; 		/*!< offset to sync in block */
+	IMG_UINT32				ui32SyncOffset;			/*!< offset to sync in block */
 	IMG_UINT32				ui32FwBlockAddr;
 	IMG_PID					uiPID;
 	IMG_UINT64				ui64OSTime;
 	enum SYNC_RECORD_TYPE	eRecordType;
 	DLLIST_NODE				sNode;
-	IMG_CHAR				szClassName[SYNC_MAX_CLASS_NAME_LEN];
+	IMG_CHAR				szClassName[PVRSRV_SYNC_NAME_LENGTH];
 };
-#endif /* #if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING) */
-
-static IMG_UINT32 g_ServerSyncUID;
-
-#define SYNC_REQUESTOR_UNKNOWN 0
-static IMG_UINT32 g_ui32NextSyncRequestorID = 1;
-
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-static POS_LOCK ghServerSyncLock;
-#endif
 
 #if defined(SYNC_DEBUG) || defined(REFCOUNT_DEBUG)
 #define SYNC_REFCOUNT_PRINT(fmt, ...) PVRSRVDebugPrintf(PVR_DBG_WARNING, __FILE__, __LINE__, fmt, __VA_ARGS__)
@@ -230,10 +176,10 @@ SyncPrimitiveBlockToFWAddr(SYNC_PRIMITIVE_BLOCK *psSyncPrimBlock,
 						PRGXFWIF_UFO_ADDR *psAddrOut)
 {
 	/* check offset is legal */
-	if((ui32Offset >= psSyncPrimBlock->ui32BlockSize) ||
-						(ui32Offset % sizeof(IMG_UINT32)))
+	if (unlikely((ui32Offset >= psSyncPrimBlock->ui32BlockSize) ||
+		(ui32Offset % sizeof(IMG_UINT32))))
 	{
-		PVR_DPF((PVR_DBG_ERROR, "PVRSRVSyncPrimitiveBlockToFWAddr: parameters check failed"));
+		PVR_DPF((PVR_DBG_ERROR, "SyncPrimitiveBlockToFWAddr: parameters check failed"));
 		return PVRSRV_ERROR_INVALID_PARAMS;
 	}
 
@@ -255,31 +201,28 @@ SyncPrimitiveBlockToFWAddr(SYNC_PRIMITIVE_BLOCK *psSyncPrimBlock,
 
 static PVRSRV_ERROR SyncAddrListGrow(SYNC_ADDR_LIST *psList, IMG_UINT32 ui32NumSyncs)
 {
-	if (ui32NumSyncs > PVRSRV_MAX_SYNC_ADDR_LIST_SIZE)
+	if (unlikely(ui32NumSyncs > PVRSRV_MAX_SYNC_ADDR_LIST_SIZE))
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: ui32NumSyncs=%u > PVRSRV_MAX_SYNC_ADDR_LIST_SIZE=%u", __FUNCTION__, ui32NumSyncs, PVRSRV_MAX_SYNC_ADDR_LIST_SIZE));
+		PVR_DPF((PVR_DBG_ERROR, "%s: ui32NumSyncs=%u > PVRSRV_MAX_SYNC_ADDR_LIST_SIZE=%u", __func__, ui32NumSyncs, PVRSRV_MAX_SYNC_ADDR_LIST_SIZE));
 		return PVRSRV_ERROR_INVALID_PARAMS;
 	}
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s:     Entry psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
+	PVR_DPF((PVR_DBG_ERROR, "%s:     Entry psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
 #endif
-	if(ui32NumSyncs > psList->ui32NumSyncs)
+	if (ui32NumSyncs > psList->ui32NumSyncs)
 	{
-		if(psList->pasFWAddrs == NULL)
+		if (psList->pasFWAddrs == NULL)
 		{
 			psList->pasFWAddrs = OSAllocMem(sizeof(PRGXFWIF_UFO_ADDR) * PVRSRV_MAX_SYNC_ADDR_LIST_SIZE);
-			if(psList->pasFWAddrs == NULL)
-			{
-				return PVRSRV_ERROR_OUT_OF_MEMORY;
-			}
+			PVR_RETURN_IF_NOMEM(psList->pasFWAddrs);
 		}
 
 		psList->ui32NumSyncs = ui32NumSyncs;
 	}
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s:     Exit psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
+	PVR_DPF((PVR_DBG_ERROR, "%s:     Exit psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
 #endif
 	return PVRSRV_OK;
 }
@@ -314,7 +257,7 @@ SyncAddrListInit(SYNC_ADDR_LIST *psList)
 void
 SyncAddrListDeinit(SYNC_ADDR_LIST *psList)
 {
-	if(psList->pasFWAddrs != NULL)
+	if (psList->pasFWAddrs != NULL)
 	{
 		OSFreeMem(psList->pasFWAddrs);
 	}
@@ -346,34 +289,28 @@ SyncAddrListPopulate(SYNC_ADDR_LIST *psList,
 	PVRSRV_ERROR eError;
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Entry psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Entry psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
 #endif
-	if(ui32NumSyncs > psList->ui32NumSyncs)
+	if (ui32NumSyncs > psList->ui32NumSyncs)
 	{
 		eError = SyncAddrListGrow(psList, ui32NumSyncs);
 
-		if(eError != PVRSRV_OK)
-		{
-			return eError;
-		}
+		PVR_RETURN_IF_ERROR(eError);
 	}
 
 	psList->ui32NumSyncs = ui32NumSyncs;
 
-	for(i = 0; i < ui32NumSyncs; i++)
+	for (i = 0; i < ui32NumSyncs; i++)
 	{
 		eError = SyncPrimitiveBlockToFWAddr(apsSyncPrimBlock[i],
 								paui32SyncOffset[i],
 								&psList->pasFWAddrs[i]);
 
-		if(eError != PVRSRV_OK)
-		{
-			return eError;
-		}
+		PVR_RETURN_IF_ERROR(eError);
 	}
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Exit psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Exit psList=<%p>, psList->ui32NumSyncs=%d, ui32NumSyncs=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumSyncs));
 #endif
 	return PVRSRV_OK;
 }
@@ -386,18 +323,15 @@ SyncAddrListAppendSyncPrim(SYNC_ADDR_LIST          *psList,
 	IMG_UINT32 ui32FwAddr = 0;
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Entry psList=<%p>, psList->ui32NumSyncs=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Entry psList=<%p>, psList->ui32NumSyncs=%d)", __func__, (void*)psList, psList->ui32NumSyncs));
 #endif
 	/* Ensure there's room in psList for the additional sync prim update */
 	eError = SyncAddrListGrow(psList, psList->ui32NumSyncs + 1);
-	if(eError != PVRSRV_OK)
-	{
-		goto e0;
-	}
+	PVR_GOTO_IF_ERROR(eError, e0);
 
 	SyncPrimGetFirmwareAddr(psSyncPrim, &ui32FwAddr);
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Appending sync prim <%p> UFO addr (0x%x) to psList[->pasFWAddrss[%d]", __FUNCTION__, (void*)psSyncPrim, ui32FwAddr, psList->ui32NumSyncs-1));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Appending sync prim <%p> UFO addr (0x%x) to psList[->pasFWAddrss[%d]", __func__, (void*)psSyncPrim, ui32FwAddr, psList->ui32NumSyncs-1));
 #endif
 	psList->pasFWAddrs[psList->ui32NumSyncs-1].ui32Addr = ui32FwAddr;
 
@@ -405,16 +339,16 @@ SyncAddrListAppendSyncPrim(SYNC_ADDR_LIST          *psList,
 	{
 		IMG_UINT32 iii;
 
-		PVR_DPF((PVR_DBG_ERROR, "%s: psList->ui32NumSyncs=%d", __FUNCTION__, psList->ui32NumSyncs));
+		PVR_DPF((PVR_DBG_ERROR, "%s: psList->ui32NumSyncs=%d", __func__, psList->ui32NumSyncs));
 		for (iii=0; iii<psList->ui32NumSyncs; iii++)
 		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: psList->pasFWAddrs[%d].ui32Addr=0x%x", __FUNCTION__, iii, psList->pasFWAddrs[iii].ui32Addr));
+			PVR_DPF((PVR_DBG_ERROR, "%s: psList->pasFWAddrs[%d].ui32Addr=0x%x", __func__, iii, psList->pasFWAddrs[iii].ui32Addr));
 		}
 	}
 #endif
 e0:
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Exit psList=<%p>, psList->ui32NumSyncs=%d", __FUNCTION__, (void*)psList, psList->ui32NumSyncs));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Exit psList=<%p>, psList->ui32NumSyncs=%d", __func__, (void*)psList, psList->ui32NumSyncs));
 #endif
 	return eError;
 }
@@ -431,38 +365,38 @@ _AppendCheckpoints(SYNC_ADDR_LIST *psList,
 	IMG_UINT32 ui32RollbackSize = psList->ui32NumSyncs;
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Entry psList=<%p>, psList->ui32NumSyncs=%d, ui32NumCheckpoints=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumCheckpoints));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Entry psList=<%p>, psList->ui32NumSyncs=%d, ui32NumCheckpoints=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumCheckpoints));
 #endif
 	/* Ensure there's room in psList for the sync checkpoints */
 	eError = SyncAddrListGrow(psList, psList->ui32NumSyncs + ui32NumCheckpoints);
-	if(eError != PVRSRV_OK)
+	if (unlikely(eError != PVRSRV_OK))
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: * * * * ERROR * * * * Trying to SyncAddrListGrow(psList=<%p>, psList->ui32NumSyncs=%d, ui32NumCheckpoints=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumCheckpoints));
+		PVR_DPF((PVR_DBG_ERROR, "%s: * * * * ERROR * * * * Trying to SyncAddrListGrow(psList=<%p>, psList->ui32NumSyncs=%d, ui32NumCheckpoints=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumCheckpoints));
 		goto e0;
 	}
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: (ui32NumCheckpoints=%d) (psList->ui32NumSyncs is now %d) array already contains %d FWAddrs:", __FUNCTION__, ui32NumCheckpoints, psList->ui32NumSyncs, ui32RollbackSize));
+	PVR_DPF((PVR_DBG_ERROR, "%s: (ui32NumCheckpoints=%d) (psList->ui32NumSyncs is now %d) array already contains %d FWAddrs:", __func__, ui32NumCheckpoints, psList->ui32NumSyncs, ui32RollbackSize));
 	if (ui32RollbackSize > 0)
 	{
 		{
 			IMG_UINT32 kk;
 			for (kk=0; kk<ui32RollbackSize; kk++)
 			{
-				PVR_DPF((PVR_DBG_ERROR, "%s:    <%p>psList->pasFWAddrs[%d].ui32Addr = %u(0x%x)", __FUNCTION__,
+				PVR_DPF((PVR_DBG_ERROR, "%s:    <%p>psList->pasFWAddrs[%d].ui32Addr = %u(0x%x)", __func__,
 						 (void*)&psList->pasFWAddrs[kk], kk,
 						 psList->pasFWAddrs[kk].ui32Addr, psList->pasFWAddrs[kk].ui32Addr));
 			}
 		}
 	}
-	PVR_DPF((PVR_DBG_ERROR, "%s: apsSyncCheckpoint=<%p>, apsSyncCheckpoint[0] = <%p>", __FUNCTION__, (void*)apsSyncCheckpoint, (void*)apsSyncCheckpoint[0]));
+	PVR_DPF((PVR_DBG_ERROR, "%s: apsSyncCheckpoint=<%p>, apsSyncCheckpoint[0] = <%p>", __func__, (void*)apsSyncCheckpoint, (void*)apsSyncCheckpoint[0]));
 #endif
 	for (ui32SyncCheckpointIndex=0; ui32SyncCheckpointIndex<ui32NumCheckpoints; ui32SyncCheckpointIndex++)
 	{
 		psList->pasFWAddrs[ui32RollbackSize + ui32SyncCheckpointIndex].ui32Addr = SyncCheckpointGetFirmwareAddr(apsSyncCheckpoint[ui32SyncCheckpointIndex]);
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-		PVR_DPF((PVR_DBG_ERROR, "%s:  SyncCheckpointCCBEnqueued(<%p>)", __FUNCTION__, (void*)apsSyncCheckpoint[ui32SyncCheckpointIndex]));
-		PVR_DPF((PVR_DBG_ERROR, "%s:                           ID:%d", __FUNCTION__, SyncCheckpointGetId((PSYNC_CHECKPOINT)apsSyncCheckpoint[ui32SyncCheckpointIndex])));
+		PVR_DPF((PVR_DBG_ERROR, "%s:  SyncCheckpointCCBEnqueued(<%p>)", __func__, (void*)apsSyncCheckpoint[ui32SyncCheckpointIndex]));
+		PVR_DPF((PVR_DBG_ERROR, "%s:                           ID:%d", __func__, SyncCheckpointGetId((PSYNC_CHECKPOINT)apsSyncCheckpoint[ui32SyncCheckpointIndex])));
 #endif
 		SyncCheckpointCCBEnqueued((PSYNC_CHECKPOINT)apsSyncCheckpoint[ui32SyncCheckpointIndex]);
 		if (bDeRefCheckpoints)
@@ -477,7 +411,7 @@ _AppendCheckpoints(SYNC_ADDR_LIST *psList,
 		IMG_UINT32 kk;
 		for (kk=0; kk<psList->ui32NumSyncs; kk++)
 		{
-			PVR_DPF((PVR_DBG_ERROR, "%s:    <%p>psList->pasFWAddrs[%d].ui32Addr = %u(0x%x)", __FUNCTION__,
+			PVR_DPF((PVR_DBG_ERROR, "%s:    <%p>psList->pasFWAddrs[%d].ui32Addr = %u(0x%x)", __func__,
 			         (void*)&psList->pasFWAddrs[kk], kk,
 			         psList->pasFWAddrs[kk].ui32Addr, psList->pasFWAddrs[kk].ui32Addr));
 		}
@@ -495,7 +429,7 @@ e0:
 		}
 	}
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: Exit psList=<%p>, psList->ui32NumSyncs=%d, ui32NumCheckpoints=%d)", __FUNCTION__, (void*)psList, psList->ui32NumSyncs, ui32NumCheckpoints));
+	PVR_DPF((PVR_DBG_ERROR, "%s: Exit psList=<%p>, psList->ui32NumSyncs=%d, ui32NumCheckpoints=%d)", __func__, (void*)psList, psList->ui32NumSyncs, ui32NumCheckpoints));
 #endif
 	return eError;
 }
@@ -582,12 +516,12 @@ SyncAddrListRollbackCheckpoints(PVRSRV_DEVICE_NODE *psDevNode, SYNC_ADDR_LIST *p
 	IMG_UINT32 ui32SyncIndex;
 
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-	PVR_DPF((PVR_DBG_ERROR, "%s: called (psList=<%p>)", __FUNCTION__, (void*)psList));
+	PVR_DPF((PVR_DBG_ERROR, "%s: called (psList=<%p>)", __func__, (void*)psList));
 #endif
 	if (psList)
 	{
 #if (SYNC_ADDR_LIST_DEBUG == 1)
-		PVR_DPF((PVR_DBG_ERROR, "%s: psList->ui32NumSyncs=%d", __FUNCTION__, psList->ui32NumSyncs));
+		PVR_DPF((PVR_DBG_ERROR, "%s: psList->ui32NumSyncs=%d", __func__, psList->ui32NumSyncs));
 #endif
 		for (ui32SyncIndex=0; ui32SyncIndex<psList->ui32NumSyncs; ui32SyncIndex++)
 		{
@@ -600,7 +534,6 @@ SyncAddrListRollbackCheckpoints(PVRSRV_DEVICE_NODE *psDevNode, SYNC_ADDR_LIST *p
 	return eError;
 }
 
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 PVRSRV_ERROR
 PVRSRVSyncRecordAddKM(CONNECTION_DATA *psConnection,
 					  PVRSRV_DEVICE_NODE *psDevNode,
@@ -617,24 +550,17 @@ PVRSRVSyncRecordAddKM(CONNECTION_DATA *psConnection,
 
 	PVR_UNREFERENCED_PARAMETER(psConnection);
 
-	RGX_HWPERF_HOST_ALLOC(psDevNode, SYNC,
-	                      ui32FwBlockAddr + ui32SyncOffset,
-	                      pszClassName,
-	                      ui32ClassNameSize);
+	RGXSRV_HWPERF_ALLOC(psDevNode, SYNC,
+	                    ui32FwBlockAddr + ui32SyncOffset,
+	                    pszClassName,
+	                    ui32ClassNameSize);
 
-	if (!phRecord)
-	{
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_RETURN_IF_INVALID_PARAM(phRecord);
 
 	*phRecord = NULL;
 
 	psSyncRec = OSAllocMem(sizeof(*psSyncRec));
-	if (!psSyncRec)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto fail_alloc;
-	}
+	PVR_GOTO_IF_NOMEM(psSyncRec, eError, fail_alloc);
 
 	psSyncRec->psDevNode = psDevNode;
 	psSyncRec->psServerSyncPrimBlock = hServerSyncPrimBlock;
@@ -644,10 +570,10 @@ PVRSRVSyncRecordAddKM(CONNECTION_DATA *psConnection,
 	psSyncRec->uiPID = OSGetCurrentProcessID();
 	psSyncRec->eRecordType = bServerSync? SYNC_RECORD_TYPE_SERVER: SYNC_RECORD_TYPE_CLIENT;
 
-	if(pszClassName)
+	if (pszClassName)
 	{
-		if (ui32ClassNameSize >= SYNC_MAX_CLASS_NAME_LEN)
-			ui32ClassNameSize = SYNC_MAX_CLASS_NAME_LEN;
+		if (ui32ClassNameSize >= PVRSRV_SYNC_NAME_LENGTH)
+			ui32ClassNameSize = PVRSRV_SYNC_NAME_LENGTH;
 		/* Copy over the class name annotation */
 		OSStringLCopy(psSyncRec->szClassName, pszClassName, ui32ClassNameSize);
 	}
@@ -658,12 +584,12 @@ PVRSRVSyncRecordAddKM(CONNECTION_DATA *psConnection,
 	}
 
 	OSLockAcquire(psDevNode->hSyncServerRecordLock);
-	if(psDevNode->ui32SyncServerRecordCount < SYNC_RECORD_LIMIT)
+	if (psDevNode->ui32SyncServerRecordCount < SYNC_RECORD_LIMIT)
 	{
 		dllist_add_to_head(&psDevNode->sSyncServerRecordList, &psSyncRec->sNode);
 		psDevNode->ui32SyncServerRecordCount++;
 
-		if(psDevNode->ui32SyncServerRecordCount > psDevNode->ui32SyncServerRecordCountHighWatermark)
+		if (psDevNode->ui32SyncServerRecordCount > psDevNode->ui32SyncServerRecordCountHighWatermark)
 		{
 			psDevNode->ui32SyncServerRecordCountHighWatermark = psDevNode->ui32SyncServerRecordCount;
 		}
@@ -694,16 +620,13 @@ PVRSRVSyncRecordRemoveByHandleKM(
 	struct SYNC_RECORD *pSync = (struct SYNC_RECORD*)hRecord;
 	PVRSRV_DEVICE_NODE *psDevNode;
 
-	if (!hRecord)
-	{
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
+	PVR_RETURN_IF_INVALID_PARAM(hRecord);
 
 	psDevNode = pSync->psDevNode;
 
 	OSLockAcquire(psDevNode->hSyncServerRecordLock);
 
-	RGX_HWPERF_HOST_FREE(psDevNode, SYNC, pSync->ui32FwBlockAddr + pSync->ui32SyncOffset);
+	RGXSRV_HWPERF_FREE(psDevNode, SYNC, pSync->ui32FwBlockAddr + pSync->ui32SyncOffset);
 
 	dllist_remove_node(&pSync->sNode);
 
@@ -731,38 +654,6 @@ PVRSRVSyncRecordRemoveByHandleKM(
 
 	return PVRSRV_OK;
 }
-#else
-PVRSRV_ERROR
-PVRSRVSyncRecordAddKM(CONNECTION_DATA *psConnection,
-					  PVRSRV_DEVICE_NODE *psDevNode,
-					  SYNC_RECORD_HANDLE *phRecord,
-					  SYNC_PRIMITIVE_BLOCK *hServerSyncPrimBlock,
-					  IMG_UINT32 ui32FwBlockAddr,
-					  IMG_UINT32 ui32SyncOffset,
-					  IMG_BOOL bServerSync,
-					  IMG_UINT32 ui32ClassNameSize,
-					  const IMG_CHAR *pszClassName)
-{
-	*phRecord = NULL;
-	PVR_UNREFERENCED_PARAMETER(psConnection);
-	PVR_UNREFERENCED_PARAMETER(psDevNode);
-	PVR_UNREFERENCED_PARAMETER(phRecord);
-	PVR_UNREFERENCED_PARAMETER(hServerSyncPrimBlock);
-	PVR_UNREFERENCED_PARAMETER(ui32FwBlockAddr);
-	PVR_UNREFERENCED_PARAMETER(ui32SyncOffset);
-	PVR_UNREFERENCED_PARAMETER(bServerSync);
-	PVR_UNREFERENCED_PARAMETER(ui32ClassNameSize);
-	PVR_UNREFERENCED_PARAMETER(pszClassName);
-	return PVRSRV_OK;
-}
-PVRSRV_ERROR
-PVRSRVSyncRecordRemoveByHandleKM(
-			SYNC_RECORD_HANDLE hRecord)
-{
-	PVR_UNREFERENCED_PARAMETER(hRecord);
-	return PVRSRV_OK;
-}
-#endif /* #if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING) */
 
 PVRSRV_ERROR
 PVRSRVSyncAllocEventKM(CONNECTION_DATA *psConnection,
@@ -773,7 +664,7 @@ PVRSRVSyncAllocEventKM(CONNECTION_DATA *psConnection,
 			const IMG_CHAR *pszClassName)
 {
 	PVR_UNREFERENCED_PARAMETER(psConnection);
-	RGX_HWPERF_HOST_ALLOC(psDevNode, SYNC, ui32FWAddr, pszClassName, ui32ClassNameSize);
+	RGXSRV_HWPERF_ALLOC(psDevNode, SYNC, ui32FWAddr, pszClassName, ui32ClassNameSize);
 
 	return PVRSRV_OK;
 }
@@ -784,7 +675,7 @@ PVRSRVSyncFreeEventKM(CONNECTION_DATA *psConnection,
 			IMG_UINT32 ui32FWAddr)
 {
 	PVR_UNREFERENCED_PARAMETER(psConnection);
-	RGX_HWPERF_HOST_FREE(psDevNode, SYNC, ui32FWAddr);
+	RGXSRV_HWPERF_FREE(psDevNode, SYNC, ui32FWAddr);
 
 	return PVRSRV_OK;
 }
@@ -795,7 +686,7 @@ void _SyncConnectionRef(SYNC_CONNECTION_DATA *psSyncConnectionData)
 	IMG_INT iRefCount = OSAtomicIncrement(&psSyncConnectionData->sRefCount);
 
 	SYNC_REFCOUNT_PRINT("%s: Sync connection %p, refcount = %d",
-						__FUNCTION__, psSyncConnectionData, iRefCount);
+						__func__, psSyncConnectionData, iRefCount);
 	PVR_UNREFERENCED_PARAMETER(iRefCount);
 }
 
@@ -806,7 +697,7 @@ void _SyncConnectionUnref(SYNC_CONNECTION_DATA *psSyncConnectionData)
 	if (iRefCount == 0)
 	{
 		SYNC_REFCOUNT_PRINT("%s: Sync connection %p, refcount = %d",
-		                    __FUNCTION__, psSyncConnectionData, iRefCount);
+		                    __func__, psSyncConnectionData, iRefCount);
 
 		PVR_ASSERT(dllist_is_empty(&psSyncConnectionData->sListHead));
 		OSLockDestroy(psSyncConnectionData->hLock);
@@ -815,7 +706,7 @@ void _SyncConnectionUnref(SYNC_CONNECTION_DATA *psSyncConnectionData)
 	else
 	{
 		SYNC_REFCOUNT_PRINT("%s: Sync connection %p, refcount = %d",
-		                    __FUNCTION__, psSyncConnectionData, iRefCount);
+		                    __func__, psSyncConnectionData, iRefCount);
 		PVR_ASSERT(iRefCount > 0);
 	}
 }
@@ -832,7 +723,7 @@ void _SyncConnectionAddBlock(CONNECTION_DATA *psConnection, SYNC_PRIMITIVE_BLOCK
 			the lock between as the refcount and list don't have to be atomic w.r.t. to each other
 		*/
 		_SyncConnectionRef(psSyncConnectionData);
-	
+
 		OSLockAcquire(psSyncConnectionData->hLock);
 		if (psConnection != NULL)
 		{
@@ -862,38 +753,20 @@ void _SyncConnectionRemoveBlock(SYNC_PRIMITIVE_BLOCK *psBlock)
 	}
 }
 
-static
-void _SyncPrimitiveBlockRef(SYNC_PRIMITIVE_BLOCK *psSyncBlk)
+static inline
+void _DoPrimBlockFree(SYNC_PRIMITIVE_BLOCK *psSyncBlk)
 {
-	IMG_INT iRefCount = OSAtomicIncrement(&psSyncBlk->sRefCount);
+	PVRSRV_DEVICE_NODE *psDevNode = psSyncBlk->psDevNode;
 
-	SYNC_REFCOUNT_PRINT("%s: Sync block %p, refcount = %d",
-	                    __FUNCTION__, psSyncBlk, iRefCount);
-	PVR_UNREFERENCED_PARAMETER(iRefCount);
-}
+	SYNC_REFCOUNT_PRINT("%s: Sync block %p, refcount = %d (remove)",
+	                    __func__, psSyncBlk, OSAtomicRead(&psSyncBlk->sRefCount));
 
-static
-void _SyncPrimitiveBlockUnref(SYNC_PRIMITIVE_BLOCK *psSyncBlk)
-{
-	IMG_INT iRefCount = OSAtomicDecrement(&psSyncBlk->sRefCount);
-	if (iRefCount == 0)
-	{
-		PVRSRV_DEVICE_NODE *psDevNode = psSyncBlk->psDevNode;
+	PVR_ASSERT(OSAtomicRead(&psSyncBlk->sRefCount) == 1);
 
-		SYNC_REFCOUNT_PRINT("%s: Sync block %p, refcount = %d (remove)",
-		                    __FUNCTION__, psSyncBlk, iRefCount);
-
-		_SyncConnectionRemoveBlock(psSyncBlk);
-		DevmemReleaseCpuVirtAddr(psSyncBlk->psMemDesc);
-		psDevNode->pfnFreeUFOBlock(psDevNode, psSyncBlk->psMemDesc);
-		OSFreeMem(psSyncBlk);
-	}
-	else
-	{
-		SYNC_REFCOUNT_PRINT("%s: Sync block %p, refcount = %d",
-		                    __FUNCTION__, psSyncBlk, iRefCount);
-		PVR_ASSERT(iRefCount > 0);
-	}
+	_SyncConnectionRemoveBlock(psSyncBlk);
+	DevmemReleaseCpuVirtAddr(psSyncBlk->psMemDesc);
+	psDevNode->pfnFreeUFOBlock(psDevNode, psSyncBlk->psMemDesc);
+	OSFreeMem(psSyncBlk);
 }
 
 PVRSRV_ERROR
@@ -908,11 +781,8 @@ PVRSRVAllocSyncPrimitiveBlockKM(CONNECTION_DATA *psConnection,
 	PVRSRV_ERROR eError;
 
 	psNewSyncBlk = OSAllocMem(sizeof(SYNC_PRIMITIVE_BLOCK));
-	if (psNewSyncBlk == NULL)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto e0;
-	}
+	PVR_GOTO_IF_NOMEM(psNewSyncBlk, eError, e0);
+
 	psNewSyncBlk->psDevNode = psDevNode;
 
 	PDUMPCOMMENTWITHFLAGS(PDUMP_FLAGS_CONTINUOUS, "Allocate UFO block");
@@ -921,26 +791,17 @@ PVRSRVAllocSyncPrimitiveBlockKM(CONNECTION_DATA *psConnection,
 										 &psNewSyncBlk->psMemDesc,
 										 &psNewSyncBlk->uiFWAddr.ui32Addr,
 										 &psNewSyncBlk->ui32BlockSize);
-	if (eError != PVRSRV_OK)
-	{
-		goto e1;
-	}
+	PVR_GOTO_IF_ERROR(eError, e1);
 
 	*puiSyncPrimVAddr = psNewSyncBlk->uiFWAddr.ui32Addr;
 
 	eError = DevmemAcquireCpuVirtAddr(psNewSyncBlk->psMemDesc,
 									  (void **) &psNewSyncBlk->pui32LinAddr);
-	if (eError != PVRSRV_OK)
-	{
-		goto e2;
-	}
+	PVR_GOTO_IF_ERROR(eError, e2);
 
 	eError = DevmemLocalGetImportHandle(psNewSyncBlk->psMemDesc, (void **) ppsSyncPMR);
 
-	if (eError != PVRSRV_OK)
-	{
-		goto e3;
-	}
+	PVR_GOTO_IF_ERROR(eError, e3);
 
 	OSAtomicWrite(&psNewSyncBlk->sRefCount, 1);
 
@@ -969,8 +830,12 @@ e0:
 PVRSRV_ERROR
 PVRSRVFreeSyncPrimitiveBlockKM(SYNC_PRIMITIVE_BLOCK *psSyncBlk)
 {
-	_SyncPrimitiveBlockUnref(psSyncBlk);
 
+	/* This function is an alternative to the above without reference counting.
+	 * With the removal of sync prim ops for server syncs we no longer have to
+	 * reference count prim blocks as the reference will never be incremented /
+	 * decremented by a prim op */
+	_DoPrimBlockFree(psSyncBlk);
 	return PVRSRV_OK;
 }
 
@@ -984,7 +849,7 @@ PVRSRV_ERROR
 PVRSRVSyncPrimSetKM(SYNC_PRIMITIVE_BLOCK *psSyncBlk, IMG_UINT32 ui32Index,
 					IMG_UINT32 ui32Value)
 {
-	if(_CheckSyncIndex(psSyncBlk, ui32Index))
+	if (_CheckSyncIndex(psSyncBlk, ui32Index))
 	{
 		psSyncBlk->pui32LinAddr[ui32Index] = ui32Value;
 		return PVRSRV_OK;
@@ -998,1108 +863,6 @@ PVRSRVSyncPrimSetKM(SYNC_PRIMITIVE_BLOCK *psSyncBlk, IMG_UINT32 ui32Index,
 							ui32Value));
 		return PVRSRV_ERROR_INVALID_PARAMS;
 	}
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncPrimSetKM(SERVER_SYNC_PRIMITIVE *psServerSync, IMG_UINT32 ui32Value)
-{
-	OSWriteDeviceMem32(psServerSync->psSync->pui32LinAddr,ui32Value);
-
-	return PVRSRV_OK;
-}
-
-static void
-_ServerSyncRef(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	IMG_INT iRefCount = OSAtomicIncrement(&psSync->sRefCount);
-
-	SYNC_REFCOUNT_PRINT("%s: Server sync %p, refcount = %d",
-	                    __FUNCTION__, psSync, iRefCount);
-	PVR_UNREFERENCED_PARAMETER(iRefCount);
-}
-
-static void
-_ServerSyncUnref(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	PVRSRV_DEVICE_NODE *psDevNode = psSync->psDevNode;
-
-	IMG_UINT32 iRefCount = OSAtomicDecrement(&psSync->sRefCount);
-	if (iRefCount == 0)
-	{
-		IMG_UINT32 ui32SyncAddr;
-
-		(void)SyncPrimGetFirmwareAddr(psSync->psSync, &ui32SyncAddr);
-		SYNC_REFCOUNT_PRINT("%s: Server sync %p, refcount = %d",
-		                    __FUNCTION__, psSync, iRefCount);
-		HTBLOGK(HTB_SF_SYNC_SERVER_UNREF, ui32SyncAddr);
-
-		/* Remove the sync from the global list */
-		OSLockAcquire(psDevNode->hSyncServerListLock);
-		dllist_remove_node(&psSync->sSyncServerListNode);
-		OSLockRelease(psDevNode->hSyncServerListLock);
-
-		OSLockDestroy(psSync->hLock);
-		/* safe to ignore return value as an error indicates
-		 * the sync is either already freed or not a sync
-		 */
-		(void)SyncPrimFree(psSync->psSync);
-		OSFreeMem(psSync);
-	}
-	else
-	{
-		SYNC_REFCOUNT_PRINT("%s: Server sync %p, refcount = %d",
-		                    __FUNCTION__, psSync, iRefCount);
-		PVR_ASSERT(iRefCount > 0);
-	}
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncAllocKM(CONNECTION_DATA * psConnection,
-			PVRSRV_DEVICE_NODE *psDevNode,
-			SERVER_SYNC_PRIMITIVE **ppsSync,
-			IMG_UINT32 *pui32SyncPrimVAddr,
-			IMG_UINT32 ui32ClassNameSize,
-			const IMG_CHAR *pszClassName)
-{
-	SERVER_SYNC_PRIMITIVE *psNewSync;
-	PVRSRV_ERROR eError;
-
-	PVR_UNREFERENCED_PARAMETER(psConnection);
-	
-	psNewSync = OSAllocMem(sizeof(SERVER_SYNC_PRIMITIVE));
-	if (psNewSync == NULL)
-	{
-			return PVRSRV_ERROR_OUT_OF_MEMORY;
-	}
-
-	/* szClassName must be setup now and used for the SyncPrimAlloc call because
-	 * pszClassName is allocated in the bridge code is not NULL terminated 
-	 */
-	if(pszClassName)
-	{
-		if (ui32ClassNameSize >= SYNC_MAX_CLASS_NAME_LEN)
-			ui32ClassNameSize = SYNC_MAX_CLASS_NAME_LEN;
-		/* Copy over the class name annotation */
-		OSStringLCopy(psNewSync->szClassName, pszClassName, ui32ClassNameSize);
-	}
-	else
-	{
-		/* No class name annotation */
-		psNewSync->szClassName[0] = 0;
-	}
-
-	eError = SyncPrimAllocForServerSync(psDevNode->hSyncPrimContext,
-						   &psNewSync->psSync,
-						   psNewSync->szClassName);
-
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_sync_alloc;
-	}
-
-	eError = OSLockCreate(&psNewSync->hLock, LOCK_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_lock_create;
-	}
-
-	eError = SyncPrimSet(psNewSync->psSync, 0);
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_sync_op;
-	}
-
-	psNewSync->psDevNode = psDevNode;
-	psNewSync->ui32NextOp = 0;
-	psNewSync->ui32UID = g_ServerSyncUID++;
-	psNewSync->ui32LastSyncRequesterID = SYNC_REQUESTOR_UNKNOWN;
-	psNewSync->bSWOperation = IMG_FALSE;
-	psNewSync->ui32LastHWUpdate = 0x0bad592c;
-	psNewSync->bPDumped = IMG_FALSE;
-	OSAtomicWrite(&psNewSync->sRefCount, 1);
-
-	eError = SyncPrimGetFirmwareAddr(psNewSync->psSync, pui32SyncPrimVAddr);
-	if (PVRSRV_OK != eError)
-	{
-		goto fail_sync_op;
-	}
-
-	/* Add the sync to the global list */
-	OSLockAcquire(psDevNode->hSyncServerListLock);
-	dllist_add_to_head(&psDevNode->sSyncServerSyncsList, &psNewSync->sSyncServerListNode);
-	OSLockRelease(psDevNode->hSyncServerListLock);
-
-	HTBLOGK(HTB_SF_SYNC_SERVER_ALLOC, *pui32SyncPrimVAddr);
-	SYNC_UPDATES_PRINT("%s: sync: %p, fwaddr: %8.8X", __FUNCTION__, psNewSync, *pui32SyncPrimVAddr);
-	*ppsSync = psNewSync;
-	return PVRSRV_OK;
-
-fail_sync_op:
-	OSLockDestroy(psNewSync->hLock);
-
-fail_lock_create:
-	SyncPrimFree(psNewSync->psSync);
-
-fail_sync_alloc:
-	OSFreeMem(psNewSync);
-	return eError;
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncFreeKM(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	_ServerSyncUnref(psSync);
-	return PVRSRV_OK;
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncGetStatusKM(IMG_UINT32 ui32SyncCount,
-			SERVER_SYNC_PRIMITIVE **papsSyncs,
-			IMG_UINT32 *pui32UID,
-			IMG_UINT32 *pui32FWAddr,
-			IMG_UINT32 *pui32CurrentOp,
-			IMG_UINT32 *pui32NextOp)
-{
-	IMG_UINT32 i, ui32SyncAddr;
-	PVRSRV_ERROR eError = PVRSRV_OK;
-	PVRSRV_ERROR eReturn = PVRSRV_OK;
-
-	for (i=0;i<ui32SyncCount;i++)
-	{
-		PVRSRV_CLIENT_SYNC_PRIM *psClientSync = papsSyncs[i]->psSync;
-
-		eError = SyncPrimGetFirmwareAddr(psClientSync, &ui32SyncAddr);
-		if (PVRSRV_OK != eError)
-		{
-			pui32FWAddr[i] = 0;
-			pui32CurrentOp[i] = 0;
-			eReturn = eError;
-		}
-		else
-		{
-			pui32FWAddr[i] = ui32SyncAddr;
-			pui32CurrentOp[i] = OSReadDeviceMem32(psClientSync->pui32LinAddr);
-		}
-		pui32NextOp[i] = papsSyncs[i]->ui32NextOp;
-		pui32UID[i] = papsSyncs[i]->ui32UID;
-	}
-	return eReturn;
-}
-
-#if defined(SUPPORT_INSECURE_EXPORT) || defined(SUPPORT_SECURE_EXPORT)
-static PVRSRV_ERROR
-_PVRSRVSyncPrimServerExportKM(SERVER_SYNC_PRIMITIVE *psSync,
-							  SERVER_SYNC_EXPORT **ppsExport)
-{
-	SERVER_SYNC_EXPORT *psNewExport;
-	PVRSRV_ERROR eError;
-
-	psNewExport = OSAllocMem(sizeof(SERVER_SYNC_EXPORT));
-	if (!psNewExport)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto e0;
-	}
-
-	_ServerSyncRef(psSync);
-
-	psNewExport->psSync = psSync;
-	*ppsExport = psNewExport;
-
-	return PVRSRV_OK;
-e0:
-	return eError;
-}
-
-static PVRSRV_ERROR
-_PVRSRVSyncPrimServerUnexportKM(SERVER_SYNC_EXPORT *psExport)
-{
-	_ServerSyncUnref(psExport->psSync);
-
-	OSFreeMem(psExport);
-
-	return PVRSRV_OK;
-}
-
-static PVRSRV_ERROR
-_PVRSRVSyncPrimServerImportKM(PVRSRV_DEVICE_NODE *psDevNode,
-							  SERVER_SYNC_EXPORT *psExport,
-							  SERVER_SYNC_PRIMITIVE **ppsSync,
-							  IMG_UINT32 *pui32SyncPrimVAddr)
-{
-	SERVER_SYNC_PRIMITIVE *psSync = psExport->psSync;
-	PVRSRV_ERROR eError;
-
-	if (psSync->psDevNode != psDevNode)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: server sync invalid for this device\n",
-				 __func__));
-		return PVRSRV_ERROR_PMR_NOT_PERMITTED;
-	}
-
-	_ServerSyncRef(psSync);
-
-	*ppsSync = psSync;
-	eError = SyncPrimGetFirmwareAddr(psSync->psSync,
-			pui32SyncPrimVAddr);
-	return eError;
-}
-#endif /* defined(SUPPORT_INSECURE_EXPORT) || defined(SUPPORT_SECURE_EXPORT) */
-
-#if defined(SUPPORT_INSECURE_EXPORT)
-PVRSRV_ERROR
-PVRSRVSyncPrimServerExportKM(SERVER_SYNC_PRIMITIVE *psSync,
-				SERVER_SYNC_EXPORT **ppsExport)
-{
-	return _PVRSRVSyncPrimServerExportKM(psSync, ppsExport);
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimServerUnexportKM(SERVER_SYNC_EXPORT *psExport)
-{
-	return _PVRSRVSyncPrimServerUnexportKM(psExport);
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimServerImportKM(CONNECTION_DATA *psConnection,
-							 PVRSRV_DEVICE_NODE *psDevNode,
-							 SERVER_SYNC_EXPORT *psExport,
-							 SERVER_SYNC_PRIMITIVE **ppsSync,
-							 IMG_UINT32 *pui32SyncPrimVAddr)
-{
-	PVR_UNREFERENCED_PARAMETER(psConnection);
-
-	return _PVRSRVSyncPrimServerImportKM(psDevNode, psExport, ppsSync,
-										 pui32SyncPrimVAddr);
-}
-#endif /* defined(SUPPORT_INSECURE_EXPORT) */
-
-#if defined(SUPPORT_SECURE_EXPORT)
-PVRSRV_ERROR
-PVRSRVSyncPrimServerSecureUnexportKM(SERVER_SYNC_EXPORT *psExport)
-{
-	_PVRSRVSyncPrimServerUnexportKM(psExport);
-	return PVRSRV_OK;
-}
-
-static PVRSRV_ERROR _ReleaseSecureSync(void *psExport)
-{
-	return PVRSRVSyncPrimServerSecureUnexportKM(psExport);
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimServerSecureExportKM(CONNECTION_DATA *psConnection,
-                                   PVRSRV_DEVICE_NODE * psDevNode,
-                                   SERVER_SYNC_PRIMITIVE *psSync,
-                                   IMG_SECURE_TYPE *phSecure,
-                                   SERVER_SYNC_EXPORT **ppsExport,
-                                   CONNECTION_DATA **ppsSecureConnection)
-{
-	SERVER_SYNC_EXPORT *psNewExport;
-	PVRSRV_ERROR eError;
-
-	PVR_UNREFERENCED_PARAMETER(ppsSecureConnection);
-
-	/* Create an export server sync */
-	eError = _PVRSRVSyncPrimServerExportKM(psSync,
-										   &psNewExport);
-
-	if (eError != PVRSRV_OK)
-	{
-		goto e0;
-	}
-
-	/* Transform it into a secure export */
-	eError = OSSecureExport("secure_sync",
-				_ReleaseSecureSync,
-				(void *) psNewExport,
-				phSecure);
-	if (eError != PVRSRV_OK)
-	{
-		goto e1;
-	}
-
-	*ppsExport = psNewExport;
-	return PVRSRV_OK;
-e1:
-	_PVRSRVSyncPrimServerUnexportKM(psNewExport);
-e0:
-	PVR_ASSERT(eError != PVRSRV_OK);
-	return eError;
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimServerSecureImportKM(CONNECTION_DATA *psConnection,
-								   PVRSRV_DEVICE_NODE *psDevNode,
-								   IMG_SECURE_TYPE hSecure,
-								   SERVER_SYNC_PRIMITIVE **ppsSync,
-								   IMG_UINT32 *pui32SyncPrimVAddr)
-{
-	PVRSRV_ERROR eError;
-	SERVER_SYNC_EXPORT *psImport;
-
-	PVR_UNREFERENCED_PARAMETER(psConnection);
-
-	/* Retrieve the data from the secure import */
-	eError = OSSecureImport(hSecure, (void **) &psImport);
-	if (eError != PVRSRV_OK)
-	{
-		goto e0;
-	}
-
-	eError = _PVRSRVSyncPrimServerImportKM(psDevNode, psImport, ppsSync,
-										   pui32SyncPrimVAddr);
-e0:
-	return eError;
-}
-#endif /* defined(SUPPORT_SECURE_EXPORT) */
-
-IMG_UINT32 PVRSRVServerSyncRequesterRegisterKM(IMG_UINT32 *pui32SyncRequesterID)
-{
-	*pui32SyncRequesterID = g_ui32NextSyncRequestorID++;
-
-	return PVRSRV_OK;
-}
-
-void PVRSRVServerSyncRequesterUnregisterKM(IMG_UINT32 ui32SyncRequesterID)
-{
-	PVR_UNREFERENCED_PARAMETER(ui32SyncRequesterID);
-}
-
-static void
-_ServerSyncTakeOperation(SERVER_SYNC_PRIMITIVE *psSync,
-						  IMG_BOOL bUpdate,
-						  IMG_UINT32 *pui32FenceValue,
-						  IMG_UINT32 *pui32UpdateValue)
-{
-	IMG_BOOL bInCaptureRange;
-
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVR_ASSERT(OSLockIsLocked(ghServerSyncLock));
-#endif
-
-	/* Only advance the pending if an update is required */
-	if (bUpdate)
-	{
-		*pui32FenceValue = psSync->ui32NextOp++;
-	}
-	else
-	{
-		*pui32FenceValue = psSync->ui32NextOp;
-	}
-
-	*pui32UpdateValue = psSync->ui32NextOp;
-
-	PDumpIsCaptureFrameKM(&bInCaptureRange);
-	/*
-		If this is the 1st operation (in this capture range) then PDump
-		this sync
-	*/
-	if (!psSync->bPDumped && bInCaptureRange)
-	{
-#if defined(PDUMP)
-		{
-			IMG_UINT32 ui32SyncAddr;
-			(void)SyncPrimGetFirmwareAddr(psSync->psSync, &ui32SyncAddr);
-			PDumpCommentWithFlags(0,
-				"Dump initial sync state (0x%p, FW VAddr = 0x%08x) = 0x%08x\n",
-				psSync,
-				ui32SyncAddr,
-				OSReadDeviceMem32(psSync->psSync->pui32LinAddr));
-		}
-#endif
-
-		SyncPrimPDump(psSync->psSync);
-		psSync->bPDumped = IMG_TRUE;
-	}
-
-	/*
-		When exiting capture range clear down bPDumped as we might re-enter
-		capture range and thus need to PDump this sync again
-	*/
-	if (!bInCaptureRange)
-	{
-		psSync->bPDumped = IMG_FALSE;
-	}
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncQueueSWOpKM(SERVER_SYNC_PRIMITIVE *psSync,
-						  IMG_UINT32 *pui32FenceValue,
-						  IMG_UINT32 *pui32UpdateValue,
-						  IMG_UINT32 ui32SyncRequesterID,
-						  IMG_BOOL bUpdate,
-						  IMG_BOOL *pbFenceRequired)
-{
-	PVRSRV_ERROR eError;
-
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVRSRVLockServerSync();
-#endif
-
-	eError = PVRSRVServerSyncQueueSWOpKM_NoGlobalLock(psSync,
-								pui32FenceValue,
-								pui32UpdateValue,
-								ui32SyncRequesterID,
-								bUpdate,
-								pbFenceRequired);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVRSRVUnlockServerSync();
-#endif
-
-	return eError;
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncQueueSWOpKM_NoGlobalLock(SERVER_SYNC_PRIMITIVE *psSync,
-						  IMG_UINT32 *pui32FenceValue,
-						  IMG_UINT32 *pui32UpdateValue,
-						  IMG_UINT32 ui32SyncRequesterID,
-						  IMG_BOOL bUpdate,
-						  IMG_BOOL *pbFenceRequired)
-{
-
-	_ServerSyncRef(psSync);
-
-	/*
-		We need to acquire the lock here to ensure the state that we're
-		modifying below will be consistent with itself. It doesn't matter
-		if another thread acquires the lock in between this and taking reference
-		as we've ensured the sync won't go away.
-	*/
-	OSLockAcquire(psSync->hLock);
-	_ServerSyncTakeOperation(psSync,
-							 bUpdate,
-							 pui32FenceValue,
-							 pui32UpdateValue);
-
-	/*
-		The caller want to know if a fence command is required
-		i.e. was the last operation done on this sync done by
-		the same sync requester
-	*/
-	if (pbFenceRequired)
-	{
-		if (ui32SyncRequesterID == psSync->ui32LastSyncRequesterID)
-		{
-			*pbFenceRequired = IMG_FALSE;
-		}
-		else
-		{
-			*pbFenceRequired = IMG_TRUE;
-		}
-	}
-	/*
-		If we're transitioning from a HW operation to a SW operation we
-		need to save the last update the HW will do so that when we PDump
-		we can issue a POL for it before the next HW operation and then
-		LDB in the last SW fence update
-	*/
-	if (psSync->bSWOperation == IMG_FALSE)
-	{
-		psSync->bSWOperation = IMG_TRUE;
-		psSync->ui32LastHWUpdate = *pui32FenceValue;
-		PDumpIsCaptureFrameKM(&psSync->bSWOpStartedInCaptRange);
-	}
-
-	if (pbFenceRequired)
-	{
-		if (*pbFenceRequired)
-		{
-			SYNC_UPDATES_PRINT("%s: sync: %p, fence: %d, value: %d", __FUNCTION__, psSync, *pui32FenceValue, *pui32UpdateValue);
-		}
-	}
-
-	/* Only update the last requester id if we are make changes to this sync
-	 * object. */
-	if (bUpdate)
-		psSync->ui32LastSyncRequesterID = ui32SyncRequesterID;
-
-	OSLockRelease(psSync->hLock);
-
-	return PVRSRV_OK;
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncQueueHWOpKM(SERVER_SYNC_PRIMITIVE *psSync,
-						       IMG_BOOL bUpdate,
-						       IMG_UINT32 *pui32FenceValue,
-						       IMG_UINT32 *pui32UpdateValue)
-{
-	PVRSRV_ERROR eError;
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVRSRVLockServerSync();
-#endif
-
-	eError = PVRSRVServerSyncQueueHWOpKM_NoGlobalLock(psSync,
-							bUpdate,
-							pui32FenceValue,
-							pui32UpdateValue);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVRSRVUnlockServerSync();
-#endif
-
-	return eError;
-}
-
-PVRSRV_ERROR
-PVRSRVServerSyncQueueHWOpKM_NoGlobalLock(SERVER_SYNC_PRIMITIVE *psSync,
-						       IMG_BOOL bUpdate,
-						       IMG_UINT32 *pui32FenceValue,
-						       IMG_UINT32 *pui32UpdateValue)
-{
-	/*
-		For HW operations the client is required to ensure the
-		operation has completed before freeing the sync as we
-		no way of dropping the refcount if we where to acquire it
-		here.
-
-		Take the lock to ensure the state that we're modifying below
-		will be consistent with itself.
-	*/
-	OSLockAcquire(psSync->hLock);
-	_ServerSyncTakeOperation(psSync,
-							 bUpdate,
-							 pui32FenceValue,
-							 pui32UpdateValue);
-
-	/*
-		Note:
-
-		We might want to consider optimising the fences that we write for
-		HW operations but for now just clear it back to unknown
-	*/
-	psSync->ui32LastSyncRequesterID = SYNC_REQUESTOR_UNKNOWN;
-
-	if (psSync->bSWOperation)
-	{
-#if defined(PDUMP)
-		{
-			IMG_UINT32 ui32SyncAddr;
-			(void)SyncPrimGetFirmwareAddr(psSync->psSync, &ui32SyncAddr);
-			PDumpCommentWithFlags(0,
-				"Wait for HW ops and dummy update for SW ops (0x%p, FW VAddr = 0x%08x, value = 0x%08x)\n",
-				psSync,
-				ui32SyncAddr,
-				*pui32FenceValue);
-		}
-#endif
-
-		if (psSync->bSWOpStartedInCaptRange)
-		{
-			/* Dump a POL for the previous HW operation */
-			SyncPrimPDumpPol(psSync->psSync,
-								psSync->ui32LastHWUpdate,
-								0xffffffff,
-								PDUMP_POLL_OPERATOR_EQUAL,
-								0);
-		}
-
-		/* Dump the expected value (i.e. the value after all the SW operations) */
-		SyncPrimPDumpValue(psSync->psSync, *pui32FenceValue);
-
-		/* Reset the state as we've just done a HW operation */
-		psSync->bSWOperation = IMG_FALSE;
-	}
-	OSLockRelease(psSync->hLock);
-
-	SYNC_UPDATES_PRINT("%s: sync: %p, fence: %d, value: %d", __FUNCTION__, psSync, *pui32FenceValue, *pui32UpdateValue);
-
-	return PVRSRV_OK;
-}
-
-IMG_BOOL ServerSyncFenceIsMet(SERVER_SYNC_PRIMITIVE *psSync,
-							   IMG_UINT32 ui32FenceValue)
-{
-	SYNC_UPDATES_PRINT("%s: sync: %p, value(%d) == fence(%d)?", __FUNCTION__, psSync, *psSync->psSync->pui32LinAddr, ui32FenceValue);
-	return (OSReadDeviceMem32(psSync->psSync->pui32LinAddr) == ui32FenceValue);
-}
-
-void
-ServerSyncCompleteOp(SERVER_SYNC_PRIMITIVE *psSync,
-					 IMG_BOOL bDoUpdate,
-					 IMG_UINT32 ui32UpdateValue)
-{
-	if (bDoUpdate)
-	{
-		SYNC_UPDATES_PRINT("%s: sync: %p (%d) = %d", __FUNCTION__, psSync, *psSync->psSync->pui32LinAddr, ui32UpdateValue);
-
-		OSWriteDeviceMem32(psSync->psSync->pui32LinAddr, ui32UpdateValue);
-	}
-
-	_ServerSyncUnref(psSync);
-}
-
-IMG_UINT32 ServerSyncGetId(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	return psSync->ui32UID;
-}
-
-PVRSRV_ERROR
-ServerSyncGetFWAddr(SERVER_SYNC_PRIMITIVE *psSync, IMG_UINT32 *pui32SyncAddr)
-{
-	return SyncPrimGetFirmwareAddr(psSync->psSync, pui32SyncAddr);
-}
-
-IMG_UINT32 ServerSyncGetValue(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	return OSReadDeviceMem32(psSync->psSync->pui32LinAddr);
-}
-
-IMG_UINT32 ServerSyncGetNextValue(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	return psSync->ui32NextOp;
-}
-
-PVRSRV_DEVICE_NODE* ServerSyncGetDeviceNode(SERVER_SYNC_PRIMITIVE *psSync)
-{
-	return psSync->psDevNode;
-}
-
-static void _ServerSyncState(PDLLIST_NODE psNode,
-				DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
-				void *pvDumpDebugFile)
-{
-	SERVER_SYNC_PRIMITIVE *psSync = IMG_CONTAINER_OF(psNode, SERVER_SYNC_PRIMITIVE, sSyncServerListNode);
-
-	if (OSReadDeviceMem32(psSync->psSync->pui32LinAddr) != psSync->ui32NextOp)
-	{
-		IMG_UINT32 ui32SyncAddr, ui32Val = 0;
-
-		(void)ServerSyncGetFWAddr(psSync, &ui32SyncAddr);
-#if !defined(SUPPORT_EXTRA_METASP_DEBUG)
-		PVR_UNREFERENCED_PARAMETER(ui32Val);
-		PVR_DUMPDEBUG_LOG("\tPending server sync (ID = %d, FWAddr = 0x%08x): Current = 0x%08x, NextOp = 0x%08x (%s)",
-				psSync->ui32UID,
-				ui32SyncAddr,
-		                ServerSyncGetValue(psSync),
-		                psSync->ui32NextOp,
-		                psSync->szClassName);
-#else
-		RGXReadWithSP(psSync->psDevNode->pvDevice, ui32SyncAddr, &ui32Val);
-		PVR_DUMPDEBUG_LOG("\tPending server sync (ID = %d, FWAddr = 0x%08x): Value (Host) = 0x%08x, Value (FW) = 0x%08x, NextOp = 0x%08x (%s)",
-		                   psSync->ui32UID,
-				   ui32SyncAddr,
-		                   ServerSyncGetValue(psSync),
-		                   ui32Val,
-		                   psSync->ui32NextOp,
-		                   psSync->szClassName);
-#endif
-	}
-}
-
-static void _ServerSyncDebugRequest(PVRSRV_DBGREQ_HANDLE hDebugRequestHandle,
-					IMG_UINT32 ui32VerbLevel,
-					DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
-					void *pvDumpDebugFile)
-{
-	PVRSRV_DEVICE_NODE *psDevNode = (PVRSRV_DEVICE_NODE *)hDebugRequestHandle;
-	DLLIST_NODE *psNode, *psNext;
-
-	if (ui32VerbLevel == DEBUG_REQUEST_VERBOSITY_MEDIUM)
-	{
-		PVR_DUMPDEBUG_LOG("------[ Pending Server Syncs ]------");
-		OSLockAcquire(psDevNode->hSyncServerListLock);
-		dllist_foreach_node(&psDevNode->sSyncServerSyncsList, psNode, psNext)
-		{
-			_ServerSyncState(psNode, pfnDumpDebugPrintf, pvDumpDebugFile);
-		}
-		OSLockRelease(psDevNode->hSyncServerListLock);
-	}
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimOpCreateKM(IMG_UINT32 ui32SyncBlockCount,
-						 SYNC_PRIMITIVE_BLOCK **papsSyncPrimBlock,
-						 IMG_UINT32 ui32ClientSyncCount,
-						 IMG_UINT32 *paui32SyncBlockIndex,
-						 IMG_UINT32 *paui32Index,
-						 IMG_UINT32 ui32ServerSyncCount,
-						 SERVER_SYNC_PRIMITIVE **papsServerSync,
-						 SERVER_OP_COOKIE **ppsServerCookie)
-{
-	SERVER_OP_COOKIE *psNewCookie;
-	IMG_UINT32 ui32BlockAllocSize;
-	IMG_UINT32 ui32ServerAllocSize;
-	IMG_UINT32 ui32ClientAllocSize;
-	IMG_UINT32 ui32TotalAllocSize;
-	IMG_UINT32 i;
-	IMG_CHAR *pcPtr;
-	PVRSRV_ERROR eError;
-
-	if((ui32ClientSyncCount + ui32ServerSyncCount) > SYNC_PRIM_OP_MAX_SYNCS)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Too many syncs specified", __func__));
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
-	/* Allocate space for all the sync block list */
-	ui32BlockAllocSize = ui32SyncBlockCount * (sizeof(SYNC_PRIMITIVE_BLOCK *));
-
-	/* Allocate space for all the client sync size elements */
-	ui32ClientAllocSize = ui32ClientSyncCount * (5 * sizeof(IMG_UINT32));
-
-	/* Allocate space for all the server sync size elements */
-	ui32ServerAllocSize = ui32ServerSyncCount * (sizeof(SERVER_SYNC_PRIMITIVE *)
-							+ (2 * sizeof(IMG_UINT32)));
-
-	ui32TotalAllocSize = sizeof(SERVER_OP_COOKIE) +
-							 ui32BlockAllocSize +
-							 ui32ServerAllocSize +
-							 ui32ClientAllocSize;
-
-	psNewCookie = OSAllocZMem(ui32TotalAllocSize);
-	pcPtr = (IMG_CHAR *) psNewCookie;
-
-	if (!psNewCookie)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		goto e0;
-	}
-
-	/* Setup the pointers */
-	pcPtr += sizeof(SERVER_OP_COOKIE);
-	psNewCookie->papsSyncPrimBlock = (SYNC_PRIMITIVE_BLOCK **) pcPtr;
-
-	pcPtr += sizeof(SYNC_PRIMITIVE_BLOCK *) * ui32SyncBlockCount;
-	psNewCookie->paui32SyncBlockIndex = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ClientSyncCount;
-	psNewCookie->paui32Index = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ClientSyncCount;
-	psNewCookie->paui32Flags = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ClientSyncCount;
-	psNewCookie->paui32FenceValue = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ClientSyncCount;
-	psNewCookie->paui32UpdateValue = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ClientSyncCount;
-	psNewCookie->papsServerSync =(SERVER_SYNC_PRIMITIVE **) pcPtr;
-
-	pcPtr += sizeof(SERVER_SYNC_PRIMITIVE *) * ui32ServerSyncCount;
-	psNewCookie->paui32ServerFenceValue = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ServerSyncCount;
-	psNewCookie->paui32ServerUpdateValue = (IMG_UINT32 *) pcPtr;
-
-	pcPtr += sizeof(IMG_UINT32) * ui32ServerSyncCount;
-
-	/* Check the pointer setup went ok */
-	PVR_ASSERT(pcPtr == (((IMG_CHAR *) psNewCookie) + ui32TotalAllocSize));
-
-	psNewCookie->ui32SyncBlockCount= ui32SyncBlockCount;
-	psNewCookie->ui32ServerSyncCount = ui32ServerSyncCount;
-	psNewCookie->ui32ClientSyncCount = ui32ClientSyncCount;
-	psNewCookie->bActive = IMG_FALSE;
-	HTBLOGK(HTB_SF_SYNC_PRIM_OP_CREATE, psNewCookie, ui32SyncBlockCount,
-			ui32ServerSyncCount, ui32ClientSyncCount);
-
-	/* Copy all the data into our server cookie */
-	OSCachedMemCopy(psNewCookie->papsSyncPrimBlock,
-			  papsSyncPrimBlock,
-			  sizeof(SYNC_PRIMITIVE_BLOCK *) * ui32SyncBlockCount);
-
-	/* Copy the sync block and sync indices.
-	 *
-	 * Each index must be verified:
-	 * Each Sync Block index must be within the range of the number of sync block
-	 * pointers received. All those pointers are valid, as verified by the bridge.
-	 * And each Sync index must be valid for the Sync Block it relates to.
-	 */
-	for(i = 0; i < ui32ClientSyncCount; i++)
-	{
-		SYNC_PRIMITIVE_BLOCK *psSyncBlock;
-
-		/* first copy the sync block index and ensure it is in range */
-
-		if(paui32SyncBlockIndex[i] >= ui32SyncBlockCount)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: Sync block index %u is out of range",
-										__func__,
-										paui32SyncBlockIndex[i]));
-			eError = PVRSRV_ERROR_INVALID_PARAMS;
-			goto err_range;
-		}
-
-		psNewCookie->paui32SyncBlockIndex[i] = paui32SyncBlockIndex[i];
-
-		/* now copy the sync index and ensure it is a valid index within
-		 * the corresponding sync block (note the sync block index was
-		 * verified above
-		 */
-
-		psSyncBlock = psNewCookie->papsSyncPrimBlock[paui32SyncBlockIndex[i]];
-
-		if(_CheckSyncIndex(psSyncBlock, paui32Index[i]) == IMG_FALSE)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: Sync index %u is out of range",
-										__func__,
-										paui32Index[i]));
-			eError = PVRSRV_ERROR_INVALID_PARAMS;
-			goto err_range;
-		}
-
-		psNewCookie->paui32Index[i] = paui32Index[i];
-	}
-
-	OSCachedMemCopy(psNewCookie->papsServerSync,
-			  papsServerSync,
-			  sizeof(SERVER_SYNC_PRIMITIVE *) *ui32ServerSyncCount);
-
-	/*
-		Take a reference on all the sync blocks and server syncs so they can't
-		be freed while we're using them
-	*/
-	for (i=0;i<ui32SyncBlockCount;i++)
-	{
-		_SyncPrimitiveBlockRef(psNewCookie->papsSyncPrimBlock[i]);
-	}
-
-	for (i=0;i<ui32ServerSyncCount;i++)
-	{
-		_ServerSyncRef(psNewCookie->papsServerSync[i]);
-	}
-
-	*ppsServerCookie = psNewCookie;
-	return PVRSRV_OK;
-
-err_range:
-	OSFreeMem(psNewCookie);
-e0:
-	return eError;
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimOpTakeKM(SERVER_OP_COOKIE *psServerCookie,
-					       IMG_UINT32 ui32ClientSyncCount,
-					       IMG_UINT32 *paui32Flags,
-					       IMG_UINT32 *paui32FenceValue,
-					       IMG_UINT32 *paui32UpdateValue,
-					       IMG_UINT32 ui32ServerSyncCount,
-						   IMG_UINT32 *paui32ServerFlags)
-{
-	IMG_UINT32 i;
-
-	if ((ui32ClientSyncCount != psServerCookie->ui32ClientSyncCount) ||
-		(ui32ServerSyncCount != psServerCookie->ui32ServerSyncCount))
-	{
-		/* The bridge layer should have stopped us getting here but check in case */
-		PVR_DPF((PVR_DBG_ERROR, "%s: Invalid sync counts", __FUNCTION__));
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
-
-	for (i=0;i<ui32ServerSyncCount;i++)
-	{
-		/* Server syncs must fence */
-		if ((paui32ServerFlags[i] & PVRSRV_CLIENT_SYNC_PRIM_OP_CHECK) == 0)
-		{
-			return PVRSRV_ERROR_INVALID_SYNC_PRIM_OP;
-		}
-	}
-
-	/*
-		For client syncs all we need to do is save the values
-		that we've been passed
-	*/
-	OSCachedMemCopy(psServerCookie->paui32Flags,
-			  paui32Flags,
-			  sizeof(IMG_UINT32) * ui32ClientSyncCount);
-	OSCachedMemCopy(psServerCookie->paui32FenceValue,
-			  paui32FenceValue,
-			  sizeof(IMG_UINT32) * ui32ClientSyncCount);
-	OSCachedMemCopy(psServerCookie->paui32UpdateValue,
-			  paui32UpdateValue,
-			  sizeof(IMG_UINT32) * ui32ClientSyncCount);
-
-	/*
-		For server syncs we just take an operation
-	*/
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVRSRVLockServerSync();
-#endif
-	for (i=0;i<ui32ServerSyncCount;i++)
-	{
-		/*
-			Take op can only take one operation at a time so we can't
-			optimise away fences so just report the requester as unknown
-		*/
-		PVRSRVServerSyncQueueSWOpKM_NoGlobalLock(psServerCookie->papsServerSync[i],
-								  &psServerCookie->paui32ServerFenceValue[i],
-								  &psServerCookie->paui32ServerUpdateValue[i],
-								  SYNC_REQUESTOR_UNKNOWN,
-								  (paui32ServerFlags[i] & PVRSRV_CLIENT_SYNC_PRIM_OP_UPDATE) ? IMG_TRUE:IMG_FALSE,
-								  NULL);
-	}
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	PVRSRVUnlockServerSync();
-#endif
-
-	HTBLOGK(HTB_SF_SYNC_PRIM_OP_TAKE, psServerCookie,
-			ui32ServerSyncCount, ui32ClientSyncCount);
-	psServerCookie->bActive = IMG_TRUE;
-	return PVRSRV_OK;
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimOpReadyKM(SERVER_OP_COOKIE *psServerCookie,
-						IMG_BOOL *pbReady)
-{
-	IMG_UINT32 i;
-	IMG_BOOL bReady = IMG_TRUE;
-	PVRSRV_ERROR eError = PVRSRV_OK;
-
-	if (!psServerCookie->bActive)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Operation cookie not active (no take operation performed)", __FUNCTION__));
-
-		bReady = IMG_FALSE;
-		eError = PVRSRV_ERROR_BAD_SYNC_STATE;
-		goto e0;
-	}
-
-	/* Check the client syncs */
-	for (i=0;i<psServerCookie->ui32ClientSyncCount;i++)
-	{
-		if (psServerCookie->paui32Flags[i] & PVRSRV_CLIENT_SYNC_PRIM_OP_CHECK)
-		{
-			IMG_UINT32 ui32BlockIndex = psServerCookie->paui32SyncBlockIndex[i];
-			IMG_UINT32 ui32Index = psServerCookie->paui32Index[i];
-			SYNC_PRIMITIVE_BLOCK *psSyncBlock = psServerCookie->papsSyncPrimBlock[ui32BlockIndex];
-
-			if (psSyncBlock->pui32LinAddr[ui32Index] !=
-					psServerCookie->paui32FenceValue[i])
-			{
-				bReady = IMG_FALSE;
-				goto e0;
-			}
-		}
-	}
-
-	for (i=0;i<psServerCookie->ui32ServerSyncCount;i++)
-	{
-		bReady = ServerSyncFenceIsMet(psServerCookie->papsServerSync[i],
-									  psServerCookie->paui32ServerFenceValue[i]);
-		if (!bReady)
-		{
-			break;
-		}
-	}
-
-e0:
-	*pbReady = bReady;
-	return eError;
-}
-
-static
-IMG_BOOL _SyncPrimOpComplete(SERVER_OP_COOKIE *psServerCookie)
-{
-	RGX_HWPERF_UFO_DATA_ELEMENT sUFOData;
-	IMG_BOOL bDidUpdates = IMG_FALSE;
-	IMG_UINT32 i;
-
-	for (i=0;i<psServerCookie->ui32ClientSyncCount;i++)
-	{
-		if (psServerCookie->paui32Flags[i] & PVRSRV_CLIENT_SYNC_PRIM_OP_UPDATE)
-		{
-			IMG_UINT32 ui32BlockIndex = psServerCookie->paui32SyncBlockIndex[i];
-			IMG_UINT32 ui32Index = psServerCookie->paui32Index[i];
-			SYNC_PRIMITIVE_BLOCK *psSyncBlock = psServerCookie->papsSyncPrimBlock[ui32BlockIndex];
-
-			sUFOData.sUpdate.ui32FWAddr = psSyncBlock->uiFWAddr.ui32Addr + ui32Index * sizeof(IMG_UINT32);
-			sUFOData.sUpdate.ui32OldValue = psSyncBlock->pui32LinAddr[ui32Index];
-			sUFOData.sUpdate.ui32NewValue = psServerCookie->paui32UpdateValue[i];
-
-			psSyncBlock->pui32LinAddr[ui32Index] = psServerCookie->paui32UpdateValue[i];
-			RGX_HWPERF_HOST_UFO(psSyncBlock->psDevNode->pvDevice,
-								RGX_HWPERF_UFO_EV_UPDATE, &sUFOData, IMG_TRUE);
-			bDidUpdates = IMG_TRUE;
-		}
-	}
-
-	for (i=0;i<psServerCookie->ui32ServerSyncCount;i++)
-	{
-		IMG_BOOL bUpdate = psServerCookie->paui32ServerFenceValue[i] != psServerCookie->paui32ServerUpdateValue[i];
-
-		if (bUpdate)
-		{
-			IMG_UINT32 ui32SyncAddr;
-
-			(void)ServerSyncGetFWAddr(psServerCookie->papsServerSync[i], &ui32SyncAddr);
-			sUFOData.sUpdate.ui32FWAddr = ui32SyncAddr;
-			sUFOData.sUpdate.ui32OldValue = ServerSyncGetValue(psServerCookie->papsServerSync[i]);
-			sUFOData.sUpdate.ui32NewValue = psServerCookie->paui32ServerUpdateValue[i];
-			RGX_HWPERF_HOST_UFO(psServerCookie->papsServerSync[i]->psDevNode->pvDevice,
-								RGX_HWPERF_UFO_EV_UPDATE, &sUFOData, IMG_TRUE);
-			bDidUpdates = IMG_TRUE;
-		}
-
-		ServerSyncCompleteOp(psServerCookie->papsServerSync[i],
-							 bUpdate,
-							 psServerCookie->paui32ServerUpdateValue[i]);
-	}
-
-	psServerCookie->bActive = IMG_FALSE;
-
-	return bDidUpdates;
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimOpCompleteKM(SERVER_OP_COOKIE *psServerCookie)
-{
-	IMG_BOOL bReady;
-
-	PVRSRVSyncPrimOpReadyKM(psServerCookie, &bReady);
-
-	/* Check the client is playing ball */
-	if (!bReady)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: sync op still not ready", __FUNCTION__));
-
-		return PVRSRV_ERROR_BAD_SYNC_STATE;
-	}
-
-	HTBLOGK(HTB_SF_SYNC_PRIM_OP_COMPLETE, psServerCookie);
-
-	if (_SyncPrimOpComplete(psServerCookie))
-	{
-		PVRSRVCheckStatus(NULL);
-	}
-
-	return PVRSRV_OK;
-}
-
-PVRSRV_ERROR
-PVRSRVSyncPrimOpDestroyKM(SERVER_OP_COOKIE *psServerCookie)
-{
-	IMG_UINT32 i;
-
-	/* If the operation is still active then check if it's finished yet */
-	if (psServerCookie->bActive)
-	{
-		if (PVRSRVSyncPrimOpCompleteKM(psServerCookie) == PVRSRV_ERROR_BAD_SYNC_STATE)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "%s: Not ready, ask for retry", __FUNCTION__));
-			return PVRSRV_ERROR_RETRY;
-		}
-	}
-
-	/* Drop our references on the sync blocks and server syncs*/
-	for (i = 0; i < psServerCookie->ui32SyncBlockCount; i++)
-	{
-		_SyncPrimitiveBlockUnref(psServerCookie->papsSyncPrimBlock[i]);
-	}
-
-	for (i = 0; i < psServerCookie->ui32ServerSyncCount; i++)
-	{
-		_ServerSyncUnref(psServerCookie->papsServerSync[i]);
-	}
-
-	HTBLOGK(HTB_SF_SYNC_PRIM_OP_DESTROY, psServerCookie);
-	OSFreeMem(psServerCookie);
-	return PVRSRV_OK;
 }
 
 #if defined(PDUMP)
@@ -2150,57 +913,6 @@ PVRSRVSyncPrimPDumpPolKM(SYNC_PRIMITIVE_BLOCK *psSyncBlk, IMG_UINT32 ui32Offset,
 }
 
 PVRSRV_ERROR
-PVRSRVSyncPrimOpPDumpPolKM(SERVER_OP_COOKIE *psServerCookie,
-						 PDUMP_POLL_OPERATOR eOperator,
-						 PDUMP_FLAGS_T ui32PDumpFlags)
-{
-	IMG_UINT32 i;
-	PVRSRV_ERROR eError = PVRSRV_OK;
-
-	if (!psServerCookie->bActive)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Operation cookie not active (no take operation performed)", __FUNCTION__));
-
-		eError = PVRSRV_ERROR_BAD_SYNC_STATE;
-		goto e0;
-	}
-
-	/* PDump POL on the client syncs */
-	for (i = 0; i < psServerCookie->ui32ClientSyncCount; i++)
-	{
-		if (psServerCookie->paui32Flags[i] & PVRSRV_CLIENT_SYNC_PRIM_OP_CHECK)
-		{
-			IMG_UINT32 ui32BlockIndex = psServerCookie->paui32SyncBlockIndex[i];
-			IMG_UINT32 ui32Index = psServerCookie->paui32Index[i];
-			SYNC_PRIMITIVE_BLOCK *psSyncBlock = psServerCookie->papsSyncPrimBlock[ui32BlockIndex];
-
-			PVRSRVSyncPrimPDumpPolKM(psSyncBlock,
-									ui32Index*sizeof(IMG_UINT32),
-									psServerCookie->paui32FenceValue[i],
-									0xFFFFFFFFU,
-									eOperator,
-									ui32PDumpFlags);
-		}
-	}
-
-	/* PDump POL on the server syncs */
-	for (i = 0; i < psServerCookie->ui32ServerSyncCount; i++)
-	{
-		SERVER_SYNC_PRIMITIVE *psServerSync = psServerCookie->papsServerSync[i];
-		IMG_UINT32 ui32FenceValue = psServerCookie->paui32ServerFenceValue[i];
-
-		SyncPrimPDumpPol(psServerSync->psSync,
-						ui32FenceValue,
-						0xFFFFFFFFU,
-						PDUMP_POLL_OPERATOR_EQUAL,
-						ui32PDumpFlags);
-	}
-
-e0:
-	return eError;
-}
-
-PVRSRV_ERROR
 PVRSRVSyncPrimPDumpCBPKM(SYNC_PRIMITIVE_BLOCK *psSyncBlk, IMG_UINT64 ui32Offset,
 						 IMG_UINT64 uiWriteOffset, IMG_UINT64 uiPacketSize,
 						 IMG_UINT64 uiBufferSize)
@@ -2227,11 +939,8 @@ PVRSRV_ERROR SyncRegisterConnection(SYNC_CONNECTION_DATA **ppsSyncConnectionData
 		goto fail_alloc;
 	}
 
-	eError = OSLockCreate(&psSyncConnectionData->hLock, LOCK_TYPE_PASSIVE);
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_lockcreate;
-	}
+	eError = OSLockCreate(&psSyncConnectionData->hLock);
+	PVR_GOTO_IF_ERROR(eError, fail_lockcreate);
 	dllist_init(&psSyncConnectionData->sListHead);
 	OSAtomicWrite(&psSyncConnectionData->sRefCount, 1);
 
@@ -2251,28 +960,31 @@ void SyncUnregisterConnection(SYNC_CONNECTION_DATA *psSyncConnectionData)
 	_SyncConnectionUnref(psSyncConnectionData);
 }
 
-void SyncConnectionPDumpSyncBlocks(SYNC_CONNECTION_DATA *psSyncConnectionData)
+void SyncConnectionPDumpSyncBlocks(void *hSyncPrivData, PDUMP_TRANSITION_EVENT eEvent)
 {
-	DLLIST_NODE *psNode, *psNext;
-
-	OSLockAcquire(psSyncConnectionData->hLock);
-
-	PDUMPCOMMENT("Dump client Sync Prim state");
-	dllist_foreach_node(&psSyncConnectionData->sListHead, psNode, psNext)
+	if ((eEvent == PDUMP_TRANSITION_EVENT_RANGE_ENTERED) || (eEvent == PDUMP_TRANSITION_EVENT_BLOCK_STARTED))
 	{
-		SYNC_PRIMITIVE_BLOCK *psSyncBlock =
-			IMG_CONTAINER_OF(psNode, SYNC_PRIMITIVE_BLOCK, sConnectionNode);
+		SYNC_CONNECTION_DATA *psSyncConnectionData = hSyncPrivData;
+		DLLIST_NODE *psNode, *psNext;
 
-		DevmemPDumpLoadMem(psSyncBlock->psMemDesc,
-						   0,
-						   psSyncBlock->ui32BlockSize,
-						   PDUMP_FLAGS_CONTINUOUS);
+		OSLockAcquire(psSyncConnectionData->hLock);
+
+		PDUMPCOMMENT("Dump client Sync Prim state");
+		dllist_foreach_node(&psSyncConnectionData->sListHead, psNode, psNext)
+		{
+			SYNC_PRIMITIVE_BLOCK *psSyncBlock =
+				IMG_CONTAINER_OF(psNode, SYNC_PRIMITIVE_BLOCK, sConnectionNode);
+
+			DevmemPDumpLoadMem(psSyncBlock->psMemDesc,
+					0,
+					psSyncBlock->ui32BlockSize,
+					PDUMP_FLAGS_CONTINUOUS);
+		}
+
+		OSLockRelease(psSyncConnectionData->hLock);
 	}
-
-	OSLockRelease(psSyncConnectionData->hLock);
 }
 
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 void SyncRecordLookup(PVRSRV_DEVICE_NODE *psDevNode, IMG_UINT32 ui32FwAddr,
 					  IMG_CHAR * pszSyncInfo, size_t len)
 {
@@ -2318,9 +1030,9 @@ void SyncRecordLookup(PVRSRV_DEVICE_NODE *psDevNode, IMG_UINT32 ui32FwAddr,
 
 	OSLockRelease(psDevNode->hSyncServerRecordLock);
 
-	if(!bFound && (psDevNode->ui32SyncServerRecordCountHighWatermark == SYNC_RECORD_LIMIT))
+	if (!bFound && (psDevNode->ui32SyncServerRecordCountHighWatermark == SYNC_RECORD_LIMIT))
 	{
-        	OSSNPrintf(pszSyncInfo, len, "(Record may be lost)");
+		OSSNPrintf(pszSyncInfo, len, "(Record may be lost)");
 	}
 }
 
@@ -2345,7 +1057,7 @@ static void _SyncRecordPrint(struct SYNC_RECORD *psSyncRec,
 			pui32SyncAddr = psSyncBlock->pui32LinAddr
 				+ (psSyncRec->ui32SyncOffset/sizeof(IMG_UINT32));
 
-			PVR_DUMPDEBUG_LOG("\t%s %05u %05llu.%09u FWAddr=0x%08x Val=0x%08x (%s)",
+			PVR_DUMPDEBUG_LOG("\t%s %05u %05" IMG_UINT64_FMTSPEC ".%09u FWAddr=0x%08x Val=0x%08x (%s)",
 				((SYNC_RECORD_TYPE_SERVER==psSyncRec->eRecordType)?"Server":"Client"),
 				psSyncRec->uiPID,
 				ui64DeltaS, ui32DeltaF,
@@ -2356,7 +1068,7 @@ static void _SyncRecordPrint(struct SYNC_RECORD *psSyncRec,
 		}
 		else
 		{
-			PVR_DUMPDEBUG_LOG("\t%s %05u %05llu.%09u FWAddr=0x%08x Val=<null_ptr> (%s)",
+			PVR_DUMPDEBUG_LOG("\t%s %05u %05" IMG_UINT64_FMTSPEC ".%09u FWAddr=0x%08x Val=<null_ptr> (%s)",
 				((SYNC_RECORD_TYPE_SERVER==psSyncRec->eRecordType)?"Server":"Client"),
 				psSyncRec->uiPID,
 				ui64DeltaS, ui32DeltaF,
@@ -2380,17 +1092,17 @@ static void _SyncRecordRequest(PVRSRV_DBGREQ_HANDLE hDebugRequestHandle,
 
 	ui64TimeNowS = OSDivide64(ui64TimeNow, NS_IN_S, &ui32TimeNowF);
 
-	if (ui32VerbLevel == DEBUG_REQUEST_VERBOSITY_MEDIUM)
+	if (DD_VERB_LVL_ENABLED(ui32VerbLevel, DEBUG_REQUEST_VERBOSITY_MEDIUM))
 	{
 		IMG_UINT32 i;
 		OSLockAcquire(psDevNode->hSyncServerRecordLock);
 
-		PVR_DUMPDEBUG_LOG("Dumping all allocated syncs. Allocated: %u High watermark: %u @ %05llu.%09u",
+		PVR_DUMPDEBUG_LOG("Dumping all allocated syncs. Allocated: %u High watermark: %u @ %05" IMG_UINT64_FMTSPEC ".%09u",
 										psDevNode->ui32SyncServerRecordCount,
 										psDevNode->ui32SyncServerRecordCountHighWatermark,
 										ui64TimeNowS,
 										ui32TimeNowF);
-		if(psDevNode->ui32SyncServerRecordCountHighWatermark == SYNC_RECORD_LIMIT)
+		if (psDevNode->ui32SyncServerRecordCountHighWatermark == SYNC_RECORD_LIMIT)
 		{
 			PVR_DUMPDEBUG_LOG("Warning: Record limit (%u) was reached. Some sync checkpoints may not have been recorded in the debug information.",
                                                                                                                 SYNC_RECORD_LIMIT);
@@ -2406,7 +1118,8 @@ static void _SyncRecordRequest(PVRSRV_DBGREQ_HANDLE hDebugRequestHandle,
 			_SyncRecordPrint(psSyncRec, ui64TimeNow, pfnDumpDebugPrintf, pvDumpDebugFile);
 			}
 
-		PVR_DUMPDEBUG_LOG("Dumping all recently freed syncs @ %05llu.%09u", ui64TimeNowS, ui32TimeNowF);
+		PVR_DUMPDEBUG_LOG("Dumping all recently freed syncs @ %05" IMG_UINT64_FMTSPEC ".%09u",
+						  ui64TimeNowS, ui32TimeNowF);
 		PVR_DUMPDEBUG_LOG("\t%-6s %-5s %-15s %-17s %-14s (%s)",
 					"Type", "PID", "Time Delta (s)", "Address", "Value", "Annotation");
 		for (i = DECREMENT_WITH_WRAP(psDevNode->uiSyncServerRecordFreeIdx, PVRSRV_FULL_SYNC_TRACKING_HISTORY_LEN);
@@ -2436,23 +1149,17 @@ static PVRSRV_ERROR SyncRecordListInit(PVRSRV_DEVICE_NODE *psDevNode)
 	psDevNode->ui32SyncServerRecordCount = 0;
 	psDevNode->ui32SyncServerRecordCountHighWatermark = 0;
 
-	eError = OSLockCreate(&psDevNode->hSyncServerRecordLock, LOCK_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_lock_create;
-	}
+	eError = OSLockCreate(&psDevNode->hSyncServerRecordLock);
+	PVR_GOTO_IF_ERROR(eError, fail_lock_create);
 	dllist_init(&psDevNode->sSyncServerRecordList);
 
 	eError = PVRSRVRegisterDbgRequestNotify(&psDevNode->hSyncServerRecordNotify,
 											psDevNode,
 											_SyncRecordRequest,
-											DEBUG_REQUEST_SERVERSYNC,
+											DEBUG_REQUEST_SYNCTRACKING,
 											psDevNode);
 
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_dbg_register;
-	}
+	PVR_GOTO_IF_ERROR(eError, fail_dbg_register);
 
 	return PVRSRV_OK;
 
@@ -2493,97 +1200,28 @@ static void SyncRecordListDeinit(PVRSRV_DEVICE_NODE *psDevNode)
 	}
 	OSLockDestroy(psDevNode->hSyncServerRecordLock);
 }
-#endif /* #if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING) */
 
-PVRSRV_ERROR ServerSyncInit(PVRSRV_DEVICE_NODE *psDevNode)
+PVRSRV_ERROR SyncServerInit(PVRSRV_DEVICE_NODE *psDevNode)
 {
 	PVRSRV_ERROR eError;
 
-	eError = OSLockCreate(&psDevNode->hSyncServerListLock, LOCK_TYPE_NONE);
-	if (eError != PVRSRV_OK)
+	if (GetInfoPageDebugFlagsKM() & DEBUG_FEATURE_FULL_SYNC_TRACKING_ENABLED)
 	{
-		goto fail_lock_create;
+		eError = SyncRecordListInit(psDevNode);
+		PVR_GOTO_IF_ERROR(eError, fail_record_list);
 	}
-	dllist_init(&psDevNode->sSyncServerSyncsList);
-
-	eError = PVRSRVRegisterDbgRequestNotify(&psDevNode->hSyncServerNotify,
-											psDevNode,
-											_ServerSyncDebugRequest,
-											DEBUG_REQUEST_SERVERSYNC,
-											psDevNode);
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_dbg_register;
-	}
-
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
-	eError = SyncRecordListInit(psDevNode);
-	if (eError != PVRSRV_OK)
-	{
-		goto fail_record_list;
-	}
-#endif
 
 	return PVRSRV_OK;
 
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
 fail_record_list:
-	PVRSRVUnregisterDbgRequestNotify(psDevNode->hSyncServerNotify);
-#endif
-fail_dbg_register:
-	OSLockDestroy(psDevNode->hSyncServerListLock);
-fail_lock_create:
 	return eError;
 }
 
-void ServerSyncDeinit(PVRSRV_DEVICE_NODE *psDevNode)
+void SyncServerDeinit(PVRSRV_DEVICE_NODE *psDevNode)
 {
-	PVRSRVUnregisterDbgRequestNotify(psDevNode->hSyncServerNotify);
-	psDevNode->hSyncServerNotify = NULL;
 
-	OSLockDestroy(psDevNode->hSyncServerListLock);
-	psDevNode->hSyncServerListLock = NULL;
-
-#if defined(PVRSRV_ENABLE_FULL_SYNC_TRACKING)
-	SyncRecordListDeinit(psDevNode);
-#endif
-}
-
-PVRSRV_ERROR ServerSyncInitOnce(PVRSRV_DATA *psPVRSRVData)
-{
-	PVRSRV_ERROR eError = PVRSRV_OK;
-	PVR_UNREFERENCED_PARAMETER(psPVRSRVData);
-
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	eError = OSLockCreate(&ghServerSyncLock, LOCK_TYPE_NONE);
-
-	if (eError != PVRSRV_OK)
+	if (GetInfoPageDebugFlagsKM() & DEBUG_FEATURE_FULL_SYNC_TRACKING_ENABLED)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to create server sync lock", __func__));
-		goto err;
+		SyncRecordListDeinit(psDevNode);
 	}
-err:
-#endif
-	return eError;
 }
-
-void ServerSyncDeinitOnce(PVRSRV_DATA *psPVRSRVData)
-{
-	PVR_UNREFERENCED_PARAMETER(psPVRSRVData);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSLockDestroy(ghServerSyncLock);
-#endif
-}
-
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-void PVRSRVLockServerSync(void)
-{
-	OSLockAcquire(ghServerSyncLock);
-}
-
-void PVRSRVUnlockServerSync(void)
-{
-	OSLockRelease(ghServerSyncLock);
-}
-#endif
-

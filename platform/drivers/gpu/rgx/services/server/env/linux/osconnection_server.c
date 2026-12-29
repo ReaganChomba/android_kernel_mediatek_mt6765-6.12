@@ -51,20 +51,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include <linux/sched.h>
 
-#if defined (SUPPORT_ION)
+#if defined(SUPPORT_ION)
 #include <linux/err.h>
 #include PVR_ANDROID_ION_HEADER
 
 /*
 	The ion device (the base object for all requests)
 	gets created by the system and we acquire it via
-	linux specific functions provided by the system layer
+	Linux specific functions provided by the system layer
 */
 #include "ion_sys.h"
 #endif
 
 /* MTK */
-struct ion_client *MTKGetIonClient(void);
+#include <mtk_ion_support.h>
 
 PVRSRV_ERROR OSConnectionPrivateDataInit(IMG_HANDLE *phOsPrivateData, void *pvOSData)
 {
@@ -78,7 +78,7 @@ PVRSRV_ERROR OSConnectionPrivateDataInit(IMG_HANDLE *phOsPrivateData, void *pvOS
 
 	if (*phOsPrivateData == NULL)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: OSAllocMem failed", __FUNCTION__));
+		PVR_DPF((PVR_DBG_ERROR, "%s: OSAllocMem failed", __func__));
 		return PVRSRV_ERROR_OUT_OF_MEMORY;
 	}
 
@@ -94,19 +94,21 @@ PVRSRV_ERROR OSConnectionPrivateDataInit(IMG_HANDLE *phOsPrivateData, void *pvOS
 	psIonConnection = (ENV_ION_CONNECTION_DATA *)OSAllocZMem(sizeof(ENV_ION_CONNECTION_DATA));
 	if (psIonConnection == NULL)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: OSAllocMem failed", __FUNCTION__));
+		PVR_DPF((PVR_DBG_ERROR, "%s: OSAllocMem failed", __func__));
 		return PVRSRV_ERROR_OUT_OF_MEMORY;
 	}
 
 	psEnvConnection->psIonData = psIonConnection;
 	/*
-		We can have more then one connection per process so we need more then
-		the PID to have a unique name
+		We can have more than one connection per process, so we need
+		more than the PID to have a unique name.
 	*/
 	psEnvConnection->psIonData->psIonDev = IonDevAcquire();
 	OSSNPrintf(psEnvConnection->psIonData->azIonClientName, ION_CLIENT_NAME_SIZE, "pvr_ion_client-%p-%d", *phOsPrivateData, OSGetCurrentClientProcessIDKM());
 
-	/* MTK: we are using global ion client, never destroy */
+	/* MTK: we are using global ion client,
+	 * which created once and never destroyed.
+	 */
 #if 0
 	psEnvConnection->psIonData->psIonClient =
 		ion_client_create(psEnvConnection->psIonData->psIonDev,
@@ -127,7 +129,7 @@ PVRSRV_ERROR OSConnectionPrivateDataInit(IMG_HANDLE *phOsPrivateData, void *pvOS
 
 PVRSRV_ERROR OSConnectionPrivateDataDeInit(IMG_HANDLE hOsPrivateData)
 {
-	ENV_CONNECTION_DATA *psEnvConnection; 
+	ENV_CONNECTION_DATA *psEnvConnection;
 
 	if (hOsPrivateData == NULL)
 	{
@@ -141,7 +143,9 @@ PVRSRV_ERROR OSConnectionPrivateDataDeInit(IMG_HANDLE hOsPrivateData)
 
 	PVR_ASSERT(psEnvConnection->psIonData->psIonClient != NULL);
 
-	/* MTK: we are using global ion client, never destroy */
+	/* MTK: we are using global ion client,
+	 * which created once and never destroyed.
+	 */
 #if 0
 	ion_client_destroy(psEnvConnection->psIonData->psIonClient);
 #endif
@@ -157,7 +161,7 @@ PVRSRV_ERROR OSConnectionPrivateDataDeInit(IMG_HANDLE hOsPrivateData)
 }
 
 
-PVRSRV_DEVICE_NODE *OSGetDevData(CONNECTION_DATA *psConnection)
+PVRSRV_DEVICE_NODE *OSGetDevNode(CONNECTION_DATA *psConnection)
 {
 	ENV_CONNECTION_DATA *psEnvConnection;
 

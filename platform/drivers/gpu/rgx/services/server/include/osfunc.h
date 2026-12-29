@@ -1,4 +1,4 @@
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @File
 @Title          OS functions header
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
@@ -39,7 +39,7 @@ PURPOSE AND NONINFRINGEMENT; AND (B) IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-*/ /***************************************************************************/
+*/ /**************************************************************************/
 
 #ifdef DEBUG_RELEASE_BUILD
 #pragma optimize( "", off )
@@ -47,19 +47,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #endif
 
 #ifndef __OSFUNC_H__
+/*! @cond Doxygen_Suppress */
 #define __OSFUNC_H__
-
+/*! @endcond */
 
 #if defined(LINUX) && defined(__KERNEL__)
 #include "kernel_nospec.h"
 #if !defined(NO_HARDWARE)
-#include <asm/io.h>
+#include <linux/io.h>
 #endif
 #endif
 
+#include <stdarg.h>
+
 #if defined(__QNXNTO__)
 #include <stdio.h>
-#include <linux/stdarg.h>
 #include <string.h>
 #endif
 
@@ -69,14 +71,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #endif
 
 #include "img_types.h"
+#include "img_defs.h"
 #include "device.h"
 #include "pvrsrv_device.h"
+#include "cache_ops.h"
+#include "osfunc_common.h"
 
 /******************************************************************************
  * Static defines
  *****************************************************************************/
+/*!
+ * Returned by OSGetCurrentProcessID() and OSGetCurrentThreadID() if the OS
+ * is currently operating in the interrupt context.
+ */
 #define KERNEL_ID			0xffffffffL
-#define ISR_ID				0xfffffffdL
 
 #if defined(LINUX) && defined(__KERNEL__)
 #define OSConfineArrayIndexNoSpeculation(index, size) array_index_nospec((index), (size))
@@ -176,7 +184,7 @@ PVRSRV_ERROR OSClockMonotonicus64(IMG_UINT64 *pui64Time);
 IMG_UINT64 OSClockMonotonicRawns64(void);
 
 /*************************************************************************/ /*!
-@Function       OSClockMonotonicRawns64
+@Function       OSClockMonotonicRawus64
 @Description    This function returns a clock value based on the system
                 monotonic raw clock.
 @Return         64bit us timestamp
@@ -194,9 +202,9 @@ size_t OSGetPageSize(void);
 
 /*************************************************************************/ /*!
 @Function       OSGetPageShift
-@Description    This function returns the page size expressed as a power
-                of two. A number of pages, left-shifted by this value, gives
-                the equivalent size in bytes.
+@Description    This function returns the page size expressed as a power of
+                two. A number of pages, left-shifted by this value, gives the
+                equivalent size in bytes.
                 If the OS is not using memory mappings it should return a
                 default value of 12.
 @Return         The page size expressed as a power of two.
@@ -235,10 +243,19 @@ size_t OSGetOrder(size_t uSize);
 */ /**************************************************************************/
 IMG_UINT64 OSGetRAMSize(void);
 
+/*************************************************************************/ /*!
+@Description    Pointer to a Mid-level Interrupt Service Routine (MISR).
+@Input  pvData  Pointer to MISR specific data.
+*/ /**************************************************************************/
 typedef void (*PFN_MISR)(void *pvData);
+
+/*************************************************************************/ /*!
+@Description    Pointer to a thread entry point function.
+@Input  pvData  Pointer to thread specific data.
+*/ /**************************************************************************/
 typedef void (*PFN_THREAD)(void *pvData);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSChangeSparseMemCPUAddrMap
 @Description    This function changes the CPU mapping of the underlying
                 sparse allocation. It is used by a PMR 'factory'
@@ -263,7 +280,7 @@ typedef void (*PFN_THREAD)(void *pvData);
 @Input          bIsLMA             flag indicating if the sparse allocation
                                    is from LMA or UMA memory
 @Return         PVRSRV_OK on success, a failure code otherwise.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
                                          IMG_UINT64 sCpuVAddrBase,
                                          IMG_CPU_PHYADDR sCpuPAHeapBase,
@@ -289,13 +306,16 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 @Input          pfnMISR       pointer to the function to be installed
                               as the MISR
 @Input          hData         private data provided to the MISR
+@Input          pszMisrName   Name describing purpose of MISR worker thread
+                              (Must be a string literal).
 @Output         hMISRData     handle to the installed MISR (to be used
                               for a subsequent uninstall)
 @Return         PVRSRV_OK on success, a failure code otherwise.
 */ /**************************************************************************/
 PVRSRV_ERROR OSInstallMISR(IMG_HANDLE *hMISRData,
-						   PFN_MISR pfnMISR,
-						   void *hData);
+							PFN_MISR pfnMISR,
+							void *hData,
+							const IMG_CHAR *pszMisrName);
 
 /*************************************************************************/ /*!
 @Function       OSUninstallMISR
@@ -315,6 +335,19 @@ PVRSRV_ERROR OSUninstallMISR(IMG_HANDLE hMISRData);
 */ /**************************************************************************/
 PVRSRV_ERROR OSScheduleMISR(IMG_HANDLE hMISRData);
 
+/*************************************************************************/ /*!
+@Description    Pointer to a function implementing debug dump of thread-specific
+                data.
+@Input          pfnDumpDebugPrintf      Used to specify the print function used
+                                        to dump any debug information. If this
+                                        argument is NULL then a default print
+                                        function will be used.
+@Input          pvDumpDebugFile         File identifier to be passed to the
+                                        print function if specified.
+*/ /**************************************************************************/
+
+typedef void (*PFN_THREAD_DEBUG_DUMP)(DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
+                                      void *pvDumpDebugFile);
 
 /*************************************************************************/ /*!
 @Function       OSThreadCreate
@@ -340,19 +373,19 @@ PVRSRV_ERROR OSScheduleMISR(IMG_HANDLE hMISRData);
 PVRSRV_ERROR OSThreadCreate(IMG_HANDLE *phThread,
                             IMG_CHAR *pszThreadName,
                             PFN_THREAD pfnThread,
-                            IMG_HANDLE pfnDebugDumpCB,
+                            PFN_THREAD_DEBUG_DUMP pfnDebugDumpCB,
                             IMG_BOOL bIsSupportingThread,
                             void *hData);
 
 /*! Available priority levels for the creation of a new Kernel Thread. */
 typedef enum priority_levels
 {
-	OS_THREAD_HIGHEST_PRIORITY = 0,
+	OS_THREAD_NOSET_PRIORITY = 0,   /* With this option the priority level is the default for the given OS */
+	OS_THREAD_HIGHEST_PRIORITY,
 	OS_THREAD_HIGH_PRIORITY,
 	OS_THREAD_NORMAL_PRIORITY,
 	OS_THREAD_LOW_PRIORITY,
 	OS_THREAD_LOWEST_PRIORITY,
-	OS_THREAD_NOSET_PRIORITY,   /* With this option the priority level is the default for the given OS */
 	OS_THREAD_LAST_PRIORITY     /* This must be always the last entry */
 } OS_THREAD_LEVEL;
 
@@ -376,7 +409,7 @@ typedef enum priority_levels
 PVRSRV_ERROR OSThreadCreatePriority(IMG_HANDLE *phThread,
                                     IMG_CHAR *pszThreadName,
                                     PFN_THREAD pfnThread,
-                                    IMG_HANDLE pfnDebugDumpCB,
+                                    PFN_THREAD_DEBUG_DUMP pfnDebugDumpCB,
                                     IMG_BOOL bIsSupportingThread,
                                     void *hData,
                                     OS_THREAD_LEVEL eThreadPriority);
@@ -394,112 +427,6 @@ PVRSRV_ERROR OSThreadCreatePriority(IMG_HANDLE *phThread,
 PVRSRV_ERROR OSThreadDestroy(IMG_HANDLE hThread);
 
 /*************************************************************************/ /*!
-@Function       OSSetThreadPriority
-@Description    Set the priority and weight of a thread
-@Input          hThread  			The thread handle.
-@Input			nThreadPriority		The integer value of the thread priority
-@Input			nThreadWeight		The integer value of the thread weight
-@Return         Standard PVRSRV_ERROR error code.
-*/ /**************************************************************************/
-PVRSRV_ERROR OSSetThreadPriority( IMG_HANDLE hThread,
-								  IMG_UINT32  nThreadPriority,
-								  IMG_UINT32  nThreadWeight);
-
-#if defined(__arm64__) || defined(__aarch64__) || defined (PVRSRV_DEVMEM_TEST_SAFE_MEMSETCPY)
-
-/* Workarounds for assumptions made that memory will not be mapped uncached
- * in kernel or user address spaces on arm64 platforms (or other testing).
- */
-
-/**************************************************************************/ /*!
-@Function       DeviceMemSet
-@Description    Set memory, whose mapping may be uncached, to a given value.
-                On some architectures, additional processing may be needed
-                if the mapping is uncached. In such cases, OSDeviceMemSet()
-                is defined as a call to this function.
-@Input          pvDest     void pointer to the memory to be set
-@Input          ui8Value   byte containing the value to be set
-@Input          ui32Size   the number of bytes to be set to the given value
-@Return         None
- */ /**************************************************************************/
-void DeviceMemSet(void *pvDest, IMG_UINT8 ui8Value, size_t ui32Size);
-
-/**************************************************************************/ /*!
-@Function       DeviceMemCopy
-@Description    Copy values from one area of memory, to another, when one
-                or both mappings may be uncached.
-                On some architectures, additional processing may be needed
-                if mappings are uncached. In such cases, OSDeviceMemCopy()
-                is defined as a call to this function.
-@Input          pvDst      void pointer to the destination memory
-@Input          pvSrc      void pointer to the source memory
-@Input          ui32Size   the number of bytes to be copied
-@Return         None
- */ /**************************************************************************/
-void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t ui32Size);
-
-#define OSDeviceMemSet(a,b,c)  DeviceMemSet((a), (b), (c))
-#define OSDeviceMemCopy(a,b,c) DeviceMemCopy((a), (b), (c))
-#define OSCachedMemSet(a,b,c)  memset((a), (b), (c))
-#define OSCachedMemCopy(a,b,c) memcpy((a), (b), (c))
-
-#else /* !(defined(__arm64__) || defined(__aarch64__) || defined(PVRSRV_DEVMEM_TEST_SAFE_MEMSETCPY)) */
-
-/* Everything else */
-
-/**************************************************************************/ /*!
-@Function       OSDeviceMemSet
-@Description    Set memory, whose mapping may be uncached, to a given value.
-                On some architectures, additional processing may be needed
-                if the mapping is uncached.
-@Input          a     void pointer to the memory to be set
-@Input          b     byte containing the value to be set
-@Input          c     the number of bytes to be set to the given value
-@Return         Pointer to the destination memory.
- */ /**************************************************************************/
-#define OSDeviceMemSet(a,b,c) memset((a), (b), (c))
-
-/**************************************************************************/ /*!
-@Function       OSDeviceMemCopy
-@Description    Copy values from one area of memory, to another, when one
-                or both mappings may be uncached.
-                On some architectures, additional processing may be needed
-                if mappings are uncached.
-@Input          a     void pointer to the destination memory
-@Input          b     void pointer to the source memory
-@Input          c     the number of bytes to be copied
-@Return         Pointer to the destination memory.
- */ /**************************************************************************/
-#define OSDeviceMemCopy(a,b,c) memcpy((a), (b), (c))
-
-/**************************************************************************/ /*!
-@Function       OSCachedMemSet
-@Description    Set memory, where the mapping is known to be cached, to a
-                given value. This function exists to allow an optimal memset
-                to be performed when memory is known to be cached.
-@Input          a     void pointer to the memory to be set
-@Input          b     byte containing the value to be set
-@Input          c     the number of bytes to be set to the given value
-@Return         Pointer to the destination memory.
- */ /**************************************************************************/
-#define OSCachedMemSet(a,b,c)  memset((a), (b), (c))
-
-/**************************************************************************/ /*!
-@Function       OSCachedMemCopy
-@Description    Copy values from one area of memory, to another, when both
-                mappings are known to be cached.
-                This function exists to allow an optimal memcpy to be
-                performed when memory is known to be cached.
-@Input          a     void pointer to the destination memory
-@Input          b     void pointer to the source memory
-@Input          c     the number of bytes to be copied
-@Return         Pointer to the destination memory.
- */ /**************************************************************************/
-#define OSCachedMemCopy(a,b,c) memcpy((a), (b), (c))
-
-#endif /* !(defined(__arm64__) || defined(__aarch64__) || defined(PVRSRV_DEVMEM_TEST_SAFE_MEMSETCPY)) */
-
-/**************************************************************************/ /*!
 @Function       OSMapPhysToLin
 @Description    Maps physical memory into a linear address range.
 @Input          BasePAddr    physical CPU address
@@ -510,10 +437,10 @@ void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t ui32Size);
                              See pvrsrv_memallocflags.h for full flag bit
                              definitions.
 @Return         Pointer to the new mapping if successful, NULL otherwise.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 void *OSMapPhysToLin(IMG_CPU_PHYADDR BasePAddr, size_t ui32Bytes, IMG_UINT32 ui32Flags);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSUnMapPhysToLin
 @Description    Unmaps physical memory previously mapped by OSMapPhysToLin().
 @Input          pvLinAddr    the linear mapping to be unmapped
@@ -521,18 +448,10 @@ void *OSMapPhysToLin(IMG_CPU_PHYADDR BasePAddr, size_t ui32Bytes, IMG_UINT32 ui3
 @Input          ui32Flags    flags denoting the caching mode that was employed
                              for the original mapping.
 @Return         IMG_TRUE if unmapping was successful, IMG_FALSE otherwise.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 IMG_BOOL OSUnMapPhysToLin(void *pvLinAddr, size_t ui32Bytes, IMG_UINT32 ui32Flags);
 
-/**************************************************************************/ /*!
-@Function       OSCPUOperation
-@Description    Perform the specified cache operation on the CPU.
-@Input          eCacheOp      the type of cache operation to be performed
-@Return         PVRSRV_OK on success, a failure code otherwise.
- */ /**************************************************************************/
-PVRSRV_ERROR OSCPUOperation(PVRSRV_CACHE_OP eCacheOp);
-
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSCPUCacheFlushRangeKM
 @Description    Clean and invalidate the CPU cache for the specified
                 address range.
@@ -546,14 +465,14 @@ PVRSRV_ERROR OSCPUOperation(PVRSRV_CACHE_OP eCacheOp);
 @Input          sCPUPhysEnd   physical end address of the range to be
                               flushed
 @Return         None
- */ /**************************************************************************/
+*/ /**************************************************************************/
 void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
                             void *pvVirtStart,
                             void *pvVirtEnd,
                             IMG_CPU_PHYADDR sCPUPhysStart,
                             IMG_CPU_PHYADDR sCPUPhysEnd);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSCPUCacheCleanRangeKM
 @Description    Clean the CPU cache for the specified address range.
                 This writes out the contents of the cache and clears the
@@ -569,14 +488,14 @@ void OSCPUCacheFlushRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 @Input          sCPUPhysEnd   physical end address of the range to be
                               cleaned
 @Return         None
- */ /**************************************************************************/
+*/ /**************************************************************************/
 void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
                             void *pvVirtStart,
                             void *pvVirtEnd,
                             IMG_CPU_PHYADDR sCPUPhysStart,
                             IMG_CPU_PHYADDR sCPUPhysEnd);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSCPUCacheInvalidateRangeKM
 @Description    Invalidate the CPU cache for the specified address range.
                 The cache must reload data from those addresses if they
@@ -591,34 +510,40 @@ void OSCPUCacheCleanRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
 @Input          sCPUPhysEnd   physical end address of the range to be
                               invalidated
 @Return         None
- */ /**************************************************************************/
+*/ /**************************************************************************/
 void OSCPUCacheInvalidateRangeKM(PVRSRV_DEVICE_NODE *psDevNode,
                                  void *pvVirtStart,
                                  void *pvVirtEnd,
                                  IMG_CPU_PHYADDR sCPUPhysStart,
                                  IMG_CPU_PHYADDR sCPUPhysEnd);
 
-/**************************************************************************/ /*!
-@Function       OSCPUCacheOpAddressType
-@Description    Returns the address type (i.e. virtual/physical/both) that OS
-                uses to perform cache maintenance on the CPU. This is used
-				to infer whether the virtual or physical address supplied to
-				the OSCPUCacheXXXRangeKM functions can be omitted when called.
-@Return         PVRSRV_CACHE_OP_ADDR_TYPE
- */ /**************************************************************************/
-PVRSRV_CACHE_OP_ADDR_TYPE OSCPUCacheOpAddressType(void);
-
-/*!
- ******************************************************************************
- * Cache attribute size type
- *****************************************************************************/
-typedef enum _IMG_DCACHE_ATTRIBUTE_
+/*! CPU Cache operations address domain type */
+typedef enum
 {
-	PVR_DCACHE_LINE_SIZE = 0,    /*!< The cache line size */
-	PVR_DCACHE_ATTRIBUTE_COUNT   /*!< The number of attributes (must be last) */
-} IMG_DCACHE_ATTRIBUTE;
+	OS_CACHE_OP_ADDR_TYPE_VIRTUAL,    /*!< Operation requires CPU virtual address only */
+	OS_CACHE_OP_ADDR_TYPE_PHYSICAL,   /*!< Operation requires CPU physical address only */
+	OS_CACHE_OP_ADDR_TYPE_BOTH        /*!< Operation requires both CPU virtual & physical addresses */
+} OS_CACHE_OP_ADDR_TYPE;
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
+@Function       OSCPUCacheOpAddressType
+@Description    Returns the address type (i.e. virtual/physical/both) the CPU
+                architecture performs cache maintenance operations under.
+                This is used to infer whether the virtual or physical address
+                supplied to the OSCPUCacheXXXRangeKM functions can be omitted
+                when called.
+@Return         OS_CACHE_OP_ADDR_TYPE
+*/ /**************************************************************************/
+OS_CACHE_OP_ADDR_TYPE OSCPUCacheOpAddressType(void);
+
+/*! CPU Cache attributes available for retrieval, DCache unless specified */
+typedef enum _OS_CPU_CACHE_ATTRIBUTE_
+{
+	OS_CPU_CACHE_ATTRIBUTE_LINE_SIZE, /*!< The cache line size */
+	OS_CPU_CACHE_ATTRIBUTE_COUNT      /*!< The number of attributes (must be last) */
+} OS_CPU_CACHE_ATTRIBUTE;
+
+/*************************************************************************/ /*!
 @Function       OSCPUCacheAttributeSize
 @Description    Returns the size of a given cache attribute.
                 Typically this function is used to return the cache line
@@ -627,8 +552,8 @@ typedef enum _IMG_DCACHE_ATTRIBUTE_
 @Input          eCacheAttribute   the cache attribute whose size should
                                   be returned.
 @Return         The size of the specified cache attribute, in bytes.
- */ /**************************************************************************/
-IMG_UINT32 OSCPUCacheAttributeSize(IMG_DCACHE_ATTRIBUTE eCacheAttribute);
+*/ /**************************************************************************/
+IMG_UINT32 OSCPUCacheAttributeSize(OS_CPU_CACHE_ATTRIBUTE eCacheAttribute);
 
 /*************************************************************************/ /*!
 @Function       OSGetCurrentProcessID
@@ -638,6 +563,14 @@ IMG_UINT32 OSCPUCacheAttributeSize(IMG_DCACHE_ATTRIBUTE eCacheAttribute);
 IMG_PID OSGetCurrentProcessID(void);
 
 /*************************************************************************/ /*!
+@Function       OSGetCurrentVirtualProcessID
+@Description    Returns ID of current process (thread group of current
+                PID namespace)
+@Return         ID of current process in PID namespace
+*****************************************************************************/
+IMG_PID OSGetCurrentVirtualProcessID(void);
+
+/*************************************************************************/ /*!
 @Function       OSGetCurrentProcessName
 @Description    Gets the name of current process
 @Return         Process name
@@ -645,9 +578,9 @@ IMG_PID OSGetCurrentProcessID(void);
 IMG_CHAR *OSGetCurrentProcessName(void);
 
 /*************************************************************************/ /*!
-@Function		OSGetCurrentProcessVASpaceSize
-@Description	Returns the CPU virtual address space size of current process
-@Return			Process VA space size
+@Function       OSGetCurrentProcessVASpaceSize
+@Description    Returns the CPU virtual address space size of current process
+@Return         Process VA space size
 */ /**************************************************************************/
 IMG_UINT64 OSGetCurrentProcessVASpaceSize(void);
 
@@ -690,7 +623,7 @@ IMG_CHAR *OSGetCurrentClientProcessNameKM(void);
 *****************************************************************************/
 uintptr_t OSGetCurrentClientThreadIDKM(void);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSMemCmp
 @Description    Compares two blocks of memory for equality.
 @Input          pvBufA      Pointer to the first block of memory
@@ -778,54 +711,64 @@ PVRSRV_ERROR OSPhyContigPagesClean(PVRSRV_DEVICE_NODE *psDevNode,
                                    IMG_UINT32 uiLength);
 
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSInitEnvData
 @Description    Called to initialise any environment-specific data. This
                 could include initialising the bridge calling infrastructure
                 or device memory management infrastructure.
 @Return         PVRSRV_OK on success, a failure code otherwise.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 PVRSRV_ERROR OSInitEnvData(void);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSDeInitEnvData
 @Description    The counterpart to OSInitEnvData(). Called to free any
                 resources which may have been allocated by OSInitEnvData().
 @Return         None.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 void OSDeInitEnvData(void);
 
-/**************************************************************************/ /*!
-@Function       OSSScanf
-@Description    OS function to support the standard C sscanf() function.
- */ /**************************************************************************/
-IMG_UINT32 OSVSScanf(IMG_CHAR *pStr, const IMG_CHAR *pszFormat, ...);
+/*************************************************************************/ /*!
+@Function       OSVSScanf
+@Description    OS function to support the standard C vsscanf() function.
+*/ /**************************************************************************/
+IMG_UINT32 OSVSScanf(const IMG_CHAR *pStr, const IMG_CHAR *pszFormat, ...);
 
-/**************************************************************************/ /*!
-@Function       OSStringNCopy
-@Description    OS function to support the standard C strncpy() function.
- */ /**************************************************************************/
-IMG_CHAR* OSStringNCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uSize);
+/*************************************************************************/ /*!
+@Function       OSStringLCat
+@Description    OS function to support the BSD C strlcat() function.
+*/ /**************************************************************************/
+size_t OSStringLCat(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uDstSize);
 
-/**************************************************************************/ /*!
-@Function       OSStringLCopy
-@Description    OS function to support the BSD C strlcpy() function.
- */ /**************************************************************************/
-size_t OSStringLCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uSize);
-
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSSNPrintf
 @Description    OS function to support the standard C snprintf() function.
- */ /**************************************************************************/
+@Output         pStr        char array to print into
+@Input          ui32Size    maximum size of data to write (chars)
+@Input          pszFormat   format string
+*/ /**************************************************************************/
 IMG_INT32 OSSNPrintf(IMG_CHAR *pStr, size_t ui32Size, const IMG_CHAR *pszFormat, ...) __printf(3, 4);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
+@Function       OSVSNPrintf
+@Description    Printf to IMG string using variable args (see stdarg.h).
+                This is necessary because the '...' notation does not
+                support nested function calls.
+@Input          ui32Size           maximum size of data to write (chars)
+@Input          pszFormat          format string
+@Input          vaArgs             variable args structure (from stdarg.h)
+@Output         pStr               char array to print into
+@Return         Number of character written in buffer if successful other wise -1 on error
+*/ /**************************************************************************/
+IMG_INT32 OSVSNPrintf(IMG_CHAR *pStr, size_t ui32Size, const IMG_CHAR* pszFormat, va_list vaArgs) __printf(3, 0);
+
+/*************************************************************************/ /*!
 @Function       OSStringLength
 @Description    OS function to support the standard C strlen() function.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 size_t OSStringLength(const IMG_CHAR *pStr);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSStringNLength
 @Description    Return the length of a string, excluding the terminating null
                 byte ('\0'), but return at most 'uiCount' bytes. Only the first
@@ -834,28 +777,33 @@ size_t OSStringLength(const IMG_CHAR *pStr);
 @Input          uiCount  the maximum length to return
 @Return         Length of the string if less than 'uiCount' bytes, otherwise
                 'uiCount'.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 size_t OSStringNLength(const IMG_CHAR *pStr, size_t uiCount);
 
-/**************************************************************************/ /*!
-@Function       OSStringCompare
-@Description    OS function to support the standard C strcmp() function.
- */ /**************************************************************************/
-IMG_INT32 OSStringCompare(const IMG_CHAR *pStr1, const IMG_CHAR *pStr2);
-
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSStringNCompare
 @Description    OS function to support the standard C strncmp() function.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 IMG_INT32 OSStringNCompare(const IMG_CHAR *pStr1, const IMG_CHAR *pStr2,
                            size_t uiSize);
 
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @Function       OSStringToUINT32
 @Description    Changes string to IMG_UINT32.
- */ /**************************************************************************/
+*/ /**************************************************************************/
 PVRSRV_ERROR OSStringToUINT32(const IMG_CHAR *pStr, IMG_UINT32 ui32Base,
                               IMG_UINT32 *ui32Result);
+
+/*************************************************************************/ /*!
+@Function       OSStringUINT32ToStr
+@Description    Changes IMG_UINT32 to string
+@Input          pszBuf         Buffer to write output number string
+@Input          uSize          Size of buffer provided, i.e. size of pszBuf
+@Input          ui32Num        Number to convert to string
+@Return         Returns 0 if buffer is not sufficient to hold the number string,
+                else returns length of number string
+*/ /**************************************************************************/
+IMG_UINT32 OSStringUINT32ToStr(IMG_CHAR *pszBuf, size_t uSize, IMG_UINT32 ui32Num);
 
 /*************************************************************************/ /*!
 @Function       OSEventObjectCreate
@@ -895,23 +843,6 @@ PVRSRV_ERROR OSEventObjectSignal(IMG_HANDLE hEventObject);
                 period (defined in EVENT_OBJECT_TIMEOUT_MS), the function
                 will return with the result code PVRSRV_ERROR_TIMEOUT.
 
-                Note: If use of the global bridge lock is supported (if the
-                DDK has been built with PVRSRV_USE_BRIDGE_LOCK defined), the
-                global bridge lock should be released while waiting for the
-                event object to signal (if held by the current thread).
-                The following logic should be implemented in the OS
-                implementation:
-                ...
-                bReleasePVRLock = (!bHoldBridgeLock &&
-                                   BridgeLockIsLocked() &&
-                                   current == BridgeLockGetOwner());
-                if (bReleasePVRLock == IMG_TRUE) OSReleaseBridgeLock();
-                ...
-                / * sleep & reschedule - wait for signal * /
-                ...
-                / * if lock was previously held, re-acquire it * /
-                if (bReleasePVRLock == IMG_TRUE) OSAcquireBridgeLock();
-                ...
 
 @Input          hOSEventKM    the OS event object handle associated with
                               the event object.
@@ -948,6 +879,15 @@ PVRSRV_ERROR OSEventObjectWaitKernel(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeout
 #endif
 
 /*************************************************************************/ /*!
+@Function       OSSuspendTaskInterruptible
+@Description    Suspend the current task into interruptible state.
+@Return         none.
+*/ /**************************************************************************/
+#if defined(LINUX) && defined(__KERNEL__)
+void OSSuspendTaskInterruptible(void);
+#endif
+
+/*************************************************************************/ /*!
 @Function       OSEventObjectWaitTimeout
 @Description    Wait for an event object to signal or timeout. The function
                 is passed an OS event object handle (which allows the OS to
@@ -957,11 +897,6 @@ PVRSRV_ERROR OSEventObjectWaitKernel(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeout
                 If the event object has not signalled after the specified
                 timeout period (passed in 'uiTimeoutus'), the function
                 will return with the result code PVRSRV_ERROR_TIMEOUT.
-                NB. If use of the global bridge lock is supported (if
-                PVRSRV_USE_BRIDGE_LOCK is defined) it should be released while
-                waiting for the event object to signal (if held by the current
-                thread).
-                See OSEventObjectWait() for details.
 @Input          hOSEventKM    the OS event object handle associated with
                               the event object.
 @Input          uiTimeoutus   the timeout period (in usecs)
@@ -970,47 +905,13 @@ PVRSRV_ERROR OSEventObjectWaitKernel(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeout
 PVRSRV_ERROR OSEventObjectWaitTimeout(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeoutus);
 
 /*************************************************************************/ /*!
-@Function       OSEventObjectWaitAndHoldBridgeLock
-@Description    Wait for an event object to signal. The function is passed
-                an OS event object handle (which allows the OS to have the
-                calling thread wait on the associated event object).
-                The calling thread will be rescheduled when the associated
-                event object signals.
-                If the event object has not signalled after a default timeout
-                period (defined in EVENT_OBJECT_TIMEOUT_MS), the function
-                will return with the result code PVRSRV_ERROR_TIMEOUT.
-                If use of the global bridge lock is supported (if
-                PVRSRV_USE_BRIDGE_LOCK is defined), it will be held while
-                waiting for the event object to signal (this will prevent
-                other bridge calls from being serviced during this time).
-                See OSEventObjectWait() for details.
+@Function       OSEventObjectDumpDebugInfo
+@Description    Emits debug counters/stats related to the event object passed
 @Input          hOSEventKM    the OS event object handle associated with
                               the event object.
-@Return         PVRSRV_OK on success, a failure code otherwise.
+@Return         None.
 */ /**************************************************************************/
-PVRSRV_ERROR OSEventObjectWaitAndHoldBridgeLock(IMG_HANDLE hOSEventKM);
-
-/*************************************************************************/ /*!
-@Function       OSEventObjectWaitTimeoutAndHoldBridgeLock
-@Description    Wait for an event object to signal or timeout. The function
-                is passed an OS event object handle (which allows the OS to
-                have the calling thread wait on the associated event object).
-                The calling thread will be rescheduled when the associated
-                event object signals.
-                If the event object has not signalled after the specified
-                timeout period (passed in 'uiTimeoutus'), the function
-                will return with the result code PVRSRV_ERROR_TIMEOUT.
-                If use of the global bridge lock is supported (if
-                PVRSRV_USE_BRIDGE_LOCK is defined) it will be held while
-                waiting for the event object to signal (this will prevent
-                other bridge calls from being serviced during this time).
-                See OSEventObjectWait() for details.
-@Input          hOSEventKM    the OS event object handle associated with
-                              the event object.
-@Input          uiTimeoutus   the timeout period (in usecs)
-@Return         PVRSRV_OK on success, a failure code otherwise.
-*/ /**************************************************************************/
-PVRSRV_ERROR OSEventObjectWaitTimeoutAndHoldBridgeLock(IMG_HANDLE hOSEventKM, IMG_UINT64 uiTimeoutus);
+void OSEventObjectDumpDebugInfo(IMG_HANDLE hOSEventKM);
 
 /*************************************************************************/ /*!
 @Function       OSEventObjectOpen
@@ -1031,16 +932,6 @@ PVRSRV_ERROR OSEventObjectOpen(IMG_HANDLE hEventObject,
 @Return         PVRSRV_OK on success, a failure code otherwise.
 */ /**************************************************************************/
 PVRSRV_ERROR OSEventObjectClose(IMG_HANDLE hOSEventKM);
-
-/**************************************************************************/ /*!
-@Function       OSStringCopy
-@Description    OS function to support the standard C strcpy() function.
- */ /**************************************************************************/
-/* Avoid macros so we don't evaluate pszSrc twice */
-static INLINE IMG_CHAR *OSStringCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc)
-{
-	return OSStringNCopy(pszDest, pszSrc, OSStringLength(pszSrc) + 1);
-}
 
 /*************************************************************************/ /*!
 @Function      OSWaitus
@@ -1077,13 +968,15 @@ void OSReleaseThreadQuanta(void);
  * makes up the PhyHeaps defined for the system and the CPU architecture. These
  * macros may change in future to accommodate different access requirements.
  */
+/*! Performs a 32 bit word read from the device memory. */
 #define OSReadDeviceMem32(addr)        (*((volatile IMG_UINT32 __force *)(addr)))
+/*! Performs a 32 bit word write to the device memory. */
 #define OSWriteDeviceMem32(addr, val)  (*((volatile IMG_UINT32 __force *)(addr)) = (IMG_UINT32)(val))
 
 #if defined(LINUX) && defined(__KERNEL__) && !defined(NO_HARDWARE)
-	#define OSReadHWReg8(addr, off)  (IMG_UINT8)readb((IMG_BYTE __iomem *)(addr) + (off))
-	#define OSReadHWReg16(addr, off) (IMG_UINT16)readw((IMG_BYTE __iomem *)(addr) + (off))
-	#define OSReadHWReg32(addr, off) (IMG_UINT32)readl((IMG_BYTE __iomem *)(addr) + (off))
+	#define OSReadHWReg8(addr, off)  ((IMG_UINT8)readb((IMG_BYTE __iomem *)(addr) + (off)))
+	#define OSReadHWReg16(addr, off) ((IMG_UINT16)readw((IMG_BYTE __iomem *)(addr) + (off)))
+	#define OSReadHWReg32(addr, off) ((IMG_UINT32)readl((IMG_BYTE __iomem *)(addr) + (off)))
 
 	/* Little endian support only */
 	#define OSReadHWReg64(addr, off) \
@@ -1106,17 +999,22 @@ void OSReleaseThreadQuanta(void);
 				__typeof__(addr) _addr = addr; \
 				__typeof__(off) _off = off; \
 				__typeof__(val) _val = val; \
-				writel((IMG_UINT32)((_val) & 0xffffffff), (IMG_BYTE __iomem *)(_addr) + (_off));	\
+				writel((IMG_UINT32)((_val) & 0xffffffff), (IMG_BYTE __iomem *)(_addr) + (_off)); \
 				writel((IMG_UINT32)(((IMG_UINT64)(_val) >> 32) & 0xffffffff), (IMG_BYTE __iomem *)(_addr) + (_off) + 4); \
 			} while (0)
 
 
 #elif defined(NO_HARDWARE)
-	/* FIXME: OSReadHWReg should not exist in no hardware builds */
+	/* OSReadHWReg operations skipped in no hardware builds */
 	#define OSReadHWReg8(addr, off)  (0x4eU)
 	#define OSReadHWReg16(addr, off) (0x3a4eU)
 	#define OSReadHWReg32(addr, off) (0x30f73a4eU)
-	#define OSReadHWReg64(addr, off) ((IMG_UINT64)0x5b376c9d30f73a4eU)
+#if defined(__QNXNTO__) && __SIZEOF_LONG__ == 8
+	/* This is needed for 64-bit QNX builds where the size of a long is 64 bits */
+	#define OSReadHWReg64(addr, off) (0x5b376c9d30f73a4eUL)
+#else
+	#define OSReadHWReg64(addr, off) (0x5b376c9d30f73a4eULL)
+#endif
 
 	#define OSWriteHWReg8(addr, off, val)
 	#define OSWriteHWReg16(addr, off, val)
@@ -1254,7 +1152,12 @@ void OSReleaseThreadQuanta(void);
 	void OSWriteHWReg64(volatile void *pvLinRegBaseAddr, IMG_UINT32 ui32Offset, IMG_UINT64 ui64Value);
 #endif
 
-typedef void (*PFN_TIMER_FUNC)(void*);
+/*************************************************************************/ /*!
+@Description    Pointer to a timer callback function.
+@Input          pvData  Pointer to timer specific data.
+*/ /**************************************************************************/
+typedef void (*PFN_TIMER_FUNC)(void* pvData);
+
 /*************************************************************************/ /*!
 @Function       OSAddTimer
 @Description    OS specific function to install a timer callback. The
@@ -1338,7 +1241,7 @@ PVRSRV_ERROR OSCopyToUser(void *pvProcess, void __user *pvDest, const void *pvSr
 */ /**************************************************************************/
 PVRSRV_ERROR OSCopyFromUser(void *pvProcess, void *pvDest, const void __user *pvSrc, size_t ui32Bytes);
 
-#if defined (__linux__) || defined (WINDOWS_WDF) || defined(INTEGRITY_OS)
+#if defined(__linux__) || defined(INTEGRITY_OS)
 #define OSBridgeCopyFromUser OSCopyFromUser
 #define OSBridgeCopyToUser OSCopyToUser
 #else
@@ -1389,21 +1292,6 @@ PVRSRV_ERROR OSBridgeCopyToUser (void *pvProcess,
 #define PVRSRV_MAX_BRIDGE_IN_SIZE      0x2000    /*!< Size of the memory block used to hold data passed in to a bridge call */
 #define PVRSRV_MAX_BRIDGE_OUT_SIZE     0x1000    /*!< Size of the memory block used to hold data returned from a bridge call */
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK) || defined(DOXYGEN)
-/*************************************************************************/ /*!
-@Function       OSGetGlobalBridgeBuffers
-@Description    Returns the addresses and sizes of the buffers used to pass
-                data into and out of bridge function calls.
-@Output         ppvBridgeInBuffer         pointer to the input bridge data buffer
-                                          of size PVRSRV_MAX_BRIDGE_IN_SIZE.
-@Output         ppvBridgeOutBuffer        pointer to the output bridge data buffer
-                                          of size PVRSRV_MAX_BRIDGE_OUT_SIZE.
-@Return         PVRSRV_OK on success, a failure code otherwise.
-*/ /**************************************************************************/
-PVRSRV_ERROR OSGetGlobalBridgeBuffers (void **ppvBridgeInBuffer,
-									   void **ppvBridgeOutBuffer);
-#endif
-
 /*************************************************************************/ /*!
 @Function       OSPlatformBridgeInit
 @Description    Called during device creation to allow the OS port to register
@@ -1436,7 +1324,14 @@ PVRSRV_ERROR OSPlatformBridgeDeInit(void);
 @Return         PVRSRV_OK on success, a failure code otherwise.
 */ /**************************************************************************/
 void OSWriteMemoryBarrier(void);
-#define OSReadMemoryBarrier() OSMemoryBarrier()
+/*************************************************************************/ /*!
+@Function       OSReadMemoryBarrier
+@Description    Insert a read memory barrier.
+                The read memory barrier guarantees that all load (read)
+                operations specified before the barrier will appear to happen
+                before all of the load operations specified after the barrier.
+*/ /**************************************************************************/
+void OSReadMemoryBarrier(void);
 /*************************************************************************/ /*!
 @Function       OSMemoryBarrier
 @Description    Insert a read/write memory barrier.
@@ -1458,6 +1353,7 @@ void OSMemoryBarrier(void);
 @Return         The OS equivalent error code.
 */ /**************************************************************************/
 int PVRSRVToNativeError(PVRSRV_ERROR e);
+/** See PVRSRVToNativeError(). */
 #define OSPVRSRVToNativeError(e) ( (PVRSRV_OK == e)? 0: PVRSRVToNativeError(e) )
 
 
@@ -1480,19 +1376,7 @@ int PVRSRVToNativeError(PVRSRV_ERROR e);
 #define OSWRLockAcquireWrite(psLock) ({down_write(psLock); PVRSRV_OK;})
 #define OSWRLockReleaseWrite(psLock) ({up_write(psLock); PVRSRV_OK;})
 
-typedef spinlock_t *POS_SPINLOCK;
-
-#define OSSpinLockCreate(_ppsLock) ({ \
-	PVRSRV_ERROR e = PVRSRV_ERROR_OUT_OF_MEMORY; \
-	*(_ppsLock) = OSAllocMem(sizeof(spinlock_t)); \
-	if (*(_ppsLock)) {spin_lock_init(*(_ppsLock)); e = PVRSRV_OK;} \
-	e;})
-#define OSSpinLockDestroy(_psLock) ({OSFreeMem(_psLock);})
-
-#define OSSpinLockAcquire(_pLock, _pFlags) {unsigned long *p = (unsigned long *)_pFlags; spin_lock_irqsave(_pLock, *p);}
-#define OSSpinLockRelease(_pLock, _flags)  {spin_unlock_irqrestore(_pLock, _flags);}
-
-#elif defined(LINUX) || defined(__QNXNTO__) || defined (INTEGRITY_OS)
+#elif defined(LINUX) || defined(__QNXNTO__) || defined(INTEGRITY_OS)
 /* User-mode unit tests use these definitions on Linux */
 
 PVRSRV_ERROR OSWRLockCreate(POSWR_LOCK *ppsLock);
@@ -1501,14 +1385,6 @@ void OSWRLockAcquireRead(POSWR_LOCK psLock);
 void OSWRLockReleaseRead(POSWR_LOCK psLock);
 void OSWRLockAcquireWrite(POSWR_LOCK psLock);
 void OSWRLockReleaseWrite(POSWR_LOCK psLock);
-
-/* For now, spin-locks are required on Linux only, so other platforms fake
- * spinlocks with normal mutex locks */
-#define POS_SPINLOCK POS_LOCK
-#define OSSpinLockCreate(ppLock) OSLockCreate(ppLock, LOCK_TYPE_PASSIVE)
-#define OSSpinLockDestroy(pLock) OSLockDestroy(pLock)
-#define OSSpinLockAcquire(pLock, pFlags) {PVR_UNREFERENCED_PARAMETER(pFlags); OSLockAcquire(pLock);}
-#define OSSpinLockRelease(pLock, flags) {PVR_UNREFERENCED_PARAMETER(flags); OSLockRelease(pLock);}
 
 #else
 
@@ -1626,137 +1502,6 @@ IMG_UINT32 OSDivide64(IMG_UINT64 ui64Divident, IMG_UINT32 ui32Divisor, IMG_UINT3
 */ /**************************************************************************/
 void OSDumpStack(void);
 
-#if defined(PVRSRV_USE_BRIDGE_LOCK) || defined(DOXYGEN)
-/*************************************************************************/ /*!
-@Function       OSAcquireBridgeLock
-@Description    Acquire the global bridge lock.
-                This prevents another bridge call from being actioned while
-                we are still servicing the current bridge call.
-                NB. This function must not return until the lock is acquired
-                (meaning the implementation should not timeout or return with
-                an error, as the caller will assume they have the lock).
-                This function has an OS-specific implementation rather than
-                an abstracted implementation for efficiency reasons, as it
-                is called frequently.
-@Return         None
-*/ /**************************************************************************/
-void OSAcquireBridgeLock(void);
-/*************************************************************************/ /*!
-@Function       OSReleaseBridgeLock
-@Description    Release the global bridge lock.
-                This function has an OS-specific implementation rather than
-                an abstracted implementation for efficiency reasons, as it
-                is called frequently.
-@Return         None
-*/ /**************************************************************************/
-void OSReleaseBridgeLock(void);
-#endif
-
-/*
- *  Functions for providing support for PID statistics.
- */
-typedef void (OS_STATS_PRINTF_FUNC)(void *pvFilePtr, const IMG_CHAR *pszFormat, ...);
-
-typedef void (OS_STATS_PRINT_FUNC)(void *pvFilePtr,
-								   void *pvStatPtr,
-								   OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-
-typedef IMG_UINT32 (OS_INC_STATS_MEM_REFCOUNT_FUNC)(void *pvStatPtr);
-typedef IMG_UINT32 (OS_DEC_STATS_MEM_REFCOUNT_FUNC)(void *pvStatPtr);
-
-/*************************************************************************/ /*!
-@Function       OSCreateStatisticEntry
-@Description    Create a statistic entry in the specified folder.
-                Where operating systems do not support a debugfs,
-                file system this function may be implemented as a stub.
-@Input          pszName        String containing the name for the entry.
-@Input          pvFolder       Reference from OSCreateStatisticFolder() of the
-                               folder to create the entry in, or NULL for the
-                               root.
-@Input          pfnStatsPrint  Pointer to function that can be used to print the
-                               values of all the statistics.
-@Input          pfnIncMemRefCt Pointer to function that can be used to take a
-                               reference on the memory backing the statistic
-                               entry.
-@Input          pfnDecMemRefCt Pointer to function that can be used to drop a
-                               reference on the memory backing the statistic
-                               entry.
-@Input          pvData         OS specific reference that can be used by
-                               pfnGetElement.
-@Return	        Pointer void reference to the entry created, which can be
-                passed to OSRemoveStatisticEntry() to remove the entry.
-*/ /**************************************************************************/
-void *OSCreateStatisticEntry(IMG_CHAR* pszName, void *pvFolder,
-							 OS_STATS_PRINT_FUNC* pfnStatsPrint,
-							 OS_INC_STATS_MEM_REFCOUNT_FUNC* pfnIncMemRefCt,
-							 OS_DEC_STATS_MEM_REFCOUNT_FUNC* pfnDecMemRefCt,
-							 void *pvData);
-
-/*************************************************************************/ /*!
-@Function       OSRemoveStatisticEntry
-@Description    Removes a statistic entry.
-                Where operating systems do not support a debugfs,
-                file system this function may be implemented as a stub.
-@Input          pvEntry  Pointer void reference to the entry created by
-                         OSCreateStatisticEntry().
-*/ /**************************************************************************/
-void OSRemoveStatisticEntry(void *pvEntry);
-
-#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-/*************************************************************************/ /*!
-@Function       OSCreateRawStatisticEntry
-@Description    Create a raw statistic entry in the specified folder.
-                Where operating systems do not support a debugfs
-                file system this function may be implemented as a stub.
-@Input          pszFileName    String containing the name for the entry.
-@Input          pvParentDir    Reference from OSCreateStatisticFolder() of the
-                               folder to create the entry in, or NULL for the
-                               root.
-@Input          pfnStatsPrint  Pointer to function that can be used to print the
-                               values of all the statistics.
-@Return	        Pointer void reference to the entry created, which can be
-                passed to OSRemoveRawStatisticEntry() to remove the entry.
-*/ /**************************************************************************/
-void *OSCreateRawStatisticEntry(const IMG_CHAR *pszFileName, void *pvParentDir,
-                                OS_STATS_PRINT_FUNC *pfStatsPrint);
-
-/*************************************************************************/ /*!
-@Function       OSRemoveRawStatisticEntry
-@Description    Removes a raw statistic entry.
-                Where operating systems do not support a debugfs
-                file system this function may be implemented as a stub.
-@Input          pvEntry  Pointer void reference to the entry created by
-                         OSCreateRawStatisticEntry().
-*/ /**************************************************************************/
-void OSRemoveRawStatisticEntry(void *pvEntry);
-#endif
-
-/*************************************************************************/ /*!
-@Function       OSCreateStatisticFolder
-@Description    Create a statistic folder to hold statistic entries.
-                Where operating systems do not support a debugfs,
-                file system this function may be implemented as a stub.
-@Input          pszName   String containing the name for the folder.
-@Input          pvFolder  Reference from OSCreateStatisticFolder() of the folder
-                          to create the folder in, or NULL for the root.
-@Return         Pointer void reference to the folder created, which can be
-                passed to OSRemoveStatisticFolder() to remove the folder.
-*/ /**************************************************************************/
-void *OSCreateStatisticFolder(IMG_CHAR *pszName, void *pvFolder);
-
-/*************************************************************************/ /*!
-@Function       OSRemoveStatisticFolder
-@Description    Removes a statistic folder.
-                Where operating systems do not support a debugfs,
-                file system this function may be implemented as a stub.
-@Input          ppvFolder  Reference from OSCreateStatisticFolder() of the
-                           folder that should be removed.
-                           This needs to be double pointer because it has to
-                           be NULLed right after memory is freed to avoid
-                           possible races and use-after-free situations.
-*/ /**************************************************************************/
-void OSRemoveStatisticFolder(void **ppvFolder);
-
 /*************************************************************************/ /*!
 @Function       OSUserModeAccessToPerfCountersEn
 @Description    Permit User-mode access to CPU performance counter
@@ -1783,11 +1528,6 @@ void OSUserModeAccessToPerfCountersEn(void);
 */ /**************************************************************************/
 PVRSRV_ERROR OSDebugSignalPID(IMG_UINT32 ui32PID);
 
-int * OSGetBridgeLockOwnerID(void);
-
-/* MTK internal cahce flush */
-extern void __inner_flush_dcache_all(void);
-
 #if defined(LINUX) && defined(__KERNEL__) && !defined(DOXYGEN)
 #define OSWarnOn(a) WARN_ON(a)
 #else
@@ -1801,35 +1541,54 @@ extern void __inner_flush_dcache_all(void);
 @Input          a    Expression to evaluate, if true trigger Warn signal
 @Return         None
 */ /**************************************************************************/
-#define OSWarnOn(a) do { if ((a)) { OSDumpStack(); } } while(0)
+#define OSWarnOn(a) do { if ((a)) { OSDumpStack(); } } while (0)
 #endif
 
-#if defined(CONFIG_L4)
-#include <asm/api-l4env/api.h>
-#include <asm/io.h>
-
-#if defined(page_to_phys)
-#undef page_to_phys
-#define page_to_phys(x) l4x_virt_to_phys(x)
-#else
-#error "Unable to override page_to_phys() implementation"
-#endif
-#endif
+/*************************************************************************/ /*!
+@Function       OSIsKernelThread
+@Description    This API determines if the current running thread is a kernel
+                thread (i.e. one not associated with any userland process,
+                typically an MISR handler.)
+@Return         IMG_TRUE if it is a kernel thread, otherwise IMG_FALSE.
+*/ /**************************************************************************/
+IMG_BOOL OSIsKernelThread(void);
 
 /*************************************************************************/ /*!
 @Function       OSThreadDumpInfo
 @Description    Traverse the thread list and call each of the stored
                 callbacks to dump the info in debug_dump.
-                Where operating systems do not support a debugfs,
-                file system this function may be implemented as a stub.
+@Input          pfnDumpDebugPrintf  The 'printf' function to be called to
+                                    display the debug info
+@Input          pvDumpDebugFile     Optional file identifier to be passed to
+                                    the 'printf' function if required
 */ /**************************************************************************/
-void OSThreadDumpInfo(IMG_HANDLE hDbgReqestHandle,
-                      DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
+void OSThreadDumpInfo(DUMPDEBUG_PRINTF_FUNC* pfnDumpDebugPrintf,
                       void *pvDumpDebugFile);
+
+/*************************************************************************/ /*!
+@Function       OSDumpVersionInfo
+@Description    Store OS version information in debug dump.
+@Input          pfnDumpDebugPrintf  The 'printf' function to be called to
+                                    display the debug info
+@Input          pvDumpDebugFile     Optional file identifier to be passed to
+                                    the 'printf' function if required
+*/ /**************************************************************************/
+void OSDumpVersionInfo(DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
+                       void *pvDumpDebugFile);
+
+/*************************************************************************/ /*!
+@Function       OSIsWriteCombineUnalignedSafe
+@Description    Determine if unaligned accesses to write-combine memory are
+                safe to perform, i.e. whether we are safe from a CPU fault
+                occurring. This test is specifically aimed at ARM64 platforms
+                which cannot provide this guarantee if the memory is 'device'
+                memory rather than 'normal' under the ARM memory architecture.
+@Return         IMG_TRUE if safe, IMG_FALSE otherwise.
+*/ /**************************************************************************/
+IMG_BOOL OSIsWriteCombineUnalignedSafe(void);
 
 #endif /* __OSFUNC_H__ */
 
 /******************************************************************************
  End of file (osfunc.h)
 ******************************************************************************/
-

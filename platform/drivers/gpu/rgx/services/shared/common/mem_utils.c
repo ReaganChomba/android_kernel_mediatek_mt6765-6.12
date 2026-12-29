@@ -41,36 +41,70 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 
+#include "osfunc_common.h"
+#include "img_defs.h"
+
 /* This workaround is only *required* on ARM64. Avoid building or including
  * it by default on other architectures, unless the 'safe memcpy' test flag
  * is enabled. (The code should work on other architectures.)
  */
 
-#if defined(__arm64__) || defined(__aarch64__) || defined (PVRSRV_DEVMEM_TEST_SAFE_MEMSETCPY)
+
 
 /* NOTE: This C file is compiled with -ffreestanding to avoid pattern matching
  *       by the compiler to stdlib functions, and it must only use the below
  *       headers. Do not include any IMG or services headers in this file.
  */
-#include <linux/types.h>	/* X652 6.12: size_t (no <stddef.h> for kernel code) */
+#if defined(__KERNEL__) && defined(LINUX)
+#include <linux/stddef.h>
+#else
+#include <stddef.h>
+#endif
 
-/* Prototypes to suppress warnings in -ffreestanding mode */
-void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize);
-void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize);
+/* The attribute "vector_size" will generate floating point instructions
+ * and use FPU registers. In kernel OS, the FPU registers might be corrupted
+ * when CPU is doing context switch because FPU registers are not expected to
+ * be stored.
+ * GCC enables compiler option, -mgeneral-regs-only, by default.
+ * This option restricts the generated code to use general registers only
+ * so that we don't have issues on that.
+ */
+#if defined(__KERNEL__) && defined(__clang__)
+
+#define DEVICE_MEMSETCPY_NON_VECTOR_KM
+#if !defined(BITS_PER_BYTE)
+#define BITS_PER_BYTE (8)
+#endif /* BITS_PER_BYTE */
+
+/* Loading or storing 16 or 32 bytes is only supported on 64-bit machines. */
+#if DEVICE_MEMSETCPY_ALIGN_IN_BYTES > 8
+typedef __uint128_t uint128_t;
+
+typedef struct
+{
+	uint128_t ui128DataFields[2];
+}
+uint256_t;
+#endif
+
+#endif
 
 /* This file is only intended to be used on platforms which use GCC or Clang,
  * due to its requirement on __attribute__((vector_size(n))), typeof() and
  * __SIZEOF__ macros.
  */
+
 #if defined(__GNUC__)
 
+#ifndef MIN
 #define MIN(a, b) \
  ({__typeof(a) _a = (a); __typeof(b) _b = (b); _a > _b ? _b : _a;})
+#endif
 
 #if !defined(DEVICE_MEMSETCPY_ALIGN_IN_BYTES)
 #define DEVICE_MEMSETCPY_ALIGN_IN_BYTES __SIZEOF_LONG__
 #endif
-#if DEVICE_MEMSETCPY_ALIGN_IN_BYTES % 2 != 0
+#if (DEVICE_MEMSETCPY_ALIGN_IN_BYTES & (DEVICE_MEMSETCPY_ALIGN_IN_BYTES - 1)) != 0
 #error "DEVICE_MEMSETCPY_ALIGN_IN_BYTES must be a power of 2"
 #endif
 #if DEVICE_MEMSETCPY_ALIGN_IN_BYTES < 4
@@ -81,13 +115,23 @@ void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize);
 #error No support for architectures where void* and long are sized differently
 #endif
 
-#if   __SIZEOF_LONG__ >  DEVICE_MEMSETCPY_ALIGN_IN_BYTES
+#if   __SIZEOF_LONG__ > DEVICE_MEMSETCPY_ALIGN_IN_BYTES
 /* Meaningless, and harder to do correctly */
 # error Cannot handle DEVICE_MEMSETCPY_ALIGN_IN_BYTES < sizeof(long)
 typedef unsigned long block_t;
 #elif __SIZEOF_LONG__ <= DEVICE_MEMSETCPY_ALIGN_IN_BYTES
+# if defined(DEVICE_MEMSETCPY_NON_VECTOR_KM)
+#  if DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 8
+    typedef uint64_t block_t;
+#  elif DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 16
+    typedef uint128_t block_t;
+#  elif DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 32
+    typedef uint256_t block_t;
+#  endif
+# else
 typedef unsigned int block_t
 	__attribute__((vector_size(DEVICE_MEMSETCPY_ALIGN_IN_BYTES)));
+# endif
 # if defined(__arm64__) || defined(__aarch64__)
 #  if   DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 8
 #   define DEVICE_MEMSETCPY_ARM64
@@ -119,8 +163,18 @@ typedef unsigned int block_t
 #    define LDP "ldp"
 #    define STP "stp"
 #   endif
+#   if defined(DEVICE_MEMSETCPY_NON_VECTOR_KM)
+#    if DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 8
+typedef uint32_t block_half_t;
+#    elif DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 16
+typedef uint64_t block_half_t;
+#    elif DEVICE_MEMSETCPY_ALIGN_IN_BYTES == 32
+typedef uint128_t block_half_t;
+#    endif
+#   else
  typedef unsigned int block_half_t
 	__attribute__((vector_size(DEVICE_MEMSETCPY_ALIGN_IN_BYTES / 2)));
+#   endif
 #  endif
 # endif
 #endif
@@ -167,8 +221,8 @@ void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize)
 			 */
 			if (uSize >= sizeof(int))
 			{
-				volatile int *piSrc = (int *)pcSrc;
-				volatile int *piDst = (int *)pcDst;
+				volatile int *piSrc = (int *)((void *)pcSrc);
+				volatile int *piDst = (int *)((void *)pcDst);
 
 				while (uSize >= sizeof(int))
 				{
@@ -176,18 +230,20 @@ void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize)
 					uSize -= sizeof(int);
 				}
 
-				pcSrc = (char *)piSrc;
-				pcDst = (char *)piDst;
+				pcSrc = (char *)((void *)piSrc);
+				pcDst = (char *)((void *)piDst);
 			}
 		}
 	}
 
 	if (bBlockCopy && uSize >= sizeof(block_t))
 	{
-		volatile block_t *pSrc = (block_t *)pcSrc;
-		volatile block_t *pDst = (block_t *)pcDst;
+		volatile block_t *pSrc = (block_t *)((void *)pcSrc);
+		volatile block_t *pDst = (block_t *)((void *)pcDst);
 
+#if defined(DEVICE_MEMSETCPY_ARM64)
 		NSHLD();
+#endif
 
 		while (uSize >= sizeof(block_t))
 		{
@@ -205,10 +261,12 @@ void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize)
 			uSize -= sizeof(block_t);
 		}
 
+#if defined(DEVICE_MEMSETCPY_ARM64)
 		NSHST();
+#endif
 
-		pcSrc = (char *)pSrc;
-		pcDst = (char *)pDst;
+		pcSrc = (char *)((void *)pSrc);
+		pcDst = (char *)((void *)pDst);
 	}
 
 	while (uSize)
@@ -222,7 +280,6 @@ __attribute__((visibility("hidden")))
 void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize)
 {
 	volatile char *pcDst = pvDst;
-  #if defined(CLANG_WORKAROUND)
 	size_t uPreambleBytes;
 
 	size_t uDstUnaligned = (size_t)pcDst % sizeof(block_t);
@@ -240,21 +297,37 @@ void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize)
 
 	if (uSize >= sizeof(block_t))
 	{
-		volatile block_t *pDst = (block_t *)pcDst;
+		volatile block_t *pDst = (block_t *)((void *)pcDst);
+		size_t i, uBlockSize;
 #if defined(DEVICE_MEMSETCPY_ARM64)
-		block_half_t bValue = {0};
+		typedef block_half_t BLK_t;
 #else
-		block_t bValue= {0};
-# endif
-		size_t i;
+		typedef block_t BLK_t;
+#endif /* defined(DEVICE_MEMSETCPY_ARM64) */
 
-		for (i = 0; i < sizeof(bValue) / sizeof(unsigned int); i++)
+#if defined(DEVICE_MEMSETCPY_NON_VECTOR_KM)
+		BLK_t bValue = 0;
+
+		uBlockSize = sizeof(BLK_t) / sizeof(ui8Value);
+
+		for (i = 0; i < uBlockSize; i++)
+		{
+			bValue |= (BLK_t)ui8Value << ((uBlockSize - i - 1) * BITS_PER_BYTE);
+		}
+#else
+		BLK_t bValue = {0};
+
+		uBlockSize = sizeof(bValue) / sizeof(unsigned int);
+		for (i = 0; i < uBlockSize; i++)
 			bValue[i] = ui8Value << 24U |
 			            ui8Value << 16U |
 			            ui8Value <<  8U |
 			            ui8Value;
+#endif /* defined(DEVICE_MEMSETCPY_NON_VECTOR_KM) */
 
+#if defined(DEVICE_MEMSETCPY_ARM64)
 		NSHLD();
+#endif
 
 		while (uSize >= sizeof(block_t))
 		{
@@ -270,11 +343,13 @@ void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize)
 			uSize -= sizeof(block_t);
 		}
 
+#if defined(DEVICE_MEMSETCPY_ARM64)
 		NSHST();
-
-		pcDst = (char *)pDst;
-	}
 #endif
+
+		pcDst = (char *)((void *)pDst);
+	}
+
 	while (uSize)
 	{
 		*pcDst++ = ui8Value;
@@ -282,11 +357,11 @@ void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize)
 	}
 }
 
-#else /* !defined(__GNUC__) */
+#endif /* defined(__GNUC__) */
 
 /* Potentially very slow (but safe) fallbacks for non-GNU C compilers */
-
-void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize)
+IMG_INTERNAL
+void DeviceMemCopyBytes(void *pvDst, const void *pvSrc, size_t uSize)
 {
 	volatile const char *pcSrc = pvSrc;
 	volatile char *pcDst = pvDst;
@@ -298,7 +373,8 @@ void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize)
 	}
 }
 
-void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize)
+IMG_INTERNAL
+void DeviceMemSetBytes(void *pvDst, unsigned char ui8Value, size_t uSize)
 {
 	volatile char *pcDst = pvDst;
 
@@ -309,6 +385,65 @@ void DeviceMemSet(void *pvDst, unsigned char ui8Value, size_t uSize)
 	}
 }
 
-#endif /* !defined(__GNUC__) */
+#if !defined(__QNXNTO__) /* Ignore Neutrino as it uses strlcpy */
 
-#endif /* defined(__arm64__) || defined(__aarch64__) || defined (PVRSRV_DEVMEM_TEST_SAFE_MEMSETCPY) */
+#if defined(__KERNEL__) && defined(LINUX)
+/*
+ * In case of Linux kernel-mode in a debug build, choose the variant
+ * of StringLCopy that uses strlcpy and logs truncation via a stack dump.
+ * For Linux kernel-mode in a release build, strlcpy alone is used.
+ */
+#if defined(DEBUG)
+IMG_INTERNAL
+size_t StringLCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uDataSize)
+{
+	/*
+	 * Let strlcpy handle any truncation cases correctly.
+	 * We will definitely get a NUL-terminated string set in pszDest
+	 */
+	size_t  uSrcSize = strlcpy(pszDest, pszSrc, uDataSize);
+
+#if defined(PVR_DEBUG_STRLCPY)
+	/* Handle truncation by dumping calling stack if debug allows */
+	if (uSrcSize >= uDataSize)
+	{
+		PVR_DPF((PVR_DBG_WARNING,
+			"%s: String truncated Src = '<%s>' %ld bytes, Dest = '%s'",
+			__func__, pszSrc, (long)uDataSize, pszDest));
+		OSDumpStack();
+	}
+#endif /* defined(PVR_DEBUG_STRLCPY) && defined(DEBUG) */
+
+	return uSrcSize;
+}
+#endif /* defined(DEBUG) */
+
+#else /* defined(__KERNEL__) && defined(LINUX) */
+/*
+ * For every other platform, make use of the strnlen and strncpy
+ * implementation of StringLCopy.
+ * NOTE: It is crucial to avoid memcpy as this has a hidden side-effect of
+ * dragging in whatever the build-environment flavour of GLIBC is which can
+ * cause unexpected failures for host-side command execution.
+ */
+IMG_INTERNAL
+size_t StringLCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uDataSize)
+{
+	size_t uSrcSize = strnlen(pszSrc, uDataSize);
+
+	(void)strncpy(pszDest, pszSrc, uSrcSize);
+	if (uSrcSize == uDataSize)
+	{
+		pszDest[uSrcSize-1] = '\0';
+	}
+	else
+	{
+		pszDest[uSrcSize] = '\0';
+	}
+
+	return uSrcSize;
+}
+
+#endif /* defined(__KERNEL__) && defined(LINUX) */
+
+#endif /* !defined(__QNXNTO__) */

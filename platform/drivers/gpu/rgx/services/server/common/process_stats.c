@@ -57,18 +57,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "proc_stats.h"
 #include "htbuffer.h"
 #include "pvr_ricommon.h"
+#include "di_server.h"
 
- /* Enabled OS Statistics entries:  DEBUGFS on Linux, undefined for other OSs */
+/* Enabled OS Statistics entries: DEBUGFS on Linux, undefined for other OSs */
 #if defined(LINUX) && ( \
 	defined(PVRSRV_ENABLE_PERPID_STATS) || \
 	defined(PVRSRV_ENABLE_CACHEOP_STATS) || \
 	defined(PVRSRV_ENABLE_MEMORY_STATS) || \
-	defined(PVR_RI_DEBUG) )
+	defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) )
 #define ENABLE_DEBUGFS_PIDS
 #endif
 
 /*
- *  Maximum history of process statistics that will be kept.
+ * Maximum history of process statistics that will be kept.
  */
 #define MAX_DEAD_LIST_PROCESSES  (10)
 
@@ -76,113 +77,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Definition of all the strings used to format process based statistics.
  */
 
+#if defined(PVRSRV_ENABLE_PERPID_STATS)
 /* Array of Process stat type defined using the X-Macro */
 #define X(stat_type, stat_str) stat_str,
 const IMG_CHAR *const pszProcessStatType[PVRSRV_PROCESS_STAT_TYPE_COUNT] = { PVRSRV_PROCESS_STAT_KEY };
 #undef X
+#endif
 
 /* Array of Driver stat type defined using the X-Macro */
 #define X(stat_type, stat_str) stat_str,
 const IMG_CHAR *const pszDriverStatType[PVRSRV_DRIVER_STAT_TYPE_COUNT] = { PVRSRV_DRIVER_STAT_KEY };
 #undef X
 
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-static const IMG_CHAR *const pszProcessStatFmt[] = {
-	"Connections                       %10d\n", /* PVRSRV_STAT_TYPE_CONNECTIONS */
-	"ConnectionsMax                    %10d\n", /* PVRSRV_STAT_TYPE_MAXCONNECTIONS */
-
-	"RenderContextOutOfMemoryEvents    %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_OOMS */
-	"RenderContextPartialRenders       %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_PRS */
-	"RenderContextGrows                %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_GROWS */
-	"RenderContextPushGrows            %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_PUSH_GROWS */
-	"RenderContextTAStores             %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_TA_STORES */
-	"RenderContext3DStores             %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_3D_STORES */
-	"RenderContextSHStores             %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_SH_STORES */
-	"RenderContextCDMStores            %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_RC_CDM_STORES */
-	"ZSBufferRequestsByApp             %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_ZSBUFFER_REQS_BY_APP */
-	"ZSBufferRequestsByFirmware        %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_ZSBUFFER_REQS_BY_FW */
-	"FreeListGrowRequestsByApp         %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_FREELIST_GROW_REQS_BY_APP */
-	"FreeListGrowRequestsByFirmware    %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_FREELIST_GROW_REQS_BY_FW */
-	"FreeListInitialPages              %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_FREELIST_PAGES_INIT */
-	"FreeListMaxPages                  %10d\n", /* PVRSRV_PROCESS_STAT_TYPE_FREELIST_MAX_PAGES */
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
-	"MemoryUsageKMalloc                %10d %8dK\n", /* PVRSRV_STAT_TYPE_KMALLOC */
-	"MemoryUsageKMallocMax             %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_KMALLOC */
-	"MemoryUsageVMalloc                %10d %8dK\n", /* PVRSRV_STAT_TYPE_VMALLOC */
-	"MemoryUsageVMallocMax             %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_VMALLOC */
-#else
-	"","","","",                                /* Empty strings if these stats are not logged */
-#endif
-	"MemoryUsageAllocPTMemoryUMA       %10d %8dK\n", /* PVRSRV_STAT_TYPE_ALLOC_PAGES_PT_UMA */
-	"MemoryUsageAllocPTMemoryUMAMax    %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_ALLOC_PAGES_PT_UMA */
-	"MemoryUsageVMapPTUMA              %10d %8dK\n", /* PVRSRV_STAT_TYPE_VMAP_PT_UMA */
-	"MemoryUsageVMapPTUMAMax           %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_VMAP_PT_UMA */
-	"MemoryUsageAllocPTMemoryLMA       %10d %8dK\n", /* PVRSRV_STAT_TYPE_ALLOC_PAGES_PT_LMA */
-	"MemoryUsageAllocPTMemoryLMAMax    %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_ALLOC_PAGES_PT_LMA */
-	"MemoryUsageIORemapPTLMA           %10d %8dK\n", /* PVRSRV_STAT_TYPE_IOREMAP_PT_LMA */
-	"MemoryUsageIORemapPTLMAMax        %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_IOREMAP_PT_LMA */
-	"MemoryUsageAllocGPUMemLMA         %10d %8dK\n", /* PVRSRV_STAT_TYPE_ALLOC_LMA_PAGES */
-	"MemoryUsageAllocGPUMemLMAMax      %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_ALLOC_LMA_PAGES */
-	"MemoryUsageAllocGPUMemUMA         %10d %8dK\n", /* PVRSRV_STAT_TYPE_ALLOC_UMA_PAGES */
-	"MemoryUsageAllocGPUMemUMAMax      %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_ALLOC_UMA_PAGES */
-	"MemoryUsageMappedGPUMemUMA/LMA    %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAP_UMA_LMA_PAGES */
-	"MemoryUsageMappedGPUMemUMA/LMAMax %10d %8dK\n", /* PVRSRV_STAT_TYPE_MAX_MAP_UMA_LMA_PAGES */
-	"MemoryUsageTotal                  %10d %8dK\n", /* PVRSRV_PROCESS_STAT_TYPE_TOTAL */
-	"MemoryUsageTotalMax               %10d %8dK\n", /* PVRSRV_PROCESS_STAT_TYPE_TOTAL_MAX */
-};
-
-static_assert(ARRAY_SIZE(pszProcessStatFmt) == PVRSRV_PROCESS_STAT_TYPE_COUNT,
-			  "Fix number of entries in pszProcessStatFmt array : %d");
-#endif
-
 /* structure used in hash table to track statistic entries */
-typedef struct{
+typedef struct {
 	size_t	   uiSizeInBytes;
 	IMG_PID	   uiPid;
-}_PVR_STATS_TRACKING_HASH_ENTRY;
+} _PVR_STATS_TRACKING_HASH_ENTRY;
 
 /* Function used internally to decrement tracked per-process statistic entries */
 static void _StatsDecrMemTrackedStat(_PVR_STATS_TRACKING_HASH_ENTRY *psTrackingHashEntry,
-                                    PVRSRV_MEM_ALLOC_TYPE eAllocType);
-
-/*
- *  Functions for printing the information stored...
- */
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-void  ProcessStatsPrintElements(void *pvFile,
-								void *pvStatPtr,
-								OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-#endif
+                                     PVRSRV_MEM_ALLOC_TYPE eAllocType);
 
 #if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-void RawProcessStatsPrintElements(void *pvFile,
-                                  void *pvStatPtr,
-                                  OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
+int RawProcessStatsPrintElements(OSDI_IMPL_ENTRY *psEntry, void *pvData);
 #endif
-
-void  MemStatsPrintElements(void *pvFile,
-							void *pvStatPtr,
-							OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-
-void  RIMemStatsPrintElements(void *pvFile,
-							  void *pvStatPtr,
-							  OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-
-void  PowerStatsPrintElements(void *pvFile,
-							  void *pvStatPtr,
-							  OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-
-void  GlobalStatsPrintElements(void *pvFile,
-							   void *pvStatPtr,
-							   OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-
-void  CacheOpStatsPrintElements(void *pvFile,
-							  void *pvStatPtr,
-							  OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf);
-
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-static void StripBadChars( IMG_CHAR *psStr);
-#endif
+int PowerStatsPrintElements(OSDI_IMPL_ENTRY *psEntry, void *pvData);
+int GlobalStatsPrintElements(OSDI_IMPL_ENTRY *psEntry, void *pvData);
 
 /* Note: all of the accesses to the global stats should be protected
  * by the gsGlobalStats.hGlobalStatsLock lock. This means all of the
@@ -191,18 +112,18 @@ static void StripBadChars( IMG_CHAR *psStr);
 /* Macro for fetching stat values */
 #define GET_GLOBAL_STAT_VALUE(idx) gsGlobalStats.ui32StatValue[idx]
 /*
- *  Macros for updating stat values.
+ * Macros for updating stat values.
  */
-#define UPDATE_MAX_VALUE(a,b)					do { if ((b) > (a)) {(a) = (b);} } while(0)
-#define INCREASE_STAT_VALUE(ptr,var,val)		do { (ptr)->i32StatValue[(var)] += (val); if ((ptr)->i32StatValue[(var)] > (ptr)->i32StatValue[(var##_MAX)]) {(ptr)->i32StatValue[(var##_MAX)] = (ptr)->i32StatValue[(var)];} } while(0)
-#define INCREASE_GLOBAL_STAT_VALUE(var,idx,val)		do { (var).ui32StatValue[(idx)] += (val); if ((var).ui32StatValue[(idx)] > (var).ui32StatValue[(idx##_MAX)]) {(var).ui32StatValue[(idx##_MAX)] = (var).ui32StatValue[(idx)];} } while(0)
+#define UPDATE_MAX_VALUE(a,b)					do { if ((b) > (a)) {(a) = (b);} } while (0)
+#define INCREASE_STAT_VALUE(ptr,var,val)		do { (ptr)->i32StatValue[(var)] += (val); if ((ptr)->i32StatValue[(var)] > (ptr)->i32StatValue[(var##_MAX)]) {(ptr)->i32StatValue[(var##_MAX)] = (ptr)->i32StatValue[(var)];} } while (0)
+#define INCREASE_GLOBAL_STAT_VALUE(var,idx,val)		do { (var).ui32StatValue[(idx)] += (val); if ((var).ui32StatValue[(idx)] > (var).ui32StatValue[(idx##_MAX)]) {(var).ui32StatValue[(idx##_MAX)] = (var).ui32StatValue[(idx)];} } while (0)
 #if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
 /* Allow stats to go negative */
-#define DECREASE_STAT_VALUE(ptr,var,val)		do { (ptr)->i32StatValue[(var)] -= (val); } while(0)
-#define DECREASE_GLOBAL_STAT_VALUE(var,idx,val)		do { (var).ui32StatValue[(idx)] -= (val); } while(0)
+#define DECREASE_STAT_VALUE(ptr,var,val)		do { (ptr)->i32StatValue[(var)] -= (val); } while (0)
+#define DECREASE_GLOBAL_STAT_VALUE(var,idx,val)		do { (var).ui32StatValue[(idx)] -= (val); } while (0)
 #else
-#define DECREASE_STAT_VALUE(ptr,var,val)		do { if ((ptr)->i32StatValue[(var)] >= (val)) { (ptr)->i32StatValue[(var)] -= (val); } else { (ptr)->i32StatValue[(var)] = 0; } } while(0)
-#define DECREASE_GLOBAL_STAT_VALUE(var,idx,val)		do { if ((var).ui32StatValue[(idx)] >= (val)) { (var).ui32StatValue[(idx)] -= (val); } else { (var).ui32StatValue[(idx)] = 0; } } while(0)
+#define DECREASE_STAT_VALUE(ptr,var,val)		do { if ((ptr)->i32StatValue[(var)] >= (val)) { (ptr)->i32StatValue[(var)] -= (val); } else { (ptr)->i32StatValue[(var)] = 0; } } while (0)
+#define DECREASE_GLOBAL_STAT_VALUE(var,idx,val)		do { if ((var).ui32StatValue[(idx)] >= (val)) { (var).ui32StatValue[(idx)] -= (val); } else { (var).ui32StatValue[(idx)] = 0; } } while (0)
 #endif
 #define MAX_CACHEOP_STAT 16
 #define INCREMENT_CACHEOP_STAT_IDX_WRAP(x) ((x+1) >= MAX_CACHEOP_STAT ? 0 : (x+1))
@@ -211,128 +132,216 @@ static void StripBadChars( IMG_CHAR *psStr);
 /*
  * Structures for holding statistics...
  */
-typedef enum
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
+typedef struct _PVRSRV_MEM_ALLOC_REC_
 {
-	PVRSRV_STAT_STRUCTURE_PROCESS = 1,
-	PVRSRV_STAT_STRUCTURE_RENDER_CONTEXT = 2,
-	PVRSRV_STAT_STRUCTURE_MEMORY = 3,
-	PVRSRV_STAT_STRUCTURE_RIMEMORY = 4,
-	PVRSRV_STAT_STRUCTURE_CACHEOP = 5
-} PVRSRV_STAT_STRUCTURE_TYPE;
-
-#define MAX_PROC_NAME_LENGTH   (32)
+	PVRSRV_MEM_ALLOC_TYPE           eAllocType;
+	IMG_UINT64                      ui64Key;
+	void*                           pvCpuVAddr;
+	IMG_CPU_PHYADDR	                sCpuPAddr;
+	size_t                          uiBytes;
+	void*                           pvPrivateData;
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS_ON)
+	void*                           pvAllocdFromFile;
+	IMG_UINT32                      ui32AllocdFromLine;
+#endif
+	IMG_PID	                        pid;
+	struct _PVRSRV_MEM_ALLOC_REC_*  psNext;
+	struct _PVRSRV_MEM_ALLOC_REC_** ppsThis;
+} PVRSRV_MEM_ALLOC_REC;
+#endif
 
 typedef struct _PVRSRV_PROCESS_STATS_ {
-	/* Structure type (must be first!) */
-	PVRSRV_STAT_STRUCTURE_TYPE			eStructureType;
 
 	/* Linked list pointers */
-	struct _PVRSRV_PROCESS_STATS_*		psNext;
-	struct _PVRSRV_PROCESS_STATS_*		psPrev;
+	struct _PVRSRV_PROCESS_STATS_* psNext;
+	struct _PVRSRV_PROCESS_STATS_* psPrev;
 
 	/* Create per process lock that need to be held
 	 * to edit of its members */
-	POS_LOCK							hLock;
+	POS_LOCK                       hLock;
 
 	/* OS level process ID */
-	IMG_PID								pid;
-	IMG_UINT32							ui32RefCount;
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	ATOMIC_T							iMemRefCount;
-#else
-	IMG_UINT32							ui32MemRefCount;
-#endif
-
-	/* Folder name used to store the statistic */
-	IMG_CHAR							szFolderName[MAX_PROC_NAME_LENGTH];
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-	/* OS specific data */
-	void								*pvOSPidFolderData;
-
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-	void								*pvOSPidEntryData;
-#endif
-#endif
+	IMG_PID	                       pid;
+	IMG_UINT32                     ui32RefCount;
 
 	/* Stats... */
-	IMG_INT32							i32StatValue[PVRSRV_PROCESS_STAT_TYPE_COUNT];
-	IMG_UINT32							ui32StatAllocFlags;
+	IMG_INT32                      i32StatValue[PVRSRV_PROCESS_STAT_TYPE_COUNT];
+	IMG_UINT32                     ui32StatAllocFlags;
 
 #if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-	struct _CACHEOP_STRUCT_  {
-		PVRSRV_CACHE_OP uiCacheOp;
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
-		IMG_DEV_VIRTADDR sDevVAddr;
-		IMG_DEV_PHYADDR sDevPAddr;
-		RGXFWIF_DM eFenceOpType;
+	struct _CACHEOP_STRUCT_ {
+		PVRSRV_CACHE_OP        uiCacheOp;
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
+		IMG_DEV_VIRTADDR       sDevVAddr;
+		IMG_DEV_PHYADDR        sDevPAddr;
+		RGXFWIF_DM             eFenceOpType;
 #endif
-		IMG_DEVMEM_SIZE_T uiOffset;
-		IMG_DEVMEM_SIZE_T uiSize;
-		IMG_UINT64 ui64ExecuteTime;
-		IMG_BOOL bRangeBasedFlush;
-		IMG_BOOL bUserModeFlush;
-		IMG_UINT32 ui32OpSeqNum;
-		IMG_BOOL bIsFence;
-		IMG_PID ownerPid;
-	} 									asCacheOp[MAX_CACHEOP_STAT];
-	IMG_INT32 							uiCacheOpWriteIndex;
-	struct _PVRSRV_CACHEOP_STATS_*		psCacheOpStats;
+		IMG_DEVMEM_SIZE_T      uiOffset;
+		IMG_DEVMEM_SIZE_T      uiSize;
+		IMG_UINT64             ui64ExecuteTime;
+		IMG_BOOL               bUserModeFlush;
+		IMG_UINT32             ui32OpSeqNum;
+		IMG_BOOL               bIsFence;
+		IMG_PID                ownerPid;
+	}                              asCacheOp[MAX_CACHEOP_STAT];
+	IMG_INT32                      uiCacheOpWriteIndex;
 #endif
 
 	/* Other statistics structures */
-	struct _PVRSRV_MEMORY_STATS_*		psMemoryStats;
-	struct _PVRSRV_RI_MEMORY_STATS_*	psRIMemoryStats;
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
+	PVRSRV_MEM_ALLOC_REC*          psMemoryRecords;
+#endif
 } PVRSRV_PROCESS_STATS;
 
-typedef struct _PVRSRV_MEM_ALLOC_REC_
+#if defined(ENABLE_DEBUGFS_PIDS)
+
+typedef struct _PVRSRV_OS_STAT_ENTRY_
 {
-    PVRSRV_MEM_ALLOC_TYPE  eAllocType;
-    IMG_UINT64			ui64Key;
-	void				*pvCpuVAddr;
-	IMG_CPU_PHYADDR		sCpuPAddr;
-	size_t				uiBytes;
-	void				*pvPrivateData;
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS) && defined(DEBUG)
-	void				*pvAllocdFromFile;
-	IMG_UINT32			ui32AllocdFromLine;
+	DI_GROUP *psStatsDIGroup;
+	DI_ENTRY *psProcessStatsDIEntry;
+	DI_ENTRY *psMemStatsDIEntry;
+	DI_ENTRY *psRIMemStatsDIEntry;
+	DI_ENTRY *psCacheOpStatsDIEntry;
+} PVRSRV_OS_STAT_ENTRY;
+
+static PVRSRV_OS_STAT_ENTRY gsLiveStatEntries;
+static PVRSRV_OS_STAT_ENTRY gsRetiredStatEntries;
+
+int GenericStatsPrintElementsLive(OSDI_IMPL_ENTRY *psEntry, void *pvData);
+int GenericStatsPrintElementsRetired(OSDI_IMPL_ENTRY *psEntry, void *pvData);
+
+/*
+ * Functions for printing the information stored...
+ */
+#if defined(PVRSRV_ENABLE_PERPID_STATS)
+void ProcessStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                               PVRSRV_PROCESS_STATS *psProcessStats);
 #endif
-	IMG_PID				pid;
-	struct _PVRSRV_MEM_ALLOC_REC_	*psNext;
-	struct _PVRSRV_MEM_ALLOC_REC_	**ppsThis;
-} PVRSRV_MEM_ALLOC_REC;
 
-typedef struct _PVRSRV_MEMORY_STATS_ {
-	/* Structure type (must be first!) */
-	PVRSRV_STAT_STRUCTURE_TYPE  eStructureType;
-
-	/* OS specific data */
-	void						*pvOSMemEntryData;
-
-	/* Stats... */
-	PVRSRV_MEM_ALLOC_REC		*psMemoryRecords;
-} PVRSRV_MEMORY_STATS;
-
-typedef struct _PVRSRV_RI_MEMORY_STATS_ {
-	/* Structure type (must be first!) */
-	PVRSRV_STAT_STRUCTURE_TYPE  eStructureType;
-
-	/* OS level process ID */
-	IMG_PID						pid;
-
-#if defined(PVR_RI_DEBUG) && defined(ENABLE_DEBUGFS_PIDS)
-	/* OS specific data */
-	void						*pvOSRIMemEntryData;
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
+void MemStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                           PVRSRV_PROCESS_STATS *psProcessStats);
 #endif
-} PVRSRV_RI_MEMORY_STATS;
 
-typedef struct _PVRSRV_CACHEOP_STATS_ {
-	/* Structure type (must be first!) */
-	PVRSRV_STAT_STRUCTURE_TYPE  eStructureType;
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
+void RIMemStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                             PVRSRV_PROCESS_STATS *psProcessStats);
+#endif
 
-	/* OS specific data */
-	void						*pvOSCacheOpEntryData;
-} PVRSRV_CACHEOP_STATS;
+#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
+void CacheOpStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                               PVRSRV_PROCESS_STATS *psProcessStats);
+#endif
+
+typedef void (PVRSRV_STATS_PRINT_ELEMENTS)(OSDI_IMPL_ENTRY *psEntry,
+                                           PVRSRV_PROCESS_STATS *psProcessStats);
+
+typedef enum
+{
+	PVRSRV_STAT_TYPE_PROCESS,
+	PVRSRV_STAT_TYPE_MEMORY,
+	PVRSRV_STAT_TYPE_RIMEMORY,
+	PVRSRV_STAT_TYPE_CACHEOP,
+	PVRSRV_STAT_TYPE_LAST
+} PVRSRV_STAT_TYPE;
+
+#define SEPARATOR_STR_LEN 166
+
+typedef struct _PVRSRV_STAT_PV_DATA_ {
+
+	PVRSRV_STAT_TYPE eStatType;
+	PVRSRV_STATS_PRINT_ELEMENTS* pfnStatsPrintElements;
+	IMG_CHAR szLiveStatsHeaderStr[SEPARATOR_STR_LEN + 1];
+	IMG_CHAR szRetiredStatsHeaderStr[SEPARATOR_STR_LEN + 1];
+
+} PVRSRV_STAT_PV_DATA;
+
+static PVRSRV_STAT_PV_DATA g_StatPvDataArr[] = {
+						{ PVRSRV_STAT_TYPE_PROCESS,  NULL, " Process"               , " Process"               },
+						{ PVRSRV_STAT_TYPE_MEMORY,   NULL, " Memory Allocation"     , " Memory Allocation"     },
+						{ PVRSRV_STAT_TYPE_RIMEMORY, NULL, " Resource Allocation"   , " Resource Allocation"   },
+						{ PVRSRV_STAT_TYPE_CACHEOP,  NULL, " Cache Maintenance Ops" , " Cache Maintenance Ops" }
+					      };
+
+#define GET_STAT_ENTRY_ID(STAT_TYPE) &g_StatPvDataArr[(STAT_TYPE)]
+
+/* Generic header strings */
+static const IMG_CHAR g_szLiveHeaderStr[]    = " Statistics for LIVE Processes ";
+static const IMG_CHAR g_szRetiredHeaderStr[] = " Statistics for RETIRED Processes ";
+
+/* Separator string used for separating stats for different PIDs */
+static IMG_CHAR g_szSeparatorStr[SEPARATOR_STR_LEN + 1] = "";
+
+static inline void
+_prepareStatsHeaderString(IMG_CHAR *pszStatsSpecificStr, const IMG_CHAR* pszGenericHeaderStr)
+{
+	IMG_UINT32 ui32NumSeparators;
+	IMG_CHAR szStatsHeaderFooterStr[75];
+
+	/* Prepare text content of the header in a local string */
+	OSStringLCopy(szStatsHeaderFooterStr, pszStatsSpecificStr, ARRAY_SIZE(szStatsHeaderFooterStr));
+	OSStringLCat(szStatsHeaderFooterStr, pszGenericHeaderStr, ARRAY_SIZE(szStatsHeaderFooterStr));
+
+	/* Write all '-' characters to the header string */
+	memset(pszStatsSpecificStr, '-', SEPARATOR_STR_LEN);
+	pszStatsSpecificStr[SEPARATOR_STR_LEN] = '\0';
+
+	/* Find the spot for text content in the header string */
+	ui32NumSeparators = (SEPARATOR_STR_LEN - OSStringLength(szStatsHeaderFooterStr)) >> 1;
+
+	/* Finally write the text content */
+	OSSNPrintf(pszStatsSpecificStr + ui32NumSeparators,
+		   OSStringLength(szStatsHeaderFooterStr),
+		   "%s", szStatsHeaderFooterStr);
+
+	/* Overwrite the '\0' character added by OSSNPrintf() */
+	if (OSStringLength(szStatsHeaderFooterStr) > 0)
+	{
+		pszStatsSpecificStr[ui32NumSeparators + OSStringLength(szStatsHeaderFooterStr) - 1] = ' ';
+	}
+}
+
+static inline void
+_prepareSeparatorStrings(void)
+{
+	IMG_UINT32 i;
+
+	/* Prepare header strings for each stat type */
+	for (i = 0; i < PVRSRV_STAT_TYPE_LAST; ++i)
+	{
+		_prepareStatsHeaderString(g_StatPvDataArr[i].szLiveStatsHeaderStr, g_szLiveHeaderStr);
+		_prepareStatsHeaderString(g_StatPvDataArr[i].szRetiredStatsHeaderStr, g_szRetiredHeaderStr);
+	}
+
+	/* Prepare separator string to separate stats for different PIDs */
+	memset(g_szSeparatorStr, '-', SEPARATOR_STR_LEN);
+	g_szSeparatorStr[SEPARATOR_STR_LEN] = '\0';
+}
+
+static inline void
+_prepareStatsPrivateData(void)
+{
+#if defined(PVRSRV_ENABLE_PERPID_STATS)
+	g_StatPvDataArr[PVRSRV_STAT_TYPE_PROCESS].pfnStatsPrintElements = ProcessStatsPrintElements;
+#endif
+
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
+	g_StatPvDataArr[PVRSRV_STAT_TYPE_MEMORY].pfnStatsPrintElements = MemStatsPrintElements;
+#endif
+
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
+	g_StatPvDataArr[PVRSRV_STAT_TYPE_RIMEMORY].pfnStatsPrintElements = RIMemStatsPrintElements;
+#endif
+
+#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
+	g_StatPvDataArr[PVRSRV_STAT_TYPE_CACHEOP].pfnStatsPrintElements = CacheOpStatsPrintElements;
+#endif
+
+	_prepareSeparatorStrings();
+}
+
+#endif
 
 #if defined(PVRSRV_ENABLE_MEMORY_STATS)
 static IMPLEMENT_LIST_INSERT(PVRSRV_MEM_ALLOC_REC)
@@ -340,10 +349,10 @@ static IMPLEMENT_LIST_REMOVE(PVRSRV_MEM_ALLOC_REC)
 #endif
 
 /*
- *  Global Boolean to flag when the statistics are ready to monitor
- *  memory allocations.
+ * Global Boolean to flag when the statistics are ready to monitor
+ * memory allocations.
  */
-static  IMG_BOOL  bProcessStatsInitialised = IMG_FALSE;
+static IMG_BOOL bProcessStatsInitialised = IMG_FALSE;
 
 /*
  * Linked lists for process stats. Live stats are for processes which are still running
@@ -359,35 +368,31 @@ static POS_LOCK g_psLinkedListLock;
  * a false warning message about the possible occurrence of deadlock due to recursive lock acquisition.
  * Hence we create the following sub classes to explicitly appraise Lockdep of such safe lock nesting */
 #define PROCESS_LOCK_SUBCLASS_CURRENT	1
-#define PROCESS_LOCK_SUBCLASS_PREV 		2
-#define PROCESS_LOCK_SUBCLASS_NEXT 		3
+#define PROCESS_LOCK_SUBCLASS_PREV		2
+#define PROCESS_LOCK_SUBCLASS_NEXT		3
 #if defined(ENABLE_DEBUGFS_PIDS)
 /*
  * Pointer to OS folder to hold PID folders.
  */
-static IMG_CHAR *pszOSLivePidFolderName = "pids";
-static IMG_CHAR *pszOSDeadPidFolderName = "pids_retired";
-static void *pvOSLivePidFolder;
-static void *pvOSDeadPidFolder;
+static DI_GROUP *psProcStatsDIGroup;
 #endif
 #if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-static void *pvOSProcStats;
+static DI_ENTRY *psProcStatsDIEntry;
 #endif
 
-#if defined(PVR_RI_DEBUG)
-/* global driver PID stats registration handle */
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
+/* Global driver PID stats registration handle */
 static IMG_HANDLE g_hDriverProcessStats;
 #endif
 
-/* global driver-data folders */
+/* Global driver-data folders */
 typedef struct _GLOBAL_STATS_
 {
-	IMG_UINT32  ui32StatValue[PVRSRV_DRIVER_STAT_TYPE_COUNT];
+	IMG_UINT32 ui32StatValue[PVRSRV_DRIVER_STAT_TYPE_COUNT];
 	POS_LOCK   hGlobalStatsLock;
 } GLOBAL_STATS;
 
-static void *pvOSGlobalMemEntryRef;
-static IMG_CHAR* const pszDriverStatFilename = "driver_stats";
+static DI_ENTRY *psGlobalMemDIEntry;
 static GLOBAL_STATS gsGlobalStats;
 
 #define HASH_INITIAL_SIZE 5
@@ -400,18 +405,10 @@ static PVRSRV_ERROR _RegisterProcess(IMG_HANDLE *phProcessStats, IMG_PID ownerPi
 
 static void _AddProcessStatsToFrontOfDeadList(PVRSRV_PROCESS_STATS* psProcessStats);
 static void _AddProcessStatsToFrontOfLiveList(PVRSRV_PROCESS_STATS* psProcessStats);
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-static IMG_UINT32 _PVRSRVIncrMemStatRefCount(void *pvStatPtr);
-static IMG_UINT32 _PVRSRVDecrMemStatRefCount(void *pvStatPtr);
-#endif
-#if defined(PVRSRV_ENABLE_PERPID_STATS) || !defined(ENABLE_DEBUGFS_PIDS)
-static void _DestroyProcessStat(PVRSRV_PROCESS_STATS* psProcessStats);
-#endif
 static void _RemoveProcessStatsFromList(PVRSRV_PROCESS_STATS* psProcessStats);
-#if defined(ENABLE_DEBUGFS_PIDS)
-static void _RemovePIDOSStatisticEntries(PVRSRV_PROCESS_STATS* psProcessStats);
-static void _CreatePIDOSStatisticEntries(PVRSRV_PROCESS_STATS* psProcessStats, void *pvOSPidFolder);
-#endif
+
+static void _DestroyProcessStat(PVRSRV_PROCESS_STATS* psProcessStats);
+
 static void _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
                                    PVRSRV_PROCESS_STATS* psProcessStats,
                                    IMG_UINT32 uiBytes);
@@ -420,12 +417,12 @@ static void _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
  */
 
 /* For the mean time, use an exponentially weighted moving average with a
- * 1/4 weighting for the new measurement. 
+ * 1/4 weighting for the new measurement.
  */
 #define MEAN_TIME(A, B)     ( ((3*(A))/4) + ((1 * (B))/4) )
 
 #define UPDATE_TIME(time, newtime) \
-	((time) > 0 ? MEAN_TIME((time),(newtime)) : (newtime))
+	((time) > 0 ? MEAN_TIME((time), (newtime)) : (newtime))
 
 /* Enum to be used as input to GET_POWER_STAT_INDEX */
 typedef enum
@@ -451,7 +448,7 @@ typedef enum
 #define NUM_POWER_STATS        (16)
 static IMG_UINT32 aui32PowerTimingStats[NUM_POWER_STATS];
 
-static void *pvOSPowerStatsEntryData;
+static DI_ENTRY *psPowerStatsDIEntry;
 
 typedef struct _EXTRA_POWER_STATS_
 {
@@ -482,7 +479,7 @@ void InsertPowerTimeStatistic(IMG_UINT64 ui64SysStartTime, IMG_UINT64 ui64SysEnd
 	}
 	else
 	{
-		HTBLOGK(HTB_SF_MAIN_POST_POWER, bPowerOn, ui64SystemDiff,ui64DeviceDiff);
+		HTBLOGK(HTB_SF_MAIN_POST_POWER, bPowerOn, ui64SystemDiff, ui64DeviceDiff);
 	}
 
 	ui32Index = GET_POWER_STAT_INDEX(bForced ? FORCED : NOT_FORCED,
@@ -539,7 +536,7 @@ void InsertPowerTimeStatisticExtraPost(IMG_UINT64 ui64StartTimer, IMG_UINT64 ui6
 static PVRSRV_PROCESS_STATS*
 _FindProcessStatsInLiveList(IMG_PID pid)
 {
-	PVRSRV_PROCESS_STATS*  psProcessStats = g_psLiveList;
+	PVRSRV_PROCESS_STATS* psProcessStats = g_psLiveList;
 
 	while (psProcessStats != NULL)
 	{
@@ -564,7 +561,7 @@ _FindProcessStatsInLiveList(IMG_PID pid)
 static PVRSRV_PROCESS_STATS*
 _FindProcessStatsInDeadList(IMG_PID pid)
 {
-	PVRSRV_PROCESS_STATS*  psProcessStats = g_psDeadList;
+	PVRSRV_PROCESS_STATS* psProcessStats = g_psDeadList;
 
 	while (psProcessStats != NULL)
 	{
@@ -589,7 +586,7 @@ _FindProcessStatsInDeadList(IMG_PID pid)
 static PVRSRV_PROCESS_STATS*
 _FindProcessStats(IMG_PID pid)
 {
-	PVRSRV_PROCESS_STATS*  psProcessStats = _FindProcessStatsInLiveList(pid);
+	PVRSRV_PROCESS_STATS* psProcessStats = _FindProcessStatsInLiveList(pid);
 
 	if (psProcessStats == NULL)
 	{
@@ -607,13 +604,13 @@ _FindProcessStats(IMG_PID pid)
 static void
 _CompressMemoryUsage(void)
 {
-	PVRSRV_PROCESS_STATS*  psProcessStats;
-	PVRSRV_PROCESS_STATS*  psProcessStatsToBeFreed;
-	IMG_UINT32  ui32ItemsRemaining;
+	PVRSRV_PROCESS_STATS* psProcessStats;
+	PVRSRV_PROCESS_STATS* psProcessStatsToBeFreed;
+	IMG_UINT32 ui32ItemsRemaining;
 
 	/*
-	 *  We hold the lock whilst checking the list, but we'll release it
-	 *  before freeing memory (as that will require the lock too)!
+	 * We hold the lock whilst checking the list, but we'll release it
+	 * before freeing memory (as that will require the lock too)!
 	 */
 	OSLockAcquire(g_psLinkedListLock);
 
@@ -642,20 +639,10 @@ _CompressMemoryUsage(void)
 	/* Any processes stats remaining will need to be destroyed... */
 	while (psProcessStatsToBeFreed != NULL)
 	{
-		PVRSRV_PROCESS_STATS*  psNextProcessStats = psProcessStatsToBeFreed->psNext;
+		PVRSRV_PROCESS_STATS* psNextProcessStats = psProcessStatsToBeFreed->psNext;
 
 		psProcessStatsToBeFreed->psNext = NULL;
-#if defined(ENABLE_DEBUGFS_PIDS)
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-		OSLockAcquire(psProcessStatsToBeFreed->hLock);
-#endif
-		_RemovePIDOSStatisticEntries(psProcessStatsToBeFreed);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-		OSLockRelease(psProcessStatsToBeFreed->hLock);
-#endif
-#else
 		_DestroyProcessStat(psProcessStatsToBeFreed);
-#endif
 		psProcessStatsToBeFreed = psNextProcessStats;
 	}
 } /* _CompressMemoryUsage */
@@ -663,7 +650,7 @@ _CompressMemoryUsage(void)
 /* These functions move the process stats from the live to the dead list.
  * _MoveProcessToDeadList moves the entry in the global lists and
  * it needs to be protected by g_psLinkedListLock.
- * _MoveProcessToDeadListDebugFS performs the OS calls and it
+ * _MoveProcessToDeadList performs the OS calls and it
  * shouldn't be used under g_psLinkedListLock because this could generate a
  * lockdep warning. */
 static void
@@ -674,21 +661,11 @@ _MoveProcessToDeadList(PVRSRV_PROCESS_STATS* psProcessStats)
 	_AddProcessStatsToFrontOfDeadList(psProcessStats);
 } /* _MoveProcessToDeadList */
 
-#if defined(ENABLE_DEBUGFS_PIDS)
-static void
-_MoveProcessToDeadListDebugFS(PVRSRV_PROCESS_STATS* psProcessStats)
-{
-	/* Transfer the OS entries to the folder for dead processes... */
-	_RemovePIDOSStatisticEntries(psProcessStats);
-	_CreatePIDOSStatisticEntries(psProcessStats, pvOSDeadPidFolder);
-} /* _MoveProcessToDeadListDebugFS */
-#endif
-
 #if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
 /* These functions move the process stats from the dead to the live list.
  * _MoveProcessToLiveList moves the entry in the global lists and
  * it needs to be protected by g_psLinkedListLock.
- * _MoveProcessToLiveListDebugFS performs the OS calls and it
+ * _MoveProcessToLiveList performs the OS calls and it
  * shouldn't be used under g_psLinkedListLock because this could generate a
  * lockdep warning. */
 static void
@@ -698,16 +675,6 @@ _MoveProcessToLiveList(PVRSRV_PROCESS_STATS* psProcessStats)
 	_RemoveProcessStatsFromList(psProcessStats);
 	_AddProcessStatsToFrontOfLiveList(psProcessStats);
 } /* _MoveProcessToLiveList */
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-static void
-_MoveProcessToLiveListDebugFS(PVRSRV_PROCESS_STATS* psProcessStats)
-{
-	/* Transfer the OS entries to the folder for live processes... */
-	_RemovePIDOSStatisticEntries(psProcessStats);
-	_CreatePIDOSStatisticEntries(psProcessStats, pvOSLivePidFolder);
-} /* _MoveProcessToLiveListDebugFS */
-#endif
 #endif
 
 /*************************************************************************/ /*!
@@ -728,7 +695,7 @@ _AddProcessStatsToFrontOfLiveList(PVRSRV_PROCESS_STATS* psProcessStats)
 	{
 		PVR_ASSERT(psProcessStats != g_psLiveList);
 		OSLockAcquireNested(g_psLiveList->hLock, PROCESS_LOCK_SUBCLASS_PREV);
-		g_psLiveList->psPrev     = psProcessStats;
+		g_psLiveList->psPrev = psProcessStats;
 		OSLockRelease(g_psLiveList->hLock);
 		psProcessStats->psNext = g_psLiveList;
 	}
@@ -753,7 +720,7 @@ _AddProcessStatsToFrontOfDeadList(PVRSRV_PROCESS_STATS* psProcessStats)
 	{
 		PVR_ASSERT(psProcessStats != g_psDeadList);
 		OSLockAcquireNested(g_psDeadList->hLock, PROCESS_LOCK_SUBCLASS_PREV);
-		g_psDeadList->psPrev     = psProcessStats;
+		g_psDeadList->psPrev = psProcessStats;
 		OSLockRelease(g_psDeadList->hLock);
 		psProcessStats->psNext = g_psDeadList;
 	}
@@ -803,8 +770,8 @@ _RemoveProcessStatsFromList(PVRSRV_PROCESS_STATS* psProcessStats)
 	}
 	else
 	{
-		PVRSRV_PROCESS_STATS*  psNext = psProcessStats->psNext;
-		PVRSRV_PROCESS_STATS*  psPrev = psProcessStats->psPrev;
+		PVRSRV_PROCESS_STATS* psNext = psProcessStats->psNext;
+		PVRSRV_PROCESS_STATS* psPrev = psProcessStats->psPrev;
 
 		if (psProcessStats->psNext != NULL)
 		{
@@ -831,130 +798,32 @@ _RemoveProcessStatsFromList(PVRSRV_PROCESS_STATS* psProcessStats)
 
 } /* _RemoveProcessStatsFromList */
 
-#if defined(ENABLE_DEBUGFS_PIDS)
-/*************************************************************************/ /*!
-@Function       _CreatePIDOSStatisticEntries
-@Description    Create all OS entries for this statistic.
-@Input          psProcessStats  Process stats to destroy.
-@Input          pvOSPidFolder   Pointer to OS folder to place the entries in.
-*/ /**************************************************************************/
-static void
-_CreatePIDOSStatisticEntries(PVRSRV_PROCESS_STATS* psProcessStats,
-						  void *pvOSPidFolder)
+static PVRSRV_ERROR
+_AllocateProcessStats(PVRSRV_PROCESS_STATS **ppsProcessStats, IMG_PID ownerPid)
 {
-	void								*pvOSPidFolderData;
+	PVRSRV_ERROR eError;
+	PVRSRV_PROCESS_STATS *psProcessStats;
 
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-	void								*pvOSPidEntryData;
-#endif
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-	void								*pvOSMemEntryData;
-#endif
-#if defined(PVR_RI_DEBUG)
-	void								*pvOSRIMemEntryData;
-#endif
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-	void								*pvOSCacheOpEntryData;
-#endif
+	psProcessStats = OSAllocZMemNoStats(sizeof(PVRSRV_PROCESS_STATS));
+	PVR_RETURN_IF_NOMEM(psProcessStats);
 
-	PVR_ASSERT(psProcessStats != NULL);
+	psProcessStats->pid             = ownerPid;
+	psProcessStats->ui32RefCount    = 1;
 
-	pvOSPidFolderData = OSCreateStatisticFolder(psProcessStats->szFolderName, pvOSPidFolder);
+	psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_CONNECTIONS]     = 1;
+	psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_MAX_CONNECTIONS] = 1;
 
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-	pvOSPidEntryData  = OSCreateStatisticEntry("process_stats",
-												pvOSPidFolderData,
-												ProcessStatsPrintElements,
-												_PVRSRVIncrMemStatRefCount,
-												_PVRSRVDecrMemStatRefCount,
-												(void *) psProcessStats);
-#endif
+	eError = OSLockCreateNoStats(&psProcessStats->hLock);
+	PVR_GOTO_IF_ERROR(eError, e0);
 
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-	pvOSMemEntryData = OSCreateStatisticEntry("mem_area",
-											  pvOSPidFolderData,
-											  MemStatsPrintElements,
-											  NULL,
-											  NULL,
-											  (void *) psProcessStats->psMemoryStats);
-#endif
+	*ppsProcessStats = psProcessStats;
+	return PVRSRV_OK;
 
-#if defined(PVR_RI_DEBUG)
-	pvOSRIMemEntryData = OSCreateStatisticEntry("ri_mem_area",
-												 pvOSPidFolderData,
-												 RIMemStatsPrintElements,
-												 NULL,
-												 NULL,
-												 (void *) psProcessStats->psRIMemoryStats);
-#endif
+e0:
+	OSFreeMemNoStats(psProcessStats);
+	return PVRSRV_ERROR_OUT_OF_MEMORY;
+}
 
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-	pvOSCacheOpEntryData = OSCreateStatisticEntry("cache_ops_exec",
-												 pvOSPidFolderData,
-												 CacheOpStatsPrintElements,
-												 NULL,
-												 NULL,
-												 (void *) psProcessStats);
-#endif
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-#endif
-
-	psProcessStats->pvOSPidFolderData = pvOSPidFolderData;
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-	psProcessStats->pvOSPidEntryData  = pvOSPidEntryData;
-#endif
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-	psProcessStats->psMemoryStats->pvOSMemEntryData = pvOSMemEntryData;
-#endif
-#if defined(PVR_RI_DEBUG)
-	psProcessStats->psRIMemoryStats->pvOSRIMemEntryData = pvOSRIMemEntryData;
-#endif
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-	psProcessStats->psCacheOpStats->pvOSCacheOpEntryData = pvOSCacheOpEntryData;
-#endif
-#if defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSLockRelease(psProcessStats->hLock);
-#endif
-} /* _CreatePIDOSStatisticEntries */
-
-/*************************************************************************/ /*!
-@Function       _RemovePIDOSStatisticEntries
-@Description    Removed all OS entries used by this statistic.
-@Input          psProcessStats  Process stats to destroy.
-*/ /**************************************************************************/
-static void
-_RemovePIDOSStatisticEntries(PVRSRV_PROCESS_STATS* psProcessStats)
-{
-	PVR_ASSERT(psProcessStats != NULL);
-
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-	OSRemoveStatisticEntry(psProcessStats->psCacheOpStats->pvOSCacheOpEntryData);
-#endif
-
-#if defined(PVR_RI_DEBUG)
-	OSRemoveStatisticEntry(psProcessStats->psRIMemoryStats->pvOSRIMemEntryData);
-#endif
-
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-	OSRemoveStatisticEntry(psProcessStats->psMemoryStats->pvOSMemEntryData);
-#endif
-
-#if defined(PVRSRV_ENABLE_PERPID_STATS)
-	if( psProcessStats->pvOSPidEntryData != NULL)
-	{
-		OSRemoveStatisticEntry(psProcessStats->pvOSPidEntryData);
-	}
-#endif
-
-	if( psProcessStats->pvOSPidFolderData != NULL)
-	{
-		OSRemoveStatisticFolder(&psProcessStats->pvOSPidFolderData);
-	}
-} /* _RemovePIDOSStatisticEntries */
-#endif /* defined(ENABLE_DEBUGFS_PIDS) */
-
-#if defined(PVRSRV_ENABLE_PERPID_STATS) || !defined(ENABLE_DEBUGFS_PIDS)
 /*************************************************************************/ /*!
 @Function       _DestroyProcessStat
 @Description    Frees memory and resources held by a process statistic.
@@ -969,14 +838,10 @@ _DestroyProcessStat(PVRSRV_PROCESS_STATS* psProcessStats)
 
 	/* Free the memory statistics... */
 #if defined(PVRSRV_ENABLE_MEMORY_STATS)
-	while (psProcessStats->psMemoryStats->psMemoryRecords)
+	while (psProcessStats->psMemoryRecords)
 	{
-		List_PVRSRV_MEM_ALLOC_REC_Remove(psProcessStats->psMemoryStats->psMemoryRecords);
+		List_PVRSRV_MEM_ALLOC_REC_Remove(psProcessStats->psMemoryRecords);
 	}
-	OSFreeMemNoStats(psProcessStats->psMemoryStats);
-#endif
-#if defined(PVR_RI_DEBUG)
-	OSFreeMemNoStats(psProcessStats->psRIMemoryStats);
 #endif
 	OSLockRelease(psProcessStats->hLock);
 
@@ -986,71 +851,108 @@ _DestroyProcessStat(PVRSRV_PROCESS_STATS* psProcessStats)
 	/* Free the memory... */
 	OSFreeMemNoStats(psProcessStats);
 } /* _DestroyProcessStat */
-#endif
+
+#if defined(ENABLE_DEBUGFS_PIDS)
+static inline void
+_createStatsFiles(PVRSRV_OS_STAT_ENTRY* psStatsEntries,
+                  DI_PFN_SHOW pfnStatsShow)
+{
+	PVRSRV_ERROR eError;
+	DI_ITERATOR_CB sIterator = {.pfnShow = pfnStatsShow};
 
 #if defined(PVRSRV_ENABLE_PERPID_STATS)
-static IMG_UINT32 _PVRSRVIncrMemStatRefCount(void *pvStatPtr)
-{
-	PVRSRV_STAT_STRUCTURE_TYPE*  peStructureType = (PVRSRV_STAT_STRUCTURE_TYPE*) pvStatPtr;
-	PVRSRV_PROCESS_STATS*  psProcessStats = (PVRSRV_PROCESS_STATS*) pvStatPtr;
-	IMG_UINT32 ui32Res = 0;
-
-	switch (*peStructureType)
-	{
-		case PVRSRV_STAT_STRUCTURE_PROCESS:
-		{
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			ui32Res = OSAtomicIncrement(&psProcessStats->iMemRefCount);
-#else
-			OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-			ui32Res = ++psProcessStats->ui32MemRefCount;
-			OSLockRelease(psProcessStats->hLock);
+	eError = DICreateEntry("process_stats", psStatsEntries->psStatsDIGroup,
+	                       &sIterator,
+	                       GET_STAT_ENTRY_ID(PVRSRV_STAT_TYPE_PROCESS),
+	                       DI_ENTRY_TYPE_GENERIC,
+	                       &psStatsEntries->psProcessStatsDIEntry);
+	PVR_LOG_IF_ERROR(eError, "DICreateEntry (1)");
 #endif
-			break;
-		}
-		default:
-		{
-			/* _PVRSRVIncrMemStatRefCount was passed a pointer to an unrecognised struct */
-			PVR_ASSERT(0);
-			break;
-		}
-	}
 
-	return ui32Res;
+#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
+	eError = DICreateEntry("cache_ops_exec", psStatsEntries->psStatsDIGroup,
+	                       &sIterator,
+	                       GET_STAT_ENTRY_ID(PVRSRV_STAT_TYPE_CACHEOP),
+	                       DI_ENTRY_TYPE_GENERIC,
+	                       &psStatsEntries->psCacheOpStatsDIEntry);
+	PVR_LOG_IF_ERROR(eError, "DICreateEntry (2)");
+#endif
+
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
+	eError = DICreateEntry("mem_area", psStatsEntries->psStatsDIGroup,
+	                       &sIterator,
+	                       GET_STAT_ENTRY_ID(PVRSRV_STAT_TYPE_MEMORY),
+	                       DI_ENTRY_TYPE_GENERIC,
+	                       &psStatsEntries->psMemStatsDIEntry);
+	PVR_LOG_IF_ERROR(eError, "DICreateEntry (3)");
+#endif
+
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
+	eError = DICreateEntry("gpu_mem_area", psStatsEntries->psStatsDIGroup,
+	                       &sIterator,
+	                       GET_STAT_ENTRY_ID(PVRSRV_STAT_TYPE_RIMEMORY),
+	                       DI_ENTRY_TYPE_GENERIC,
+	                       &psStatsEntries->psRIMemStatsDIEntry);
+	PVR_LOG_IF_ERROR(eError, "DICreateEntry (4)");
+#endif
 }
 
-static IMG_UINT32 _PVRSRVDecrMemStatRefCount(void *pvStatPtr)
+static inline void
+_createStatisticsEntries(void)
 {
-	PVRSRV_STAT_STRUCTURE_TYPE*  peStructureType = (PVRSRV_STAT_STRUCTURE_TYPE*) pvStatPtr;
-	PVRSRV_PROCESS_STATS*  psProcessStats = (PVRSRV_PROCESS_STATS*) pvStatPtr;
-    IMG_UINT32 ui32Res = 0;
+	PVRSRV_ERROR eError;
 
-	switch (*peStructureType)
-	{
-		case PVRSRV_STAT_STRUCTURE_PROCESS:
-		{
-			/* Decrement stat memory refCount and free if now zero */
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			ui32Res = OSAtomicDecrement(&psProcessStats->iMemRefCount);
-#else
-			OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-			ui32Res = --psProcessStats->ui32MemRefCount;
-			OSLockRelease(psProcessStats->hLock);
+	eError = DICreateGroup("proc_stats", NULL, &psProcStatsDIGroup);
+	PVR_LOG_IF_ERROR(eError, "DICreateGroup (1)");
+	eError = DICreateGroup("live_pids_stats", psProcStatsDIGroup,
+                           &gsLiveStatEntries.psStatsDIGroup);
+	PVR_LOG_IF_ERROR(eError, "DICreateGroup (2)");
+	eError = DICreateGroup("retired_pids_stats", psProcStatsDIGroup,
+                           &gsRetiredStatEntries.psStatsDIGroup);
+	PVR_LOG_IF_ERROR(eError, "DICreateGroup (3)");
+
+	_createStatsFiles(&gsLiveStatEntries, GenericStatsPrintElementsLive);
+	_createStatsFiles(&gsRetiredStatEntries, GenericStatsPrintElementsRetired);
+
+	_prepareStatsPrivateData();
+}
+
+static inline void
+_removeStatsFiles(PVRSRV_OS_STAT_ENTRY* psStatsEntries)
+{
+#if defined(PVRSRV_ENABLE_PERPID_STATS)
+	DIDestroyEntry(psStatsEntries->psProcessStatsDIEntry);
+    psStatsEntries->psProcessStatsDIEntry = NULL;
 #endif
-			if (ui32Res == 0)
-			{
-				_DestroyProcessStat(psProcessStats);
-			}
-			break;
-		}
-		default:
-		{
-			/* _PVRSRVDecrMemStatRefCount was passed a pointer to an unrecognised struct */
-			PVR_ASSERT(0);
-			break;
-		}
-	}
-	return ui32Res;
+
+#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
+	DIDestroyEntry(psStatsEntries->psCacheOpStatsDIEntry);
+    psStatsEntries->psCacheOpStatsDIEntry = NULL;
+#endif
+
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
+	DIDestroyEntry(psStatsEntries->psMemStatsDIEntry);
+    psStatsEntries->psMemStatsDIEntry = NULL;
+#endif
+
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
+	DIDestroyEntry(psStatsEntries->psRIMemStatsDIEntry);
+    psStatsEntries->psRIMemStatsDIEntry = NULL;
+#endif
+}
+
+static inline void
+_removeStatisticsEntries(void)
+{
+	_removeStatsFiles(&gsLiveStatEntries);
+	_removeStatsFiles(&gsRetiredStatEntries);
+
+	DIDestroyGroup(gsLiveStatEntries.psStatsDIGroup);
+    gsLiveStatEntries.psStatsDIGroup = NULL;
+	DIDestroyGroup(gsRetiredStatEntries.psStatsDIGroup);
+    gsRetiredStatEntries.psStatsDIGroup = NULL;
+	DIDestroyGroup(psProcStatsDIGroup);
+    psProcStatsDIGroup = NULL;
 }
 #endif
 
@@ -1071,48 +973,17 @@ PVRSRVStatsInitialise(void)
 	PVR_ASSERT(bProcessStatsInitialised == IMG_FALSE);
 
 	/* We need a lock to protect the linked lists... */
-	error = OSLockCreate(&g_psLinkedListLock, LOCK_TYPE_NONE);
+	error = OSLockCreate(&g_psLinkedListLock);
 	if (error == PVRSRV_OK)
 	{
 		/* We also need a lock to protect the hash table used for size tracking.. */
-		error = OSLockCreate(&gpsSizeTrackingHashTableLock, LOCK_TYPE_NONE);
+		error = OSLockCreate(&gpsSizeTrackingHashTableLock);
 
-		if (error != PVRSRV_OK)
-		{
-			goto e0;
-		}
+		PVR_GOTO_IF_ERROR(error, e0);
 
 		/* We also need a lock to protect the GlobalStat counters */
-		error = OSLockCreate(&gsGlobalStats.hGlobalStatsLock, LOCK_TYPE_NONE);
-		if (error != PVRSRV_OK)
-		{
-			goto e1;
-		}
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-		/* Create a pid folders for putting the PID files in... */
-		pvOSLivePidFolder = OSCreateStatisticFolder(pszOSLivePidFolderName, NULL);
-		pvOSDeadPidFolder = OSCreateStatisticFolder(pszOSDeadPidFolderName, NULL);
-#endif
-#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-		pvOSProcStats = OSCreateRawStatisticEntry("memtrack_stats", NULL,
-		                                          RawProcessStatsPrintElements);
-#endif
-
-		/* Create power stats entry... */
-		pvOSPowerStatsEntryData = OSCreateStatisticEntry("power_timing_stats",
-														 NULL,
-														 PowerStatsPrintElements,
-														 NULL,
-														 NULL,
-														 NULL);
-
-		pvOSGlobalMemEntryRef = OSCreateStatisticEntry(pszDriverStatFilename,
-													   NULL,
-													   GlobalStatsPrintElements,
-													   NULL,
-													   NULL,
-													   NULL);
+		error = OSLockCreate(&gsGlobalStats.hGlobalStatsLock);
+		PVR_GOTO_IF_ERROR(error, e1);
 
 		/* Flag that we are ready to start monitoring memory allocations. */
 
@@ -1125,8 +996,7 @@ PVRSRVStatsInitialise(void)
 		/* MTK dump gpu memory usage */
 		mtk_get_gpu_memory_usage_fp = MTKGetMemStat;
 		mtk_dump_gpu_memory_usage_fp = MTKGetMemStatDump;
-
-#if defined(PVR_RI_DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
 		/* Register our 'system' PID to hold driver-wide alloc stats */
 		_RegisterProcess(&g_hDriverProcessStats, PVR_SYS_ALLOC_PID);
 #endif
@@ -1142,6 +1012,56 @@ e0:
 
 } /* PVRSRVStatsInitialise */
 
+PVRSRV_ERROR
+PVRSRVStatsInitialiseDI(void)
+{
+	PVRSRV_ERROR error;
+
+#if defined(ENABLE_DEBUGFS_PIDS)
+	_createStatisticsEntries();
+#endif
+
+#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
+	{
+		DI_ITERATOR_CB sIterator = {.pfnShow = RawProcessStatsPrintElements};
+		error = DICreateEntry("memtrack_stats", NULL, &sIterator, NULL,
+		                       DI_ENTRY_TYPE_GENERIC, &psProcStatsDIEntry);
+		PVR_LOG_IF_ERROR(error, "DICreateEntry (1)");
+	}
+#endif
+
+	{
+		DI_ITERATOR_CB sIterator = {.pfnShow = PowerStatsPrintElements};
+		/* Create power stats entry... */
+		error = DICreateEntry("power_timing_stats", NULL, &sIterator, NULL,
+		                      DI_ENTRY_TYPE_GENERIC, &psPowerStatsDIEntry);
+		PVR_LOG_IF_ERROR(error, "DICreateEntry (2)");
+	}
+
+	{
+		DI_ITERATOR_CB sIterator = {.pfnShow = GlobalStatsPrintElements};
+		error = DICreateEntry("driver_stats", NULL, &sIterator, NULL,
+		                      DI_ENTRY_TYPE_GENERIC, &psGlobalMemDIEntry);
+		PVR_LOG_IF_ERROR(error, "DICreateEntry (3)");
+	}
+
+	return PVRSRV_OK;
+}
+
+static PVRSRV_ERROR _DumpAllVMallocEntries (uintptr_t k, uintptr_t v)
+{
+#if defined(PVRSRV_NEED_PVR_DPF) || defined(DOXYGEN)
+	_PVR_STATS_TRACKING_HASH_ENTRY *psNewTrackingHashEntry = (_PVR_STATS_TRACKING_HASH_ENTRY *)(uintptr_t)v;
+	IMG_UINT64 uiCpuVAddr = (IMG_UINT64)k;
+
+	PVR_DPF((PVR_DBG_ERROR, "%s: " IMG_SIZE_FMTSPEC " bytes @ 0x%" IMG_UINT64_FMTSPECx " (PID %u)", __func__,
+	         psNewTrackingHashEntry->uiSizeInBytes,
+	         uiCpuVAddr,
+	         psNewTrackingHashEntry->uiPid));
+#endif
+	return PVRSRV_OK;
+}
+
 /*************************************************************************/ /*!
 @Function       PVRSRVStatsDestroy
 @Description    Method for destroying the statistics module data.
@@ -1149,9 +1069,9 @@ e0:
 void
 PVRSRVStatsDestroy(void)
 {
-	PVR_ASSERT(bProcessStatsInitialised == IMG_TRUE);
+	PVR_ASSERT(bProcessStatsInitialised);
 
-#if defined(PVR_RI_DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
 	/* Deregister our 'system' PID which holds driver-wide alloc stats */
 	PVRSRVStatsDeregisterProcess(g_hDriverProcessStats);
 #endif
@@ -1159,28 +1079,6 @@ PVRSRVStatsDestroy(void)
 	/* Stop monitoring memory allocations... */
 	bProcessStatsInitialised = IMG_FALSE;
 
-#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-	if (pvOSProcStats)
-	{
-		OSRemoveRawStatisticEntry(pvOSProcStats);
-		pvOSProcStats = NULL;
-	}
-#endif
-
-	/* Destroy the power stats entry... */
-	if (pvOSPowerStatsEntryData!=NULL)
-	{
-		OSRemoveStatisticEntry(pvOSPowerStatsEntryData);
-		pvOSPowerStatsEntryData=NULL;
-	}
-
-	/* Destroy the global data entry */
-	if (pvOSGlobalMemEntryRef!=NULL)
-	{
-		OSRemoveStatisticEntry(pvOSGlobalMemEntryRef);
-		pvOSGlobalMemEntryRef=NULL;
-	}
-	
 	/* Destroy the locks... */
 	if (g_psLinkedListLock != NULL)
 	{
@@ -1191,37 +1089,22 @@ PVRSRVStatsDestroy(void)
 	/* Free the live and dead lists... */
 	while (g_psLiveList != NULL)
 	{
-		PVRSRV_PROCESS_STATS*  psProcessStats = g_psLiveList;
-
+		PVRSRV_PROCESS_STATS* psProcessStats = g_psLiveList;
 		_RemoveProcessStatsFromList(psProcessStats);
-#if defined(ENABLE_DEBUGFS_PIDS)
-		_RemovePIDOSStatisticEntries(psProcessStats);
-#else
 		_DestroyProcessStat(psProcessStats);
-#endif
 	}
 
 	while (g_psDeadList != NULL)
 	{
-		PVRSRV_PROCESS_STATS*  psProcessStats = g_psDeadList;
-
+		PVRSRV_PROCESS_STATS* psProcessStats = g_psDeadList;
 		_RemoveProcessStatsFromList(psProcessStats);
-#if defined(ENABLE_DEBUGFS_PIDS)
-		_RemovePIDOSStatisticEntries(psProcessStats);
-#else
 		_DestroyProcessStat(psProcessStats);
-#endif
 	}
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-	/* Remove the OS folders used by the PID folders...
-	 * OSRemoveStatisticFolder will NULL the pointers */
-	OSRemoveStatisticFolder(&pvOSLivePidFolder);
-	OSRemoveStatisticFolder(&pvOSDeadPidFolder);
-#endif
 
 	if (gpsSizeTrackingHashTable != NULL)
 	{
+		/* Dump all remaining entries in HASH table (list any remaining vmallocs) */
+		HASH_Iterate(gpsSizeTrackingHashTable, (HASH_pfnCallback)_DumpAllVMallocEntries);
 		HASH_Delete(gpsSizeTrackingHashTable);
 	}
 	if (gpsSizeTrackingHashTableLock != NULL)
@@ -1230,13 +1113,43 @@ PVRSRVStatsDestroy(void)
 		gpsSizeTrackingHashTableLock = NULL;
 	}
 
-	if(NULL != gsGlobalStats.hGlobalStatsLock)
+	if (NULL != gsGlobalStats.hGlobalStatsLock)
 	{
 		OSLockDestroy(gsGlobalStats.hGlobalStatsLock);
 		gsGlobalStats.hGlobalStatsLock = NULL;
 	}
 
 } /* PVRSRVStatsDestroy */
+
+void
+PVRSRVStatsDestroyDI(void)
+{
+#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
+	if (psProcStatsDIEntry != NULL)
+	{
+		DIDestroyEntry(psProcStatsDIEntry);
+		psProcStatsDIEntry = NULL;
+	}
+#endif
+
+	/* Destroy the power stats entry... */
+	if (psPowerStatsDIEntry!=NULL)
+	{
+		DIDestroyEntry(psPowerStatsDIEntry);
+		psPowerStatsDIEntry = NULL;
+	}
+
+	/* Destroy the global data entry */
+	if (psGlobalMemDIEntry!=NULL)
+	{
+		DIDestroyEntry(psGlobalMemDIEntry);
+		psGlobalMemDIEntry = NULL;
+	}
+
+#if defined(ENABLE_DEBUGFS_PIDS)
+	_removeStatisticsEntries();
+#endif
+}
 
 static void _decrease_global_stat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 								  size_t uiBytes)
@@ -1245,7 +1158,6 @@ static void _decrease_global_stat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 
 	switch (eAllocType)
 	{
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
 		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
 			DECREASE_GLOBAL_STAT_VALUE(gsGlobalStats, PVRSRV_DRIVER_STAT_TYPE_KMALLOC, uiBytes);
 			break;
@@ -1253,11 +1165,7 @@ static void _decrease_global_stat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
 			DECREASE_GLOBAL_STAT_VALUE(gsGlobalStats, PVRSRV_DRIVER_STAT_TYPE_VMALLOC, uiBytes);
 			break;
-#else
-		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
-		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
-			break;
-#endif
+
 		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:
 			DECREASE_GLOBAL_STAT_VALUE(gsGlobalStats, PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_UMA, uiBytes);
 			break;
@@ -1304,7 +1212,6 @@ static void _increase_global_stat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 
 	switch (eAllocType)
 	{
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
 		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
 			INCREASE_GLOBAL_STAT_VALUE(gsGlobalStats, PVRSRV_DRIVER_STAT_TYPE_KMALLOC, uiBytes);
 			break;
@@ -1312,11 +1219,7 @@ static void _increase_global_stat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
 			INCREASE_GLOBAL_STAT_VALUE(gsGlobalStats, PVRSRV_DRIVER_STAT_TYPE_VMALLOC, uiBytes);
 			break;
-#else
-		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
-		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
-			break;
-#endif
+
 		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:
 			INCREASE_GLOBAL_STAT_VALUE(gsGlobalStats, PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_UMA, uiBytes);
 			break;
@@ -1361,19 +1264,11 @@ _RegisterProcess(IMG_HANDLE *phProcessStats, IMG_PID ownerPid)
 {
 	PVRSRV_PROCESS_STATS*	psProcessStats=NULL;
 	PVRSRV_ERROR			eError;
-	IMG_BOOL				bMoveProcess = IMG_FALSE;
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	IMG_CHAR				acFolderName[30];
-	IMG_CHAR				*pszProcName = OSGetCurrentProcessName();
-
-	strncpy(acFolderName, pszProcName, sizeof(acFolderName));
-	StripBadChars(acFolderName);
-#endif
 
 	PVR_ASSERT(phProcessStats != NULL);
 
-	PVR_DPF((PVR_DBG_MESSAGE, "%s: Register process PID %d [%s]", 
-			__FUNCTION__, ownerPid, (ownerPid == PVR_SYS_ALLOC_PID) 
+	PVR_DPF((PVR_DBG_MESSAGE, "%s: Register process PID %d [%s]",
+			__func__, ownerPid, (ownerPid == PVR_SYS_ALLOC_PID)
 			? "system" : OSGetCurrentClientProcessNameKM()));
 
 	/* Check the PID has not already moved to the dead list... */
@@ -1384,9 +1279,6 @@ _RegisterProcess(IMG_HANDLE *phProcessStats, IMG_PID ownerPid)
 		/* Move it back onto the live list! */
 		_RemoveProcessStatsFromList(psProcessStats);
 		_AddProcessStatsToFrontOfLiveList(psProcessStats);
-
-		/* we can perform the OS operation out of lock */
-		bMoveProcess = IMG_TRUE;
 	}
 	else
 	{
@@ -1408,103 +1300,18 @@ _RegisterProcess(IMG_HANDLE *phProcessStats, IMG_PID ownerPid)
 
 		*phProcessStats = psProcessStats;
 
-#if defined(ENABLE_DEBUGFS_PIDS)
-		/* Check if we need to perform any OS operation */
-		if (bMoveProcess)
-		{
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockAcquire(psProcessStats->hLock);
-#endif
-			/* Transfer the OS entries back to the folder for live processes... */
-			_RemovePIDOSStatisticEntries(psProcessStats);
-			_CreatePIDOSStatisticEntries(psProcessStats, pvOSLivePidFolder);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockRelease(psProcessStats->hLock);
-#endif
-		}
-#endif
-
 		return PVRSRV_OK;
 	}
 	OSLockRelease(g_psLinkedListLock);
 
 	/* Allocate a new node structure and initialise it... */
-	psProcessStats = OSAllocZMemNoStats(sizeof(PVRSRV_PROCESS_STATS));
-	if (psProcessStats == NULL)
-	{
-		*phProcessStats = (IMG_HANDLE) NULL;
-		return PVRSRV_ERROR_OUT_OF_MEMORY;
-	}
-
-	psProcessStats->eStructureType  = PVRSRV_STAT_STRUCTURE_PROCESS;
-	psProcessStats->pid             = ownerPid;
-	psProcessStats->ui32RefCount    = 1;
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-	OSAtomicWrite(&psProcessStats->iMemRefCount, 1);
-#else
-	psProcessStats->ui32MemRefCount = 1;
-#endif
-
-	psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_CONNECTIONS]     = 1;
-	psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_MAX_CONNECTIONS] = 1;
-
-	eError = OSLockCreateNoStats(&psProcessStats->hLock ,LOCK_TYPE_NONE);
-	if (eError != PVRSRV_OK)
-	{
-		goto e0;
-	}
-
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-	psProcessStats->psMemoryStats = OSAllocZMemNoStats(sizeof(PVRSRV_MEMORY_STATS));
-	if (psProcessStats->psMemoryStats == NULL)
-	{
-		OSLockDestroyNoStats(psProcessStats->hLock);
-		goto e0;
-	}
-
-	psProcessStats->psMemoryStats->eStructureType = PVRSRV_STAT_STRUCTURE_MEMORY;
-#endif
-
-#if defined(PVR_RI_DEBUG)
-	psProcessStats->psRIMemoryStats = OSAllocZMemNoStats(sizeof(PVRSRV_RI_MEMORY_STATS));
-	if (psProcessStats->psRIMemoryStats == NULL)
-	{
-		OSLockDestroyNoStats(psProcessStats->hLock);
-		OSFreeMemNoStats(psProcessStats->psMemoryStats);
-		goto e0;
-	}
-	psProcessStats->psRIMemoryStats->eStructureType = PVRSRV_STAT_STRUCTURE_RIMEMORY;
-	psProcessStats->psRIMemoryStats->pid            = ownerPid;
-#endif
-
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-	psProcessStats->psCacheOpStats = OSAllocZMemNoStats(sizeof(PVRSRV_CACHEOP_STATS));
-	if (psProcessStats->psCacheOpStats == NULL)
-	{
-		OSLockDestroyNoStats(psProcessStats->hLock);
-		OSFreeMemNoStats(psProcessStats->psMemoryStats);
-		OSFreeMemNoStats(psProcessStats->psRIMemoryStats);
-		goto e0;
-	}
-	psProcessStats->psCacheOpStats->eStructureType = PVRSRV_STAT_STRUCTURE_CACHEOP;
-#endif
+	eError = _AllocateProcessStats(&psProcessStats, ownerPid);
+	PVR_GOTO_IF_ERROR(eError, e0);
 
 	/* Add it to the live list... */
 	OSLockAcquire(g_psLinkedListLock);
 	_AddProcessStatsToFrontOfLiveList(psProcessStats);
 	OSLockRelease(g_psLinkedListLock);
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-	/* Create the process stat in the OS... */
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	OSSNPrintf(psProcessStats->szFolderName, sizeof(psProcessStats->szFolderName),
-			   "%d_%s", ownerPid, acFolderName);
-#else
-	OSSNPrintf(psProcessStats->szFolderName, sizeof(psProcessStats->szFolderName),
-			   "%d", ownerPid);
-#endif
-	_CreatePIDOSStatisticEntries(psProcessStats, pvOSLivePidFolder);
-#endif
 
 	/* Done */
 	*phProcessStats = (IMG_HANDLE) psProcessStats;
@@ -1512,7 +1319,6 @@ _RegisterProcess(IMG_HANDLE *phProcessStats, IMG_PID ownerPid)
 	return PVRSRV_OK;
 
 e0:
-	OSFreeMemNoStats(psProcessStats);
 	*phProcessStats = (IMG_HANDLE) NULL;
 	return PVRSRV_ERROR_OUT_OF_MEMORY;
 } /* _RegisterProcess */
@@ -1537,15 +1343,13 @@ PVRSRVStatsRegisterProcess(IMG_HANDLE* phProcessStats)
 void
 PVRSRVStatsDeregisterProcess(IMG_HANDLE hProcessStats)
 {
-	IMG_BOOL    bMoveProcess = IMG_FALSE;
-
 	PVR_DPF((PVR_DBG_MESSAGE, "%s: Deregister process entered PID %d [%s]",
-			__FUNCTION__, OSGetCurrentClientProcessIDKM(),
+			__func__, OSGetCurrentClientProcessIDKM(),
 			OSGetCurrentProcessName()));
 
 	if (hProcessStats != (IMG_HANDLE) NULL)
 	{
-		PVRSRV_PROCESS_STATS*  psProcessStats = (PVRSRV_PROCESS_STATS*) hProcessStats;
+		PVRSRV_PROCESS_STATS* psProcessStats = (PVRSRV_PROCESS_STATS*) hProcessStats;
 
 		/* Lower the reference count, if zero then move it to the dead list */
 		OSLockAcquire(g_psLinkedListLock);
@@ -1560,7 +1364,6 @@ PVRSRVStatsDeregisterProcess(IMG_HANDLE hProcessStats)
 			{
 				OSLockRelease(psProcessStats->hLock);
 				_MoveProcessToDeadList(psProcessStats);
-				bMoveProcess = IMG_TRUE;
 			}else
 #endif
 			{
@@ -1568,20 +1371,6 @@ PVRSRVStatsDeregisterProcess(IMG_HANDLE hProcessStats)
 			}
 		}
 		OSLockRelease(g_psLinkedListLock);
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-		/* The OS calls need to be performed without g_psLinkedListLock */
-		if (bMoveProcess == IMG_TRUE)
-		{
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockAcquire(psProcessStats->hLock);
-#endif
-			_MoveProcessToDeadListDebugFS(psProcessStats);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockRelease(psProcessStats->hLock);
-#endif
-		}
-#endif
 
 		/* Check if the dead list needs to be reduced */
 		_CompressMemoryUsage();
@@ -1594,55 +1383,34 @@ PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 							 IMG_CPU_PHYADDR sCpuPAddr,
 							 size_t uiBytes,
 							 void *pvPrivateData,
-							 IMG_PID currentPid)
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS) && defined(DEBUG)
-{
-	_PVRSRVStatsAddMemAllocRecord(eAllocType, pvCpuVAddr, sCpuPAddr, uiBytes, pvPrivateData, currentPid, NULL, 0);
-}
-void
-
-_PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
-							  void *pvCpuVAddr,
-							  IMG_CPU_PHYADDR sCpuPAddr,
-							  size_t uiBytes,
-							  void *pvPrivateData,
-							  IMG_PID currentPid,
-							  void *pvAllocFromFile, IMG_UINT32 ui32AllocFromLine)
-#endif
+							 IMG_PID currentPid
+							 DEBUG_MEMSTATS_PARAMS)
 {
 #if defined(PVRSRV_ENABLE_MEMORY_STATS)
 	IMG_PID				   currentCleanupPid = PVRSRVGetPurgeConnectionPid();
 	PVRSRV_DATA*		   psPVRSRVData = PVRSRVGetPVRSRVData();
-	PVRSRV_MEM_ALLOC_REC*  psRecord   = NULL;
+	PVRSRV_MEM_ALLOC_REC*  psRecord = NULL;
 	PVRSRV_PROCESS_STATS*  psProcessStats;
-	PVRSRV_MEMORY_STATS*   psMemoryStats;
 	enum { PVRSRV_PROC_NOTFOUND,
 	       PVRSRV_PROC_FOUND,
 	       PVRSRV_PROC_RESURRECTED
 	     } eProcSearch = PVRSRV_PROC_FOUND;
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	PVRSRV_ERROR eError;
-	IMG_CHAR				acFolderName[30];
-	IMG_CHAR				*pszProcName = OSGetCurrentProcessName();
-#endif
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
 	if (!bProcessStatsInitialised)
 	{
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
+		PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Called when process statistics module is not initialised",
+				 __func__));
+#endif
 		return;
 	}
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	else
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Called when process statistics module"
-				"is not initialised", __FUNCTION__));
-	}
-#endif
 
 	/*
-	 *  To prevent a recursive loop, we make the memory allocations
-	 *  for our memstat records via OSAllocMemNoStats(), which does not try to
-	 *  create a memstat record entry..
+	 * To prevent a recursive loop, we make the memory allocations for our
+	 * memstat records via OSAllocMemNoStats(), which does not try to
+	 * create a memstat record entry.
 	 */
 
 	/* Allocate the memory record... */
@@ -1660,7 +1428,7 @@ _PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 
 	psRecord->pid = currentPid;
 
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS) && defined(DEBUG)
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS_ON)
 	psRecord->pvAllocdFromFile = pvAllocFromFile;
 	psRecord->ui32AllocdFromLine = ui32AllocFromLine;
 #endif
@@ -1671,8 +1439,8 @@ _PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 
 	if (psPVRSRVData)
 	{
-		if ( (currentPid == psPVRSRVData->cleanupThreadPid) &&
-			   (currentCleanupPid != 0))
+		if ((currentPid == psPVRSRVData->cleanupThreadPid) &&
+		    (currentCleanupPid != 0))
 		{
 			psProcessStats = _FindProcessStats(currentCleanupPid);
 		}
@@ -1701,126 +1469,65 @@ _PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		eProcSearch = PVRSRV_PROC_NOTFOUND;
 
 #if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-		PVR_DPF((PVR_DBG_WARNING, "%s: Process stat increment called for "
-				"'unknown' process PID(%d)",__FUNCTION__, currentPid));
+		PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Process stat increment called for 'unknown' process PID(%d)",
+				 __func__, currentPid));
 
-		strncpy(acFolderName, pszProcName, sizeof(acFolderName));
-		StripBadChars(acFolderName);
-
-		psProcessStats = OSAllocZMemNoStats(sizeof(PVRSRV_PROCESS_STATS));
-		if (psProcessStats == NULL)
+		if (_AllocateProcessStats(&psProcessStats, currentPid) != PVRSRV_OK)
 		{
-			OSLockRelease(g_psLinkedListLock);
-			return;
-		}
-
-		psProcessStats->eStructureType  = PVRSRV_STAT_STRUCTURE_PROCESS;
-		psProcessStats->pid             = currentPid;
-		psProcessStats->ui32RefCount    = 1;
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-		OSAtomicWrite(&psProcessStats->iMemRefCount, 1);
-#else
-		psProcessStats->ui32MemRefCount = 1;
-#endif
-		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_CONNECTIONS]     = 1;
-		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_MAX_CONNECTIONS] = 1;
-
-		eError = OSLockCreateNoStats(&psProcessStats->hLock ,LOCK_TYPE_NONE);
-		if (eError != PVRSRV_OK)
-		{
-			goto e0;
-		}
-
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-		psProcessStats->psMemoryStats = OSAllocZMemNoStats(sizeof(PVRSRV_MEMORY_STATS));
-		if (psProcessStats->psMemoryStats == NULL)
-		{
-			OSLockRelease(g_psLinkedListLock);
-			OSLockDestroyNoStats(psProcessStats->hLock);
-			psProcessStats->hLock = NULL;
-			goto e0;
-		}
-
-		psProcessStats->psMemoryStats->eStructureType = PVRSRV_STAT_STRUCTURE_MEMORY;
-#endif
-
-#if defined(PVR_RI_DEBUG)
-		psProcessStats->psRIMemoryStats = OSAllocZMemNoStats(sizeof(PVRSRV_RI_MEMORY_STATS));
-		if (psProcessStats->psRIMemoryStats == NULL)
-		{
-			OSFreeMemNoStats(psProcessStats->psMemoryStats);
-			OSLockDestroyNoStats(psProcessStats->hLock);
-			psProcessStats->hLock = NULL;
 			OSLockRelease(g_psLinkedListLock);
 			goto e0;
 		}
-
-		psProcessStats->psRIMemoryStats->eStructureType = PVRSRV_STAT_STRUCTURE_RIMEMORY;
-		psProcessStats->psRIMemoryStats->pid            = currentPid;
-#endif
-
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-		psProcessStats->psCacheOpStats = OSAllocZMemNoStats(sizeof(PVRSRV_CACHEOP_STATS));
-		if (psProcessStats->psCacheOpStats == NULL)
-		{
-			OSFreeMemNoStats(psProcessStats->psRIMemoryStats);
-			OSFreeMemNoStats(psProcessStats->psMemoryStats);
-			OSLockDestroyNoStats(psProcessStats->hLock);
-			OSLockRelease(g_psLinkedListLock);
-			psProcessStats->hLock = NULL;
-			goto e0;
-		}
-
-		psProcessStats->psCacheOpStats->eStructureType = PVRSRV_STAT_STRUCTURE_CACHEOP;
-#endif
 
 		/* Add it to the live list... */
 		_AddProcessStatsToFrontOfLiveList(psProcessStats);
 
 		OSLockRelease(g_psLinkedListLock);
 
-		/* Create the process stat in the OS... */
-		OSSNPrintf(psProcessStats->szFolderName, sizeof(psProcessStats->szFolderName),
-				   "%d_%s", currentPid, acFolderName);
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-		_CreatePIDOSStatisticEntries(psProcessStats, pvOSLivePidFolder);
-#endif
 #else  /* defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS) */
 		OSLockRelease(g_psLinkedListLock);
 #endif /* defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS) */
+
+		if (psProcessStats == NULL)
+		{
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
+				PVR_DPF((PVR_DBG_ERROR,
+				 "%s UNABLE TO CREATE process_stats entry for pid %d [%s] (" IMG_SIZE_FMTSPEC " bytes)",
+				 __func__, currentPid, OSGetCurrentProcessName(), uiBytes));
+#endif
+			if (psRecord != NULL)
+			{
+				OSFreeMemNoStats(psRecord);
+			}
+			return;
+		}
 	}
 	else
 	{
-		OSLockRelease(g_psLinkedListLock);
-	}
-
-	if (psProcessStats == NULL)
-	{
 #if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-		PVR_DPF((PVR_DBG_ERROR, "%s UNABLE TO CREATE process_stats entry for pid %d [%s] (" IMG_SIZE_FMTSPEC " bytes)", __FUNCTION__, currentPid, OSGetCurrentProcessName(), uiBytes));
-#endif
-		if (psRecord != NULL)
+		if (eProcSearch == PVRSRV_PROC_RESURRECTED)
 		{
-			OSFreeMemNoStats(psRecord);
+			PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Process stat incremented on 'dead' process PID(%d)",
+				 __func__, currentPid));
+			/* Move process from dead list to live list */
+			_MoveProcessToLiveList(psProcessStats);
 		}
-		return;
+#endif
+		OSLockRelease(g_psLinkedListLock);
 	}
 
 	OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
 
-	psMemoryStats = psProcessStats->psMemoryStats;
-
 	/* Insert the memory record... */
 	if (psRecord != NULL)
 	{
-		List_PVRSRV_MEM_ALLOC_REC_Insert(&psMemoryStats->psMemoryRecords, psRecord);
+		List_PVRSRV_MEM_ALLOC_REC_Insert(&psProcessStats->psMemoryRecords, psRecord);
 	}
 
 	/* Update the memory watermarks... */
 	switch (eAllocType)
 	{
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
 		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
 		{
 			if (psRecord != NULL)
@@ -1852,11 +1559,7 @@ _PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 			psProcessStats->ui32StatAllocFlags |= (IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_VMALLOC-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 		}
 		break;
-#else
-		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
-		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
-		break;
-#endif
+
 		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:
 		{
 			if (psRecord != NULL)
@@ -1962,27 +1665,11 @@ _PVRSRVStatsAddMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	}
 	OSLockRelease(psProcessStats->hLock);
 
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	if (eProcSearch == PVRSRV_PROC_RESURRECTED)
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Process stat incremented on 'dead' "
-				"process PID(%d)",__FUNCTION__, currentPid));
-		/* Move process from dead list to live list */
-		OSLockAcquire(g_psLinkedListLock);
-		_MoveProcessToLiveList(psProcessStats);
-		OSLockRelease(g_psLinkedListLock);
-#if defined(ENABLE_DEBUGFS_PIDS) && defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-		_MoveProcessToLiveListDebugFS(psProcessStats);
-#endif
-	}
-#endif
-
 	return;
 
 #if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
 e0:
 	OSFreeMemNoStats(psRecord);
-	OSFreeMemNoStats(psProcessStats);
 	return;
 #endif
 #endif
@@ -1997,31 +1684,27 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	IMG_PID				   currentCleanupPid = PVRSRVGetPurgeConnectionPid();
 	PVRSRV_DATA*		   psPVRSRVData = PVRSRVGetPVRSRVData();
 	PVRSRV_PROCESS_STATS*  psProcessStats = NULL;
-	PVRSRV_MEMORY_STATS*   psMemoryStats  = NULL;
 	PVRSRV_MEM_ALLOC_REC*  psRecord		  = NULL;
 	IMG_BOOL			   bFound	      = IMG_FALSE;
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
 	if (!bProcessStatsInitialised)
 	{
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
+		PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Called when process statistics module is not initialised",
+				 __func__));
+#endif
 		return;
 	}
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	else
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Called when process statistics module"
-				"is not initialised", __FUNCTION__));
-	}
-#endif
-
 
 	/* Lock while we find the correct process and remove this record... */
 	OSLockAcquire(g_psLinkedListLock);
 
 	if (psPVRSRVData)
 	{
-		if ( (currentPid == psPVRSRVData->cleanupThreadPid) &&
-			 (currentCleanupPid != 0))
+		if ((currentPid == psPVRSRVData->cleanupThreadPid) &&
+		    (currentCleanupPid != 0))
 		{
 			psProcessStats = _FindProcessStats(currentCleanupPid);
 		}
@@ -2036,8 +1719,7 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	}
 	if (psProcessStats != NULL)
 	{
-		psMemoryStats = psProcessStats->psMemoryStats;
-		psRecord      = psMemoryStats->psMemoryRecords;
+		psRecord      = psProcessStats->psMemoryRecords;
 		while (psRecord != NULL)
 		{
 			if (psRecord->ui64Key == ui64Key  &&  psRecord->eAllocType == eAllocType)
@@ -2053,7 +1735,7 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	/* If not found, we need to do a full search in case it was allocated to a different PID... */
 	if (!bFound)
 	{
-		PVRSRV_PROCESS_STATS*  psProcessStatsAlreadyChecked = psProcessStats;
+		PVRSRV_PROCESS_STATS* psProcessStatsAlreadyChecked = psProcessStats;
 
 		/* Search all live lists first... */
 		psProcessStats = g_psLiveList;
@@ -2061,8 +1743,7 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		{
 			if (psProcessStats != psProcessStatsAlreadyChecked)
 			{
-				psMemoryStats = psProcessStats->psMemoryStats;
-				psRecord      = psMemoryStats->psMemoryRecords;
+				psRecord      = psProcessStats->psMemoryRecords;
 				while (psRecord != NULL)
 				{
 					if (psRecord->ui64Key == ui64Key  &&  psRecord->eAllocType == eAllocType)
@@ -2091,8 +1772,7 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 			{
 				if (psProcessStats != psProcessStatsAlreadyChecked)
 				{
-					psMemoryStats = psProcessStats->psMemoryStats;
-					psRecord      = psMemoryStats->psMemoryRecords;
+					psRecord      = psProcessStats->psMemoryRecords;
 					while (psRecord != NULL)
 					{
 						if (psRecord->ui64Key == ui64Key  &&  psRecord->eAllocType == eAllocType)
@@ -2121,7 +1801,7 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		_decrease_global_stat(eAllocType, psRecord->uiBytes);
 
 		OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-	
+
 		_DecreaseProcStatValue(eAllocType,
 		                       psProcessStats,
 		                       psRecord->uiBytes);
@@ -2137,15 +1817,6 @@ PVRSRVStatsRemoveMemAllocRecord(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 			OSLockAcquire(g_psLinkedListLock);
 			_MoveProcessToDeadList(psProcessStats);
 			OSLockRelease(g_psLinkedListLock);
-#if defined(ENABLE_DEBUGFS_PIDS)
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockAcquire(psProcessStats->hLock);
-#endif
-			_MoveProcessToDeadListDebugFS(psProcessStats);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockRelease(psProcessStats->hLock);
-#endif
-#endif
 
 			/* Check if the dead list needs to be reduced */
 			_CompressMemoryUsage();
@@ -2177,46 +1848,45 @@ PVRSRVStatsIncrMemAllocStatAndTrack(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	IMG_BOOL bRes = IMG_FALSE;
 	_PVR_STATS_TRACKING_HASH_ENTRY *psNewTrackingHashEntry = NULL;
 
-	if (!bProcessStatsInitialised || (gpsSizeTrackingHashTable == NULL) )
+	if (!bProcessStatsInitialised || (gpsSizeTrackingHashTable == NULL))
 	{
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
+		PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Called when process statistics module is not initialised",
+				 __func__));
+#endif
 		return;
 	}
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	else
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Called when process statistics module"
-				"is not initialised", __FUNCTION__));
-	}
-#endif
-
 
 	/* Alloc untracked memory for the new hash table entry */
 	psNewTrackingHashEntry = (_PVR_STATS_TRACKING_HASH_ENTRY *)OSAllocMemNoStats(sizeof(*psNewTrackingHashEntry));
-	if (psNewTrackingHashEntry)
+	if (psNewTrackingHashEntry == NULL)
 	{
-		/* Fill-in the size of the allocation and PID of the allocating process */
-		psNewTrackingHashEntry->uiSizeInBytes = uiBytes;
-		psNewTrackingHashEntry->uiPid = uiPid;
-		OSLockAcquire(gpsSizeTrackingHashTableLock);
-		/* Insert address of the new struct into the hash table */
-		bRes = HASH_Insert(gpsSizeTrackingHashTable, uiCpuVAddr, (uintptr_t)psNewTrackingHashEntry);
-		OSLockRelease(gpsSizeTrackingHashTableLock);
+		PVR_DPF((PVR_DBG_ERROR,
+				"*** %s : @ line %d Failed to alloc memory for psNewTrackingHashEntry!",
+				__func__, __LINE__));
+		return;
 	}
 
-	if (psNewTrackingHashEntry)
+	/* Fill-in the size of the allocation and PID of the allocating process */
+	psNewTrackingHashEntry->uiSizeInBytes = uiBytes;
+	psNewTrackingHashEntry->uiPid = uiPid;
+	OSLockAcquire(gpsSizeTrackingHashTableLock);
+	/* Insert address of the new struct into the hash table */
+	bRes = HASH_Insert(gpsSizeTrackingHashTable, uiCpuVAddr, (uintptr_t)psNewTrackingHashEntry);
+	OSLockRelease(gpsSizeTrackingHashTableLock);
+	if (bRes)
 	{
-		if (bRes)
-		{
-			PVRSRVStatsIncrMemAllocStat(eAllocType, uiBytes, uiPid);
-		}
-		else
-		{
-			PVR_DPF((PVR_DBG_ERROR, "*** %s : @ line %d HASH_Insert() failed!!", __FUNCTION__, __LINE__));
-		}
+		PVRSRVStatsIncrMemAllocStat(eAllocType, uiBytes, uiPid);
 	}
 	else
 	{
-		PVR_DPF((PVR_DBG_ERROR, "*** %s : @ line %d Failed to alloc memory for psNewTrackingHashEntry!!", __FUNCTION__, __LINE__));
+		PVR_DPF((PVR_DBG_ERROR, "*** %s : @ line %d HASH_Insert() failed!",
+				 __func__, __LINE__));
+		/* Free the memory allocated for psNewTrackingHashEntry, as we
+		 * failed to insert it into the Hash table.
+		 */
+		OSFreeMemNoStats(psNewTrackingHashEntry);
 	}
 }
 
@@ -2226,38 +1896,31 @@ PVRSRVStatsIncrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
                             IMG_PID currentPid)
 
 {
-	IMG_PID				   currentCleanupPid = PVRSRVGetPurgeConnectionPid();
-	PVRSRV_DATA* 		   psPVRSRVData = PVRSRVGetPVRSRVData();
-	PVRSRV_PROCESS_STATS*  psProcessStats = NULL;
+	IMG_PID				  currentCleanupPid = PVRSRVGetPurgeConnectionPid();
+	PVRSRV_DATA*		  psPVRSRVData = PVRSRVGetPVRSRVData();
+	PVRSRV_PROCESS_STATS* psProcessStats = NULL;
 	enum { PVRSRV_PROC_NOTFOUND,
 	       PVRSRV_PROC_FOUND,
 	       PVRSRV_PROC_RESURRECTED
 	     } eProcSearch = PVRSRV_PROC_FOUND;
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	PVRSRV_ERROR eError;
-	IMG_CHAR				acFolderName[30];
-	IMG_CHAR				*pszProcName = OSGetCurrentProcessName();
-#endif
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
 	if (!bProcessStatsInitialised)
 	{
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
+		PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Called when process statistics module is not initialised",
+				 __func__));
+#endif
 		return;
 	}
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-	else
-	{
-		PVR_DPF((PVR_DBG_WARNING, "%s: Called when process statistics module"
-				"is not initialised", __FUNCTION__));
-	}
-#endif
 
 	_increase_global_stat(eAllocType, uiBytes);
 	OSLockAcquire(g_psLinkedListLock);
 	if (psPVRSRVData)
 	{
-		if ( (currentPid == psPVRSRVData->cleanupThreadPid) &&
-			 (currentCleanupPid != 0))
+		if ((currentPid == psPVRSRVData->cleanupThreadPid) &&
+		    (currentCleanupPid != 0))
 		{
 			psProcessStats = _FindProcessStats(currentCleanupPid);
 		}
@@ -2286,85 +1949,18 @@ PVRSRVStatsIncrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		eProcSearch = PVRSRV_PROC_NOTFOUND;
 
 #if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-		PVR_DPF((PVR_DBG_WARNING, "%s: Process stat increment called for 'unknown' "
-				"process PID(%d)",__FUNCTION__, currentPid));
-
-		strncpy(acFolderName, pszProcName, sizeof(acFolderName));
-		StripBadChars(acFolderName);
+		PVR_DPF((PVR_DBG_WARNING,
+				 "%s: Process stat increment called for 'unknown' process PID(%d)",
+				 __func__, currentPid));
 
 		if (bProcessStatsInitialised)
 		{
-			psProcessStats = OSAllocZMemNoStats(sizeof(PVRSRV_PROCESS_STATS));
-			if (psProcessStats == NULL)
+			if (_AllocateProcessStats(&psProcessStats, currentPid) != PVRSRV_OK)
 			{
 				return;
 			}
-
-			psProcessStats->eStructureType  = PVRSRV_STAT_STRUCTURE_PROCESS;
-			psProcessStats->pid             = currentPid;
-			psProcessStats->ui32RefCount    = 1;
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSAtomicWrite(&psProcessStats->iMemRefCount, 1);
-#else
-			psProcessStats->ui32MemRefCount = 1;
-#endif
-			psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_CONNECTIONS]     = 1;
-			psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_MAX_CONNECTIONS] = 1;
-
-			eError = OSLockCreateNoStats(&psProcessStats->hLock ,LOCK_TYPE_NONE);
-			if (eError != PVRSRV_OK)
-			{
-				OSFreeMemNoStats(psProcessStats);
-				return;
-			}
-
-#if defined(PVRSRV_ENABLE_MEMORY_STATS)
-			psProcessStats->psMemoryStats = OSAllocZMemNoStats(sizeof(PVRSRV_MEMORY_STATS));
-			if (psProcessStats->psMemoryStats == NULL)
-			{
-				OSLockDestroyNoStats(psProcessStats->hLock);
-				OSFreeMemNoStats(psProcessStats);
-				return;
-			}
-			psProcessStats->psMemoryStats->eStructureType = PVRSRV_STAT_STRUCTURE_MEMORY;
-#endif
-
-#if defined(PVR_RI_DEBUG)
-			psProcessStats->psRIMemoryStats = OSAllocZMemNoStats(sizeof(PVRSRV_RI_MEMORY_STATS));
-			if (psProcessStats->psRIMemoryStats == NULL)
-			{
-				OSFreeMemNoStats(psProcessStats->psMemoryStats);
-				OSLockDestroyNoStats(psProcessStats->hLock);
-				OSFreeMemNoStats(psProcessStats);
-				return;
-			}
-			psProcessStats->psRIMemoryStats->eStructureType = PVRSRV_STAT_STRUCTURE_RIMEMORY;
-			psProcessStats->psRIMemoryStats->pid            = currentPid;
-#endif
-
-#if defined(PVRSRV_ENABLE_CACHEOP_STATS)
-			psProcessStats->psCacheOpStats = OSAllocZMemNoStats(sizeof(PVRSRV_CACHEOP_STATS));
-			if (psProcessStats->psCacheOpStats == NULL)
-			{
-				OSFreeMemNoStats(psProcessStats->psMemoryStats);
-				OSFreeMemNoStats(psProcessStats->psRIMemoryStats);
-				OSLockDestroyNoStats(psProcessStats->hLock);
-				OSFreeMemNoStats(psProcessStats);
-				return;
-			}
-			psProcessStats->psCacheOpStats->eStructureType = PVRSRV_STAT_STRUCTURE_CACHEOP;
-#endif
-
 			/* Add it to the live list... */
 			_AddProcessStatsToFrontOfLiveList(psProcessStats);
-
-#if defined(ENABLE_DEBUGFS_PIDS)
-			/* Create the process stat in the OS... */
-			OSSNPrintf(psProcessStats->szFolderName, sizeof(psProcessStats->szFolderName),
-					"%d_%s", currentPid, acFolderName);
-
-			_CreatePIDOSStatisticEntries(psProcessStats, pvOSLivePidFolder);
-#endif
 		}
 #else
 		OSLockRelease(g_psLinkedListLock);
@@ -2374,14 +1970,26 @@ PVRSRVStatsIncrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 
 	if (psProcessStats != NULL)
 	{
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
+		if (eProcSearch == PVRSRV_PROC_RESURRECTED)
+		{
+			PVR_DPF((PVR_DBG_WARNING,
+					 "%s: Process stat incremented on 'dead' process PID(%d)",
+					 __func__, currentPid));
+
+			/* Move process from dead list to live list */
+			_MoveProcessToLiveList(psProcessStats);
+		}
+#endif
 		OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-		/*Release the list lock as soon as we acquire the process lock,
-		 * this ensures if the process is in deadlist the entry cannot be deleted or modified */
+		/* Release the list lock as soon as we acquire the process lock,
+		 * this ensures if the process is in deadlist the entry cannot be
+		 * deleted or modified
+		 */
 		OSLockRelease(g_psLinkedListLock);
 		/* Update the memory watermarks... */
 		switch (eAllocType)
 		{
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
 			case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
 			{
 				INCREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_KMALLOC, (IMG_UINT32)uiBytes);
@@ -2397,11 +2005,7 @@ PVRSRVStatsIncrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 				psProcessStats->ui32StatAllocFlags |= (IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_VMALLOC-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
 			break;
-#else
-			case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
-			case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
-			break;
-#endif
+
 			case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:
 			{
 				INCREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA, (IMG_UINT32)uiBytes);
@@ -2462,22 +2066,6 @@ PVRSRVStatsIncrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 			break;
 		}
 		OSLockRelease(psProcessStats->hLock);
-
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-		if (eProcSearch == PVRSRV_PROC_RESURRECTED)
-		{
-			PVR_DPF((PVR_DBG_WARNING, "%s: Process stat incremented on 'dead' "
-				"process PID(%d)",__FUNCTION__, currentPid));
-
-			/* Move process from dead list to live list */
-			OSLockAcquire(g_psLinkedListLock);
-			_MoveProcessToLiveList(psProcessStats);
-			OSLockRelease(g_psLinkedListLock);
-#if defined(ENABLE_DEBUGFS_PIDS)
-			_MoveProcessToLiveListDebugFS(psProcessStats);
-#endif
-		}
-#endif
 	}
 
 }
@@ -2489,12 +2077,11 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 {
 	switch (eAllocType)
 	{
-	#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
 		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_KMALLOC, (IMG_UINT32)uiBytes);
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_TOTAL, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_KMALLOC] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_KMALLOC] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_KMALLOC-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2505,22 +2092,18 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_VMALLOC, (IMG_UINT32)uiBytes);
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_TOTAL, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_VMALLOC] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_VMALLOC] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_VMALLOC-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
 		}
 		break;
-	#else
-		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
-		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
-		break;
-	#endif
+
 		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA, (IMG_UINT32)uiBytes);
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_TOTAL, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2530,7 +2113,7 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		case PVRSRV_MEM_ALLOC_TYPE_VMAP_PT_UMA:
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_VMAP_PT_UMA, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_VMAP_PT_UMA] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_VMAP_PT_UMA] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_VMAP_PT_UMA-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2541,7 +2124,7 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA, (IMG_UINT32)uiBytes);
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_TOTAL, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2551,7 +2134,7 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		case PVRSRV_MEM_ALLOC_TYPE_IOREMAP_PT_LMA:
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_IOREMAP_PT_LMA, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_IOREMAP_PT_LMA] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_IOREMAP_PT_LMA] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_IOREMAP_PT_LMA-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2562,7 +2145,7 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES, (IMG_UINT32)uiBytes);
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_TOTAL, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2573,7 +2156,7 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES, (IMG_UINT32)uiBytes);
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_TOTAL, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2583,7 +2166,7 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 		case PVRSRV_MEM_ALLOC_TYPE_MAP_UMA_LMA_PAGES:
 		{
 			DECREASE_STAT_VALUE(psProcessStats, PVRSRV_PROCESS_STAT_TYPE_MAP_UMA_LMA_PAGES, (IMG_UINT32)uiBytes);
-			if( psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_MAP_UMA_LMA_PAGES] == 0 )
+			if (psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_MAP_UMA_LMA_PAGES] == 0)
 			{
 				psProcessStats->ui32StatAllocFlags &= ~(IMG_UINT32)(1 << (PVRSRV_PROCESS_STAT_TYPE_MAP_UMA_LMA_PAGES-PVRSRV_PROCESS_STAT_TYPE_KMALLOC));
 			}
@@ -2600,26 +2183,18 @@ _DecreaseProcStatValue(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 }
 
 #if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
-void RawProcessStatsPrintElements(void *pvFile,
-                                  void *pvStatPtr,
-                                  OS_STATS_PRINTF_FUNC *pfnOSStatsPrintf)
+int RawProcessStatsPrintElements(OSDI_IMPL_ENTRY *psEntry, void *pvData)
 {
 	PVRSRV_PROCESS_STATS *psProcessStats;
 
-	if (pfnOSStatsPrintf == NULL)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: pfnOSStatsPrintf not set", __func__));
-		return;
-	}
-
-	pfnOSStatsPrintf(pvFile, "%s,%s,%s,%s,%s,%s\n",
-	                 "PID",
-	                 "MemoryUsageKMalloc",           // PVRSRV_PROCESS_STAT_TYPE_KMALLOC
-	                 "MemoryUsageAllocPTMemoryUMA",  // PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA
-	                 "MemoryUsageAllocPTMemoryLMA",  // PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA
-	                 "MemoryUsageAllocGPUMemLMA",    // PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES
-	                 "MemoryUsageAllocGPUMemUMA"     // PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES
-	                 );
+	DIPrintf(psEntry,
+	         "%s,%s,%s,%s,%s,%s\n",
+	         "PID",
+	         "MemoryUsageKMalloc",           // PVRSRV_PROCESS_STAT_TYPE_KMALLOC
+	         "MemoryUsageAllocPTMemoryUMA",  // PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA
+	         "MemoryUsageAllocPTMemoryLMA",  // PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA
+	         "MemoryUsageAllocGPUMemLMA",    // PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES
+	         "MemoryUsageAllocGPUMemUMA");   // PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES
 
 	OSLockAcquire(g_psLinkedListLock);
 
@@ -2629,28 +2204,60 @@ void RawProcessStatsPrintElements(void *pvFile,
 	{
 		if (psProcessStats->pid != PVR_SYS_ALLOC_PID)
 		{
-			pfnOSStatsPrintf(pvFile, "%d,%d,%d,%d,%d,%d\n",
-							 psProcessStats->pid,
-							 psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_KMALLOC],
-							 psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA],
-							 psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA],
-							 psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES],
-							 psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES]
-							 );
+			DIPrintf(psEntry,
+			         "%d,%d,%d,%d,%d,%d\n",
+			         psProcessStats->pid,
+			         psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_KMALLOC],
+			         psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA],
+			         psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA],
+			         psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES],
+			         psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES]);
 		}
 
 		psProcessStats = psProcessStats->psNext;
 	}
 
 	OSLockRelease(g_psLinkedListLock);
+
+	return 0;
 } /* RawProcessStatsPrintElements */
+#endif
+
+#if defined(CONFIG_DUMP_TASKS_MEM)
+unsigned long get_gpumem_by_pid(pid_t pid, int gpu_mem_type)
+{
+	unsigned long pid_gpu = 0;
+#if defined(PVRSRV_ENABLE_MEMTRACK_STATS_FILE)
+	PVRSRV_PROCESS_STATS *psProcessStats;
+	OSLockAcquire(g_psLinkedListLock);
+
+	psProcessStats = g_psLiveList;
+
+	while (psProcessStats != NULL)
+	{
+		if (psProcessStats->pid == pid)
+		{
+			pid_gpu = psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_KMALLOC]
+							 + psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA]
+							 + psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA]
+							 + psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES]
+							 + psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES];
+			break;
+		}
+
+		psProcessStats = psProcessStats->psNext;
+	}
+	OSLockRelease(g_psLinkedListLock);
+#endif
+	return pid_gpu/1024;
+}
+EXPORT_SYMBOL(get_gpumem_by_pid);
 #endif
 
 void
 PVRSRVStatsDecrMemKAllocStat(size_t uiBytes,
                              IMG_PID decrPID)
 {
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
 	PVRSRV_PROCESS_STATS*  psProcessStats;
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
@@ -2673,7 +2280,6 @@ PVRSRVStatsDecrMemKAllocStat(size_t uiBytes,
 	}
 
 	OSLockRelease(g_psLinkedListLock);
-#endif
 }
 
 static void
@@ -2713,7 +2319,7 @@ PVRSRVStatsDecrMemAllocStatAndUntrack(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 {
 	_PVR_STATS_TRACKING_HASH_ENTRY *psTrackingHashEntry = NULL;
 
-	if (!bProcessStatsInitialised || (gpsSizeTrackingHashTable == NULL) )
+	if (!bProcessStatsInitialised || (gpsSizeTrackingHashTable == NULL))
 	{
 		return;
 	}
@@ -2734,7 +2340,7 @@ PVRSRVStatsDecrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 							IMG_PID currentPid)
 {
 	IMG_PID				   currentCleanupPid = PVRSRVGetPurgeConnectionPid();
-	PVRSRV_DATA* 		   psPVRSRVData = PVRSRVGetPVRSRVData();
+	PVRSRV_DATA*		   psPVRSRVData = PVRSRVGetPVRSRVData();
 	PVRSRV_PROCESS_STATS*  psProcessStats = NULL;
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
@@ -2748,8 +2354,8 @@ PVRSRVStatsDecrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	OSLockAcquire(g_psLinkedListLock);
 	if (psPVRSRVData)
 	{
-		if ( (currentPid == psPVRSRVData->cleanupThreadPid) &&
-			 (currentCleanupPid != 0))
+		if ((currentPid == psPVRSRVData->cleanupThreadPid) &&
+		    (currentCleanupPid != 0))
 		{
 			psProcessStats = _FindProcessStats(currentCleanupPid);
 		}
@@ -2767,8 +2373,10 @@ PVRSRVStatsDecrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 	if (psProcessStats != NULL)
 	{
 		OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-		/*Release the list lock as soon as we acquire the process lock,
-		 * this ensures if the process is in deadlist the entry cannot be deleted or modified */
+		/* Release the list lock as soon as we acquire the process lock,
+		 * this ensures if the process is in deadlist the entry cannot be
+		 * deleted or modified
+		 */
 		OSLockRelease(g_psLinkedListLock);
 		/* Update the memory watermarks... */
 		_DecreaseProcStatValue(eAllocType,
@@ -2783,15 +2391,6 @@ PVRSRVStatsDecrMemAllocStat(PVRSRV_MEM_ALLOC_TYPE eAllocType,
 			OSLockAcquire(g_psLinkedListLock);
 			_MoveProcessToDeadList(psProcessStats);
 			OSLockRelease(g_psLinkedListLock);
-#if defined(ENABLE_DEBUGFS_PIDS)
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockAcquire(psProcessStats->hLock);
-#endif
-			_MoveProcessToDeadListDebugFS(psProcessStats);
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			OSLockRelease(psProcessStats->hLock);
-#endif
-#endif
 
 			/* Check if the dead list needs to be reduced */
 			_CompressMemoryUsage();
@@ -2820,17 +2419,63 @@ PVRSRVStatsDecrMemAllocPoolStat(size_t uiBytes)
 }
 
 void
+PVRSRVStatsUpdateOOMStats(IMG_UINT32 ui32OOMStatType,
+			  IMG_PID pidOwner)
+{
+	PVRSRV_PROCESS_STAT_TYPE eOOMStatType = (PVRSRV_PROCESS_STAT_TYPE) ui32OOMStatType;
+	IMG_PID	pidCurrent = pidOwner;
+	PVRSRV_PROCESS_STATS* psProcessStats;
+
+	/* Don't do anything if we are not initialised or we are shutting down! */
+	if (!bProcessStatsInitialised)
+	{
+		return;
+	}
+
+	/* Lock while we find the correct process and update the record... */
+	OSLockAcquire(g_psLinkedListLock);
+
+	psProcessStats = _FindProcessStats(pidCurrent);
+	if (psProcessStats != NULL)
+	{
+		OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
+		psProcessStats->i32StatValue[eOOMStatType]++;
+		OSLockRelease(psProcessStats->hLock);
+	}
+	else
+	{
+		PVR_DPF((PVR_DBG_WARNING, "PVRSRVStatsUpdateOOMStats: Process not found for Pid=%d", pidCurrent));
+	}
+
+	OSLockRelease(g_psLinkedListLock);
+} /* PVRSRVStatsUpdateOOMStats */
+
+PVRSRV_ERROR
+PVRSRVServerUpdateOOMStats(IMG_UINT32 ui32OOMStatType,
+			   IMG_PID pidOwner)
+{
+	if (ui32OOMStatType >= PVRSRV_PROCESS_STAT_TYPE_COUNT)
+	{
+		return PVRSRV_ERROR_INVALID_PARAMS;
+	}
+
+	PVRSRVStatsUpdateOOMStats(ui32OOMStatType, pidOwner);
+
+	return PVRSRV_OK;
+}
+
+void
 PVRSRVStatsUpdateRenderContextStats(IMG_UINT32 ui32TotalNumPartialRenders,
 									IMG_UINT32 ui32TotalNumOutOfMemory,
 									IMG_UINT32 ui32NumTAStores,
 									IMG_UINT32 ui32Num3DStores,
-									IMG_UINT32 ui32NumSHStores,
 									IMG_UINT32 ui32NumCDMStores,
+									IMG_UINT32 ui32NumTDMStores,
 									IMG_PID pidOwner)
 {
 	IMG_PID	pidCurrent = pidOwner;
 
-	PVRSRV_PROCESS_STATS*  psProcessStats;
+	PVRSRV_PROCESS_STATS* psProcessStats;
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
 	if (!bProcessStatsInitialised)
@@ -2849,13 +2494,13 @@ PVRSRVStatsUpdateRenderContextStats(IMG_UINT32 ui32TotalNumPartialRenders,
 		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_RC_OOMS]      += ui32TotalNumOutOfMemory;
 		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_RC_TA_STORES] += ui32NumTAStores;
 		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_RC_3D_STORES] += ui32Num3DStores;
-		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_RC_SH_STORES] += ui32NumSHStores;
 		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_RC_CDM_STORES]+= ui32NumCDMStores;
+		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_RC_TDM_STORES]+= ui32NumTDMStores;
 		OSLockRelease(psProcessStats->hLock);
 	}
 	else
 	{
-		PVR_DPF((PVR_DBG_WARNING, "PVRSRVStatsUpdateRenderContextStats: Null process. Pid=%d", pidCurrent));
+		PVR_DPF((PVR_DBG_WARNING, "PVRSRVStatsUpdateRenderContextStats: Process not found for Pid=%d", pidCurrent));
 	}
 
 	OSLockRelease(g_psLinkedListLock);
@@ -2866,8 +2511,8 @@ PVRSRVStatsUpdateZSBufferStats(IMG_UINT32 ui32NumReqByApp,
 							   IMG_UINT32 ui32NumReqByFW,
 							   IMG_PID owner)
 {
-	IMG_PID				   currentPid = (owner==0)?OSGetCurrentClientProcessIDKM():owner;
-	PVRSRV_PROCESS_STATS*  psProcessStats;
+	IMG_PID				  currentPid = (owner==0)?OSGetCurrentClientProcessIDKM():owner;
+	PVRSRV_PROCESS_STATS* psProcessStats;
 
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
@@ -2898,8 +2543,8 @@ PVRSRVStatsUpdateFreelistStats(IMG_UINT32 ui32NumGrowReqByApp,
 							   IMG_UINT32 ui32NumHighPages,
 							   IMG_PID ownerPid)
 {
-	IMG_PID				   currentPid = (ownerPid!=0)?ownerPid:OSGetCurrentClientProcessIDKM();
-	PVRSRV_PROCESS_STATS*  psProcessStats;
+	IMG_PID				  currentPid = (ownerPid!=0)?ownerPid:OSGetCurrentClientProcessIDKM();
+	PVRSRV_PROCESS_STATS* psProcessStats;
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
 	if (!bProcessStatsInitialised)
@@ -2914,33 +2559,94 @@ PVRSRVStatsUpdateFreelistStats(IMG_UINT32 ui32NumGrowReqByApp,
 
 	if (psProcessStats != NULL)
 	{
-		/* Avoid signed / unsigned mismatch which is flagged by some compilers */
-		IMG_INT32 a, b;
 
 		OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
 		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_GROW_REQS_BY_APP] += ui32NumGrowReqByApp;
 		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_GROW_REQS_BY_FW]  += ui32NumGrowReqByFW;
 
-		a=psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_PAGES_INIT];
-		b=(IMG_INT32)(ui32InitFLPages);
-		UPDATE_MAX_VALUE(a, b);
+		UPDATE_MAX_VALUE(psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_PAGES_INIT],
+				(IMG_INT32) ui32InitFLPages);
 
+		UPDATE_MAX_VALUE(psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_MAX_PAGES],
+				(IMG_INT32) ui32NumHighPages);
 
-		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_PAGES_INIT]=a;
-		ui32InitFLPages=(IMG_UINT32)b;
-
-		a=psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_MAX_PAGES];
-		b=(IMG_INT32)ui32NumHighPages;
-
-		UPDATE_MAX_VALUE(a, b);
-		psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_FREELIST_PAGES_INIT]=a;
-		ui32InitFLPages=(IMG_UINT32)b;
 		OSLockRelease(psProcessStats->hLock);
 
 	}
 
 	OSLockRelease(g_psLinkedListLock);
 } /* PVRSRVStatsUpdateFreelistStats */
+
+
+#if defined(ENABLE_DEBUGFS_PIDS)
+
+int
+GenericStatsPrintElementsLive(OSDI_IMPL_ENTRY *psEntry, void *pvData)
+{
+	PVRSRV_STAT_PV_DATA *psStatType = DIGetPrivData(psEntry);
+	PVRSRV_PROCESS_STATS* psProcessStats;
+
+	PVR_UNREFERENCED_PARAMETER(pvData);
+
+	PVR_ASSERT(psStatType->pfnStatsPrintElements != NULL);
+
+	DIPrintf(psEntry, "%s\n", psStatType->szLiveStatsHeaderStr);
+
+	OSLockAcquire(g_psLinkedListLock);
+
+	psProcessStats = g_psLiveList;
+
+	if (psProcessStats == NULL)
+	{
+		DIPrintf(psEntry, "No Stats to display\n%s\n", g_szSeparatorStr);
+	}
+	else
+	{
+		while (psProcessStats != NULL)
+		{
+			psStatType->pfnStatsPrintElements(psEntry, psProcessStats);
+			psProcessStats = psProcessStats->psNext;
+			DIPrintf(psEntry, "%s\n", g_szSeparatorStr);
+		}
+	}
+	OSLockRelease(g_psLinkedListLock);
+
+	return 0;
+}
+
+int
+GenericStatsPrintElementsRetired(OSDI_IMPL_ENTRY *psEntry, void *pvData)
+{
+	PVRSRV_STAT_PV_DATA *psStatType = DIGetPrivData(psEntry);
+	PVRSRV_PROCESS_STATS* psProcessStats;
+
+	PVR_UNREFERENCED_PARAMETER(pvData);
+
+	PVR_ASSERT(psStatType->pfnStatsPrintElements != NULL);
+
+	DIPrintf(psEntry, "%s\n", psStatType->szRetiredStatsHeaderStr);
+
+	OSLockAcquire(g_psLinkedListLock);
+
+	psProcessStats = g_psDeadList;
+
+	if (psProcessStats == NULL)
+	{
+		DIPrintf(psEntry, "No Stats to display\n%s\n", g_szSeparatorStr);
+	}
+	else
+	{
+		while (psProcessStats != NULL)
+		{
+			psStatType->pfnStatsPrintElements(psEntry, psProcessStats);
+			psProcessStats = psProcessStats->psNext;
+			DIPrintf(psEntry, "%s\n", g_szSeparatorStr);
+		}
+	}
+	OSLockRelease(g_psLinkedListLock);
+
+	return 0;
+}
 
 #if defined(PVRSRV_ENABLE_PERPID_STATS)
 /*************************************************************************/ /*!
@@ -2950,44 +2656,33 @@ PVRSRVStatsUpdateFreelistStats(IMG_UINT32 ui32NumGrowReqByApp,
 @Input          pfnOSStatsPrintf  Printf function to use for output.
 */ /**************************************************************************/
 void
-ProcessStatsPrintElements(void *pvFile,
-						  void *pvStatPtr,
-						  OS_STATS_PRINTF_FUNC* pfnOSStatsPrintf)
+ProcessStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                          PVRSRV_PROCESS_STATS *psProcessStats)
 {
-	PVRSRV_STAT_STRUCTURE_TYPE*  peStructureType = (PVRSRV_STAT_STRUCTURE_TYPE*) pvStatPtr;
-	PVRSRV_PROCESS_STATS*	     psProcessStats  = (PVRSRV_PROCESS_STATS*) pvStatPtr;
-	IMG_UINT32					 ui32StatNumber = 0;
-
-	if (peStructureType == NULL  ||  *peStructureType != PVRSRV_STAT_STRUCTURE_PROCESS)
-	{
-		PVR_ASSERT(peStructureType != NULL  &&  *peStructureType == PVRSRV_STAT_STRUCTURE_PROCESS);
-		return;
-	}
-
-	if (pfnOSStatsPrintf == NULL)
-	{
-		return;
-	}
+	IMG_UINT32 ui32StatNumber;
 
 	OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
 
-	pfnOSStatsPrintf(pvFile, "PID %d\n", psProcessStats->pid);
+	DIPrintf(psEntry, "PID %u\n", psProcessStats->pid);
 
 	/* Loop through all the values and print them... */
-	while (ui32StatNumber < PVRSRV_PROCESS_STAT_TYPE_COUNT)
+	for (ui32StatNumber = 0;
+	     ui32StatNumber < ARRAY_SIZE(pszProcessStatType);
+	     ui32StatNumber++)
 	{
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-		if (OSAtomicRead(&psProcessStats->iMemRefCount) > 0)
-#else
-		if (psProcessStats->ui32MemRefCount > 0)
-#endif
+		if (OSStringNCompare(pszProcessStatType[ui32StatNumber], "", 1) != 0)
 		{
-#if defined(PVR_RI_DEBUG)
-			if ((ui32StatNumber == PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES) || (ui32StatNumber == PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES))
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
+			if ((ui32StatNumber == PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES) ||
+			    (ui32StatNumber == PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES))
 			{
 				/* get the stat from RI */
-				IMG_INT32 ui32Total = RITotalAllocProcessKM(psProcessStats->psRIMemoryStats->pid, (ui32StatNumber == PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES) ? PHYS_HEAP_TYPE_LMA : PHYS_HEAP_TYPE_UMA);
-				pfnOSStatsPrintf(pvFile, pszProcessStatFmt[ui32StatNumber], ui32Total, ui32Total>>10 );
+				IMG_INT32 ui32Total = RITotalAllocProcessKM(psProcessStats->pid,
+									    (ui32StatNumber == PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES)
+									    ? PHYS_HEAP_TYPE_LMA : PHYS_HEAP_TYPE_UMA);
+
+				DIPrintf(psEntry, "%-34s%10d %8dK\n",
+						 pszProcessStatType[ui32StatNumber], ui32Total, ui32Total>>10);
 			}
 			else
 #endif
@@ -2995,24 +2690,19 @@ ProcessStatsPrintElements(void *pvFile,
 				if (ui32StatNumber >= PVRSRV_PROCESS_STAT_TYPE_KMALLOC &&
 					ui32StatNumber <= PVRSRV_PROCESS_STAT_TYPE_TOTAL_MAX)
 				{
-					pfnOSStatsPrintf(pvFile, pszProcessStatFmt[ui32StatNumber], psProcessStats->i32StatValue[ui32StatNumber], psProcessStats->i32StatValue[ui32StatNumber] >> 10);
-
+					DIPrintf(psEntry, "%-34s%10d %8dK\n",
+							 pszProcessStatType[ui32StatNumber],
+							 psProcessStats->i32StatValue[ui32StatNumber],
+							 psProcessStats->i32StatValue[ui32StatNumber] >> 10);
 				}
 				else
 				{
-					pfnOSStatsPrintf(pvFile, pszProcessStatFmt[ui32StatNumber], psProcessStats->i32StatValue[ui32StatNumber]);
+					DIPrintf(psEntry, "%-34s%10d\n",
+							 pszProcessStatType[ui32StatNumber],
+							 psProcessStats->i32StatValue[ui32StatNumber]);
 				}
 			}
 		}
-		else
-		{
-#if !defined(PVRSRV_USE_BRIDGE_LOCK)
-			PVR_DPF((PVR_DBG_ERROR, "%s: Called with psProcessStats->iMemRefCount=%d", __FUNCTION__, OSAtomicRead(&psProcessStats->iMemRefCount)));
-#else
-			PVR_DPF((PVR_DBG_ERROR, "%s: Called with psProcessStats->ui32MemRefCount=%d", __FUNCTION__, psProcessStats->ui32MemRefCount));
-#endif
-		}
-		ui32StatNumber++;
 	}
 
 	OSLockRelease(psProcessStats->hLock);
@@ -3023,7 +2713,7 @@ ProcessStatsPrintElements(void *pvFile,
 void
 PVRSRVStatsUpdateCacheOpStats(PVRSRV_CACHE_OP uiCacheOp,
 							IMG_UINT32 ui32OpSeqNum,
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 							IMG_DEV_VIRTADDR sDevVAddr,
 							IMG_DEV_PHYADDR sDevPAddr,
 							IMG_UINT32 eFenceOpType,
@@ -3031,13 +2721,12 @@ PVRSRVStatsUpdateCacheOpStats(PVRSRV_CACHE_OP uiCacheOp,
 							IMG_DEVMEM_SIZE_T uiOffset,
 							IMG_DEVMEM_SIZE_T uiSize,
 							IMG_UINT64 ui64ExecuteTime,
-							IMG_BOOL bRangeBasedFlush,
 							IMG_BOOL bUserModeFlush,
 							IMG_BOOL bIsFence,
 							IMG_PID ownerPid)
 {
-	IMG_PID				   currentPid = (ownerPid!=0)?ownerPid:OSGetCurrentClientProcessIDKM();
-	PVRSRV_PROCESS_STATS*  psProcessStats;
+	IMG_PID				  currentPid = (ownerPid!=0)?ownerPid:OSGetCurrentClientProcessIDKM();
+	PVRSRV_PROCESS_STATS* psProcessStats;
 
 	/* Don't do anything if we are not initialised or we are shutting down! */
 	if (!bProcessStatsInitialised)
@@ -3062,14 +2751,13 @@ PVRSRVStatsUpdateCacheOpStats(PVRSRV_CACHE_OP uiCacheOp,
 
 		/* Store all CacheOp meta-data */
 		psProcessStats->asCacheOp[Idx].uiCacheOp = uiCacheOp;
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 		psProcessStats->asCacheOp[Idx].sDevVAddr = sDevVAddr;
 		psProcessStats->asCacheOp[Idx].sDevPAddr = sDevPAddr;
 		psProcessStats->asCacheOp[Idx].eFenceOpType = eFenceOpType;
 #endif
 		psProcessStats->asCacheOp[Idx].uiOffset = uiOffset;
 		psProcessStats->asCacheOp[Idx].uiSize = uiSize;
-		psProcessStats->asCacheOp[Idx].bRangeBasedFlush = bRangeBasedFlush;
 		psProcessStats->asCacheOp[Idx].bUserModeFlush = bUserModeFlush;
 		psProcessStats->asCacheOp[Idx].ui64ExecuteTime = ui64ExecuteTime;
 		psProcessStats->asCacheOp[Idx].ui32OpSeqNum = ui32OpSeqNum;
@@ -3081,7 +2769,6 @@ PVRSRVStatsUpdateCacheOpStats(PVRSRV_CACHE_OP uiCacheOp,
 	OSLockRelease(g_psLinkedListLock);
 } /* PVRSRVStatsUpdateCacheOpStats */
 
-#if defined(ENABLE_DEBUGFS_PIDS)
 /*************************************************************************/ /*!
 @Function       CacheOpStatsPrintElements
 @Description    Prints all elements for this process statistic CacheOp record.
@@ -3089,16 +2776,13 @@ PVRSRVStatsUpdateCacheOpStats(PVRSRV_CACHE_OP uiCacheOp,
 @Input          pfnOSStatsPrintf  Printf function to use for output.
 */ /**************************************************************************/
 void
-CacheOpStatsPrintElements(void *pvFile,
-						  void *pvStatPtr,
-						  OS_STATS_PRINTF_FUNC* pfnOSStatsPrintf)
+CacheOpStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                          PVRSRV_PROCESS_STATS *psProcessStats)
 {
-	PVRSRV_STAT_STRUCTURE_TYPE*  peStructureType = (PVRSRV_STAT_STRUCTURE_TYPE*) pvStatPtr;
-	PVRSRV_PROCESS_STATS*		 psProcessStats  = (PVRSRV_PROCESS_STATS*) pvStatPtr;
-	IMG_CHAR					 *pszCacheOpType, *pszFlushType, *pszFlushMode;
-	IMG_INT32 					 i32WriteIdx, i32ReadIdx;
+	IMG_CHAR  *pszCacheOpType, *pszFlushType, *pszFlushMode;
+	IMG_INT32 i32WriteIdx, i32ReadIdx;
 
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 	#define CACHEOP_RI_PRINTF_HEADER \
 		"%-10s %-10s %-5s %-16s %-16s %-10s %-10s %-12s %-12s\n"
 	#define CACHEOP_RI_PRINTF_FENCE	 \
@@ -3110,28 +2794,15 @@ CacheOpStatsPrintElements(void *pvFile,
 		"%-10s %-10s %-5s %-10s %-10s %-12s %-12s\n"
 	#define CACHEOP_PRINTF_FENCE	 \
 		"%-10s %-10s %-5s %-10s %-10s %-12llu 0x%-10x\n"
-	#define CACHEOP_PRINTF		 	\
+	#define CACHEOP_PRINTF			\
 		"%-10s %-10s %-5s 0x%-8llx 0x%-8llx %-12llu 0x%-10x\n"
 #endif
 
-	if (peStructureType == NULL  ||
-		*peStructureType != PVRSRV_STAT_STRUCTURE_PROCESS ||
-		psProcessStats->psCacheOpStats->eStructureType != PVRSRV_STAT_STRUCTURE_CACHEOP)
-	{
-		PVR_ASSERT(peStructureType != NULL);
-		PVR_ASSERT(*peStructureType == PVRSRV_STAT_STRUCTURE_PROCESS);
-		PVR_ASSERT(psProcessStats->psCacheOpStats->eStructureType == PVRSRV_STAT_STRUCTURE_CACHEOP);
-		return;
-	}
-
-	if (pfnOSStatsPrintf == NULL)
-	{
-		return;
-	}
+	DIPrintf(psEntry, "PID %u\n", psProcessStats->pid);
 
 	/* File header info */
-	pfnOSStatsPrintf(pvFile,
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+	DIPrintf(psEntry,
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 					CACHEOP_RI_PRINTF_HEADER,
 #else
 					CACHEOP_PRINTF_HEADER,
@@ -3139,7 +2810,7 @@ CacheOpStatsPrintElements(void *pvFile,
 					"CacheOp",
 					"Type",
 					"Mode",
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 					"DevVAddr",
 					"DevPAddr",
 #endif
@@ -3148,7 +2819,7 @@ CacheOpStatsPrintElements(void *pvFile,
 					"Time (us)",
 					"SeqNo");
 
-	/* Take a snapshot of write index, read backwards in buffer 
+	/* Take a snapshot of write index, read backwards in buffer
 	   and wrap round at boundary */
 	i32WriteIdx = psProcessStats->uiCacheOpWriteIndex;
 	for (i32ReadIdx = DECREMENT_CACHEOP_STAT_IDX_WRAP(i32WriteIdx);
@@ -3169,7 +2840,7 @@ CacheOpStatsPrintElements(void *pvFile,
 			IMG_CHAR *pszFenceType = "";
 			pszCacheOpType = "Fence";
 
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 			switch (psProcessStats->asCacheOp[i32ReadIdx].eFenceOpType)
 			{
 				case RGXFWIF_DM_GP:
@@ -3180,9 +2851,9 @@ CacheOpStatsPrintElements(void *pvFile,
 					/* Also case RGXFWIF_DM_2D: */
 					pszFenceType = "TDM/2D";
 					break;
-	
-				case RGXFWIF_DM_TA:
-					pszFenceType = "TA";
+
+				case RGXFWIF_DM_GEOM:
+					pszFenceType = "GEOM";
 					break;
 
 				case RGXFWIF_DM_3D:
@@ -3193,22 +2864,14 @@ CacheOpStatsPrintElements(void *pvFile,
 					pszFenceType = "CDM";
 					break;
 
-				case RGXFWIF_DM_RTU:
-					pszFenceType = "RTU";
-					break;
-	
-				case RGXFWIF_DM_SHG:
-					pszFenceType = "SHG";
-					break;
-
 				default:
 					PVR_ASSERT(0);
 					break;
 			}
 #endif
 
-			pfnOSStatsPrintf(pvFile,
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+			DIPrintf(psEntry,
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 							CACHEOP_RI_PRINTF_FENCE,
 #else
 							CACHEOP_PRINTF_FENCE,
@@ -3216,7 +2879,7 @@ CacheOpStatsPrintElements(void *pvFile,
 							pszCacheOpType,
 							pszFenceType,
 							"",
-#if defined(PVR_RI_DEBUG) && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 							"",
 							"",
 #endif
@@ -3227,23 +2890,16 @@ CacheOpStatsPrintElements(void *pvFile,
 		}
 		else
 		{
-			if (psProcessStats->asCacheOp[i32ReadIdx].bRangeBasedFlush)
+			IMG_DEVMEM_SIZE_T ui64NumOfPages;
+
+			ui64NumOfPages = psProcessStats->asCacheOp[i32ReadIdx].uiSize >> OSGetPageShift();
+			if (ui64NumOfPages <= PMR_MAX_TRANSLATION_STACK_ALLOC)
 			{
-				IMG_DEVMEM_SIZE_T ui64NumOfPages;
-	
-				ui64NumOfPages = psProcessStats->asCacheOp[i32ReadIdx].uiSize >> OSGetPageShift();
-				if (ui64NumOfPages <= PMR_MAX_TRANSLATION_STACK_ALLOC)
-				{
-					pszFlushType = "RBF.Fast";
-				}
-				else
-				{
-					pszFlushType = "RBF.Slow";
-				}
+				pszFlushType = "RBF.Fast";
 			}
 			else
 			{
-				pszFlushType = "GF";
+				pszFlushType = "RBF.Slow";
 			}
 
 			if (psProcessStats->asCacheOp[i32ReadIdx].bUserModeFlush)
@@ -3274,8 +2930,8 @@ CacheOpStatsPrintElements(void *pvFile,
 					break;
 			}
 
-			pfnOSStatsPrintf(pvFile,
-#if defined(PVR_RI_DEBUG)  && defined(DEBUG)
+			DIPrintf(psEntry,
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 							CACHEOP_RI_PRINTF,
 #else
 							CACHEOP_PRINTF,
@@ -3283,7 +2939,7 @@ CacheOpStatsPrintElements(void *pvFile,
 							pszCacheOpType,
 							pszFlushType,
 							pszFlushMode,
-#if defined(PVR_RI_DEBUG)  && defined(DEBUG)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO) && defined(DEBUG)
 							psProcessStats->asCacheOp[i32ReadIdx].sDevVAddr.uiAddr,
 							psProcessStats->asCacheOp[i32ReadIdx].sDevPAddr.uiAddr,
 #endif
@@ -3295,9 +2951,8 @@ CacheOpStatsPrintElements(void *pvFile,
 	}
 } /* CacheOpStatsPrintElements */
 #endif
-#endif
 
-#if defined(PVRSRV_ENABLE_MEMORY_STATS) && defined(ENABLE_DEBUGFS_PIDS)
+#if defined(PVRSRV_ENABLE_MEMORY_STATS)
 /*************************************************************************/ /*!
 @Function       MemStatsPrintElements
 @Description    Prints all elements for the memory statistic record.
@@ -3305,147 +2960,118 @@ CacheOpStatsPrintElements(void *pvFile,
 @Input          pfnOSStatsPrintf  Printf function to use for output.
 */ /**************************************************************************/
 void
-MemStatsPrintElements(void *pvFile,
-					  void *pvStatPtr,
-					  OS_STATS_PRINTF_FUNC* pfnOSStatsPrintf)
+MemStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                      PVRSRV_PROCESS_STATS *psProcessStats)
 {
-	PVRSRV_STAT_STRUCTURE_TYPE*  peStructureType = (PVRSRV_STAT_STRUCTURE_TYPE*) pvStatPtr;
-	PVRSRV_MEMORY_STATS*         psMemoryStats   = (PVRSRV_MEMORY_STATS*) pvStatPtr;
 	IMG_UINT32	ui32VAddrFields = sizeof(void*)/sizeof(IMG_UINT32);
 	IMG_UINT32	ui32PAddrFields = sizeof(IMG_CPU_PHYADDR)/sizeof(IMG_UINT32);
-	PVRSRV_MEM_ALLOC_REC  *psRecord;
-	IMG_UINT32  ui32ItemNumber;
-
-	if (peStructureType == NULL  ||  *peStructureType != PVRSRV_STAT_STRUCTURE_MEMORY)
-	{
-		PVR_ASSERT(peStructureType != NULL  &&  *peStructureType == PVRSRV_STAT_STRUCTURE_MEMORY);
-		return;
-	}
-
-	if (pfnOSStatsPrintf == NULL)
-	{
-		return;
-	}
+	PVRSRV_MEM_ALLOC_REC *psRecord;
+	IMG_UINT32 ui32ItemNumber;
 
 	/* Write the header... */
-	pfnOSStatsPrintf(pvFile, "Type                VAddress");
+	DIPrintf(psEntry, "PID    ");
+
+	DIPrintf(psEntry, "Type                VAddress");
 	for (ui32ItemNumber = 1;  ui32ItemNumber < ui32VAddrFields;  ui32ItemNumber++)
 	{
-		pfnOSStatsPrintf(pvFile, "        ");
+		DIPrintf(psEntry, "        ");
 	}
 
-	pfnOSStatsPrintf(pvFile, "  PAddress");
+	DIPrintf(psEntry, "  PAddress");
 	for (ui32ItemNumber = 1;  ui32ItemNumber < ui32PAddrFields;  ui32ItemNumber++)
 	{
-        pfnOSStatsPrintf(pvFile, "        ");
+		DIPrintf(psEntry, "        ");
 	}
 
-    pfnOSStatsPrintf(pvFile, "  Size(bytes)\n");
+	DIPrintf(psEntry, "  Size(bytes)\n");
 
-	/* The lock has to be held whilst moving through the memory list... */
-	OSLockAcquire(g_psLinkedListLock);
-	psRecord = psMemoryStats->psMemoryRecords;
+	psRecord = psProcessStats->psMemoryRecords;
+	if (psRecord == NULL)
+	{
+		DIPrintf(psEntry, "%-5d\n", psProcessStats->pid);
+	}
 
 	while (psRecord != NULL)
 	{
 		IMG_BOOL bPrintStat = IMG_TRUE;
 
+		DIPrintf(psEntry, "%-5d  ", psProcessStats->pid);
+
 		switch (psRecord->eAllocType)
 		{
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
-		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:      		pfnOSStatsPrintf(pvFile, "KMALLOC             "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:      		pfnOSStatsPrintf(pvFile, "VMALLOC             "); break;
-#else
-		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:
-		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:
-														bPrintStat = IMG_FALSE; break;
-#endif
-		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_LMA:  pfnOSStatsPrintf(pvFile, "ALLOC_PAGES_PT_LMA  "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:  pfnOSStatsPrintf(pvFile, "ALLOC_PAGES_PT_UMA  "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_IOREMAP_PT_LMA:		pfnOSStatsPrintf(pvFile, "IOREMAP_PT_LMA      "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_VMAP_PT_UMA:			pfnOSStatsPrintf(pvFile, "VMAP_PT_UMA         "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_LMA_PAGES: 	pfnOSStatsPrintf(pvFile, "ALLOC_LMA_PAGES     "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_UMA_PAGES: 	pfnOSStatsPrintf(pvFile, "ALLOC_UMA_PAGES     "); break;
-		case PVRSRV_MEM_ALLOC_TYPE_MAP_UMA_LMA_PAGES: 	pfnOSStatsPrintf(pvFile, "MAP_UMA_LMA_PAGES   "); break;
-		default:										pfnOSStatsPrintf(pvFile, "INVALID             "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_KMALLOC:				DIPrintf(psEntry, "KMALLOC             "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_VMALLOC:				DIPrintf(psEntry, "VMALLOC             "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_LMA:	DIPrintf(psEntry, "ALLOC_PAGES_PT_LMA  "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_PAGES_PT_UMA:	DIPrintf(psEntry, "ALLOC_PAGES_PT_UMA  "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_IOREMAP_PT_LMA:		DIPrintf(psEntry, "IOREMAP_PT_LMA      "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_VMAP_PT_UMA:			DIPrintf(psEntry, "VMAP_PT_UMA         "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_LMA_PAGES:		DIPrintf(psEntry, "ALLOC_LMA_PAGES     "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_ALLOC_UMA_PAGES:		DIPrintf(psEntry, "ALLOC_UMA_PAGES     "); break;
+		case PVRSRV_MEM_ALLOC_TYPE_MAP_UMA_LMA_PAGES:	DIPrintf(psEntry, "MAP_UMA_LMA_PAGES   "); break;
+		default:										DIPrintf(psEntry, "INVALID             "); break;
 		}
 
 		if (bPrintStat)
 		{
-			for (ui32ItemNumber = 0;  ui32ItemNumber < ui32VAddrFields;  ui32ItemNumber++)
+			for (ui32ItemNumber = 0; ui32ItemNumber < ui32VAddrFields; ui32ItemNumber++)
 			{
-				pfnOSStatsPrintf(pvFile, "%08x", *(((IMG_UINT32*) &psRecord->pvCpuVAddr) + ui32VAddrFields - ui32ItemNumber - 1));
+				DIPrintf(psEntry, "%08x", *(((IMG_UINT32*) &psRecord->pvCpuVAddr) + ui32VAddrFields - ui32ItemNumber - 1));
 			}
-			pfnOSStatsPrintf(pvFile, "  ");
+			DIPrintf(psEntry, "  ");
 
-			for (ui32ItemNumber = 0;  ui32ItemNumber < ui32PAddrFields;  ui32ItemNumber++)
+			for (ui32ItemNumber = 0; ui32ItemNumber < ui32PAddrFields; ui32ItemNumber++)
 			{
-				pfnOSStatsPrintf(pvFile, "%08x", *(((IMG_UINT32*) &psRecord->sCpuPAddr.uiAddr) + ui32PAddrFields - ui32ItemNumber - 1));
+				DIPrintf(psEntry, "%08x", *(((IMG_UINT32*) &psRecord->sCpuPAddr.uiAddr) + ui32PAddrFields - ui32ItemNumber - 1));
 			}
 
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS) && defined(DEBUG)
-			pfnOSStatsPrintf(pvFile, "  %u", psRecord->uiBytes);
+#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS_ON)
+			DIPrintf(psEntry, "  " IMG_SIZE_FMTSPEC, psRecord->uiBytes);
 
-			pfnOSStatsPrintf(pvFile, "  %s", (IMG_CHAR*)psRecord->pvAllocdFromFile);
+			DIPrintf(psEntry, "  %s", (IMG_CHAR*) psRecord->pvAllocdFromFile);
 
-			pfnOSStatsPrintf(pvFile, "  %d\n", psRecord->ui32AllocdFromLine);
+			DIPrintf(psEntry, "  %d\n", psRecord->ui32AllocdFromLine);
 #else
-			pfnOSStatsPrintf(pvFile, "  %u\n", psRecord->uiBytes);
+			DIPrintf(psEntry, "  " IMG_SIZE_FMTSPEC "\n", psRecord->uiBytes);
 #endif
 		}
 		/* Move to next record... */
 		psRecord = psRecord->psNext;
 	}
-
-	OSLockRelease(g_psLinkedListLock);
 } /* MemStatsPrintElements */
 #endif
 
-#if defined(PVR_RI_DEBUG) && defined(ENABLE_DEBUGFS_PIDS)
+#if defined(PVRSRV_ENABLE_GPU_MEMORY_INFO)
 /*************************************************************************/ /*!
 @Function       RIMemStatsPrintElements
 @Description    Prints all elements for the RI Memory record.
 @Input          pvStatPtr         Pointer to statistics structure.
 @Input          pfnOSStatsPrintf  Printf function to use for output.
 */ /**************************************************************************/
-void
-RIMemStatsPrintElements(void *pvFile,
-						void *pvStatPtr,
-						OS_STATS_PRINTF_FUNC* pfnOSStatsPrintf)
+void RIMemStatsPrintElements(OSDI_IMPL_ENTRY *psEntry,
+                             PVRSRV_PROCESS_STATS *psProcessStats)
 {
-	PVRSRV_STAT_STRUCTURE_TYPE  *peStructureType = (PVRSRV_STAT_STRUCTURE_TYPE*) pvStatPtr;
-	PVRSRV_RI_MEMORY_STATS		*psRIMemoryStats = (PVRSRV_RI_MEMORY_STATS*) pvStatPtr;
-	IMG_CHAR					*pszStatFmtText  = NULL;
-	IMG_HANDLE					*pRIHandle       = NULL;
+	IMG_CHAR   *pszStatFmtText  = NULL;
+	IMG_HANDLE *pRIHandle       = NULL;
 
-	if (peStructureType == NULL  ||  *peStructureType != PVRSRV_STAT_STRUCTURE_RIMEMORY)
-	{
-		PVR_ASSERT(peStructureType != NULL  &&  *peStructureType == PVRSRV_STAT_STRUCTURE_RIMEMORY);
-		return;
-	}
-
-	if (pfnOSStatsPrintf == NULL)
-	{
-		return;
-	}
-
-	/* Acquire RI lock*/
+	/* Acquire RI lock */
 	RILockAcquireKM();
 
 	/*
-	 *  Loop through the RI system to get each line of text.
+	 * Loop through the RI system to get each line of text.
 	 */
-	while (RIGetListEntryKM(psRIMemoryStats->pid,
+	while (RIGetListEntryKM(psProcessStats->pid,
 							&pRIHandle,
 							&pszStatFmtText))
 	{
-		pfnOSStatsPrintf(pvFile, "%s", pszStatFmtText);
+		DIPrintf(psEntry, "%s", pszStatFmtText);
 	}
 
-	/* Release RI lock*/
+	/* Release RI lock */
 	RILockReleaseKM();
 
 } /* RIMemStatsPrintElements */
+#endif
+
 #endif
 
 static IMG_UINT32	ui32FirmwareStartTimestamp;
@@ -3462,128 +3088,89 @@ void SetFirmwareHandshakeIdleTime(IMG_UINT64 ui64Duration)
 }
 
 static INLINE void PowerStatsPrintGroup(IMG_UINT32 *pui32Stats,
-                                        void *pvFile,
-                                        OS_STATS_PRINTF_FUNC *pfnPrintf,
+                                        OSDI_IMPL_ENTRY *psEntry,
                                         PVRSRV_POWER_STAT_TYPE eForced,
                                         PVRSRV_POWER_STAT_TYPE ePowerOn)
 {
 	IMG_UINT32 ui32Index;
 
 	ui32Index = GET_POWER_STAT_INDEX(eForced, ePowerOn, PRE_POWER, DEVICE);
-	pfnPrintf(pvFile, "  Pre-Device:  %9u\n", pui32Stats[ui32Index]);
+	DIPrintf(psEntry, "  Pre-Device:  %9u\n", pui32Stats[ui32Index]);
 
 	ui32Index = GET_POWER_STAT_INDEX(eForced, ePowerOn, PRE_POWER, SYSTEM);
-	pfnPrintf(pvFile, "  Pre-System:  %9u\n", pui32Stats[ui32Index]);
+	DIPrintf(psEntry, "  Pre-System:  %9u\n", pui32Stats[ui32Index]);
 
 	ui32Index = GET_POWER_STAT_INDEX(eForced, ePowerOn, POST_POWER, SYSTEM);
-	pfnPrintf(pvFile, "  Post-System: %9u\n", pui32Stats[ui32Index]);
+	DIPrintf(psEntry, "  Post-System: %9u\n", pui32Stats[ui32Index]);
 
 	ui32Index = GET_POWER_STAT_INDEX(eForced, ePowerOn, POST_POWER, DEVICE);
-	pfnPrintf(pvFile, "  Post-Device: %9u\n", pui32Stats[ui32Index]);
+	DIPrintf(psEntry, "  Post-Device: %9u\n", pui32Stats[ui32Index]);
 }
 
-void PowerStatsPrintElements(void *pvFile,
-							 void *pvStatPtr,
-							 OS_STATS_PRINTF_FUNC* pfnOSStatsPrintf)
+int PowerStatsPrintElements(OSDI_IMPL_ENTRY *psEntry, void *pvData)
 {
 	IMG_UINT32 *pui32Stats = &aui32PowerTimingStats[0];
 	IMG_UINT32 ui32Idx;
 
-	PVR_UNREFERENCED_PARAMETER(pvStatPtr);
+	PVR_UNREFERENCED_PARAMETER(pvData);
 
-	if (pfnOSStatsPrintf == NULL)
-	{
-		return;
-	}
+	DIPrintf(psEntry, "Forced Power-on Transition (nanoseconds):\n");
+	PowerStatsPrintGroup(pui32Stats, psEntry, FORCED, POWER_ON);
+	DIPrintf(psEntry, "\n");
 
-	pfnOSStatsPrintf(pvFile, "Forced Power-on Transition (nanoseconds):\n");
-	PowerStatsPrintGroup(pui32Stats, pvFile, pfnOSStatsPrintf, FORCED, POWER_ON);
-	pfnOSStatsPrintf(pvFile, "\n");
+	DIPrintf(psEntry, "Forced Power-off Transition (nanoseconds):\n");
+	PowerStatsPrintGroup(pui32Stats, psEntry, FORCED, POWER_OFF);
+	DIPrintf(psEntry, "\n");
 
-	pfnOSStatsPrintf(pvFile, "Forced Power-off Transition (nanoseconds):\n");
-	PowerStatsPrintGroup(pui32Stats, pvFile, pfnOSStatsPrintf, FORCED, POWER_OFF);
-	pfnOSStatsPrintf(pvFile, "\n");
+	DIPrintf(psEntry, "Not Forced Power-on Transition (nanoseconds):\n");
+	PowerStatsPrintGroup(pui32Stats, psEntry, NOT_FORCED, POWER_ON);
+	DIPrintf(psEntry, "\n");
 
-	pfnOSStatsPrintf(pvFile, "Not Forced Power-on Transition (nanoseconds):\n");
-	PowerStatsPrintGroup(pui32Stats, pvFile, pfnOSStatsPrintf, NOT_FORCED, POWER_ON);
-	pfnOSStatsPrintf(pvFile, "\n");
-
-	pfnOSStatsPrintf(pvFile, "Not Forced Power-off Transition (nanoseconds):\n");
-	PowerStatsPrintGroup(pui32Stats, pvFile, pfnOSStatsPrintf, NOT_FORCED, POWER_OFF);
-	pfnOSStatsPrintf(pvFile, "\n");
+	DIPrintf(psEntry, "Not Forced Power-off Transition (nanoseconds):\n");
+	PowerStatsPrintGroup(pui32Stats, psEntry, NOT_FORCED, POWER_OFF);
+	DIPrintf(psEntry, "\n");
 
 
-	pfnOSStatsPrintf(pvFile, "FW bootup time (timer ticks): %u\n", ui32FirmwareStartTimestamp);
-	pfnOSStatsPrintf(pvFile, "Host Acknowledge Time for FW Idle Signal (timer ticks): %u\n", (IMG_UINT32)(ui64FirmwareIdleDuration));
-	pfnOSStatsPrintf(pvFile, "\n");
+	DIPrintf(psEntry, "FW bootup time (timer ticks): %u\n", ui32FirmwareStartTimestamp);
+	DIPrintf(psEntry, "Host Acknowledge Time for FW Idle Signal (timer ticks): %u\n", (IMG_UINT32)(ui64FirmwareIdleDuration));
+	DIPrintf(psEntry, "\n");
 
-	pfnOSStatsPrintf(pvFile, "Last %d Clock Speed Change Timers (nanoseconds):\n", NUM_EXTRA_POWER_STATS);
-	pfnOSStatsPrintf(pvFile, "Prepare DVFS\tDVFS Change\tPost DVFS\n");
+	DIPrintf(psEntry, "Last %d Clock Speed Change Timers (nanoseconds):\n", NUM_EXTRA_POWER_STATS);
+	DIPrintf(psEntry, "Prepare DVFS\tDVFS Change\tPost DVFS\n");
 
 	for (ui32Idx = ui32ClockSpeedIndexStart; ui32Idx !=ui32ClockSpeedIndexEnd; ui32Idx = (ui32Idx + 1) % NUM_EXTRA_POWER_STATS)
 	{
-		pfnOSStatsPrintf(pvFile, "%12llu\t%11llu\t%9llu\n",asClockSpeedChanges[ui32Idx].ui64PreClockSpeedChangeDuration,
+		DIPrintf(psEntry, "%12llu\t%11llu\t%9llu\n",asClockSpeedChanges[ui32Idx].ui64PreClockSpeedChangeDuration,
 						 asClockSpeedChanges[ui32Idx].ui64BetweenPreEndingAndPostStartingDuration,
 						 asClockSpeedChanges[ui32Idx].ui64PostClockSpeedChangeDuration);
 	}
 
-
+	return 0;
 } /* PowerStatsPrintElements */
 
-void GlobalStatsPrintElements(void *pvFile,
-							  void *pvStatPtr,
-							  OS_STATS_PRINTF_FUNC* pfnOSGetStatsPrintf)
+int GlobalStatsPrintElements(OSDI_IMPL_ENTRY *psEntry, void *pvData)
 {
-	PVR_UNREFERENCED_PARAMETER(pvStatPtr);
+	IMG_UINT32 ui32StatNumber;
+	PVR_UNREFERENCED_PARAMETER(pvData);
 
-	if (pfnOSGetStatsPrintf != NULL)
+	OSLockAcquire(gsGlobalStats.hGlobalStatsLock);
+
+	for (ui32StatNumber = 0;
+	     ui32StatNumber < ARRAY_SIZE(pszDriverStatType);
+	     ui32StatNumber++)
 	{
-		OSLockAcquire(gsGlobalStats.hGlobalStatsLock);
-
-#if !defined(PVR_DISABLE_KMALLOC_MEMSTATS)
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageKMalloc                %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_KMALLOC));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageKMallocMax             %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_KMALLOC_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageVMalloc                %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_VMALLOC));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageVMallocMax             %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_VMALLOC_MAX));
-#endif
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocPTMemoryUMA       %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_UMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocPTMemoryUMAMax    %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_UMA_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageVMapPTUMA              %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_VMAP_PT_UMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageVMapPTUMAMax           %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_VMAP_PT_UMA_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocPTMemoryLMA       %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_LMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocPTMemoryLMAMax    %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_LMA_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageIORemapPTLMA           %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_IOREMAP_PT_LMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageIORemapPTLMAMax        %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_IOREMAP_PT_LMA_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocGPUMemLMA         %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_LMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocGPUMemLMAMax      %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_LMA_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocGPUMemUMA         %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_UMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocGPUMemUMAMax      %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_UMA_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocGPUMemUMAPool     %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_UMA_POOL));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageAllocGPUMemUMAPoolMax  %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_UMA_POOL_MAX));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageMappedGPUMemUMA/LMA    %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_MAPPED_GPUMEM_UMA_LMA));
-		pfnOSGetStatsPrintf(pvFile, "MemoryUsageMappedGPUMemUMA/LMAMax %10d\n", GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_MAPPED_GPUMEM_UMA_LMA_MAX));
-
-		OSLockRelease(gsGlobalStats.hGlobalStatsLock);
-	}
-}
-
-#if defined(PVRSRV_DEBUG_LINUX_MEMORY_STATS)
-static void StripBadChars( IMG_CHAR *psStr)
-{
-	IMG_INT	cc;
-
-	/* Remove any '/' chars that may be in the ProcName (kernel thread could contain these) */
-	for (cc=0; cc<30; cc++)
-	{
-		if( *psStr == '/')
+		if (OSStringNCompare(pszDriverStatType[ui32StatNumber], "", 1) != 0)
 		{
-			*psStr = '-';
+			DIPrintf(psEntry, "%-34s%10d\n",
+				    pszDriverStatType[ui32StatNumber],
+				    GET_GLOBAL_STAT_VALUE(ui32StatNumber));
 		}
-		psStr++;
 	}
-}
-#endif
 
+	OSLockRelease(gsGlobalStats.hGlobalStatsLock);
+
+	return 0;
+}
 
 /*************************************************************************/ /*!
 @Function       PVRSRVFindProcessMemStats
@@ -3603,18 +3190,24 @@ static void StripBadChars( IMG_CHAR *psStr)
                                     are stored.
 @Output         Memory statistics records for the requested pid.
 */ /**************************************************************************/
-PVRSRV_ERROR PVRSRVFindProcessMemStats(IMG_PID pid, IMG_UINT32 ui32ArrSize, IMG_BOOL bAllProcessStats, IMG_UINT32 *ui32MemoryStats)
+PVRSRV_ERROR PVRSRVFindProcessMemStats(IMG_PID pid, IMG_UINT32 ui32ArrSize, IMG_BOOL bAllProcessStats, IMG_UINT32 *pui32MemoryStats)
 {
 	IMG_INT i;
 	PVRSRV_PROCESS_STATS* psProcessStats;
 
-	if(bAllProcessStats)
+	PVR_LOG_RETURN_IF_INVALID_PARAM(pui32MemoryStats, "pui32MemoryStats");
+
+	if (bAllProcessStats)
 	{
+		PVR_LOG_RETURN_IF_FALSE(ui32ArrSize == PVRSRV_DRIVER_STAT_TYPE_COUNT,
+				  "MemStats array size is incorrect",
+				  PVRSRV_ERROR_INVALID_PARAMS);
+
 		OSLockAcquire(gsGlobalStats.hGlobalStatsLock);
 
-		for ( i=0; i < PVRSRV_DRIVER_STAT_TYPE_COUNT; i++ )
+		for (i = 0; i < ui32ArrSize; i++)
 		{
-			ui32MemoryStats[i] = GET_GLOBAL_STAT_VALUE(i);
+			pui32MemoryStats[i] = GET_GLOBAL_STAT_VALUE(i);
 		}
 
 		OSLockRelease(gsGlobalStats.hGlobalStatsLock);
@@ -3622,21 +3215,27 @@ PVRSRV_ERROR PVRSRVFindProcessMemStats(IMG_PID pid, IMG_UINT32 ui32ArrSize, IMG_
 		return PVRSRV_OK;
 	}
 
+	PVR_LOG_RETURN_IF_FALSE(ui32ArrSize == PVRSRV_PROCESS_STAT_TYPE_COUNT,
+			  "MemStats array size is incorrect",
+			  PVRSRV_ERROR_INVALID_PARAMS);
+
 	OSLockAcquire(g_psLinkedListLock);
 
 	/* Search for the given PID in the Live List */
 	psProcessStats = _FindProcessStatsInLiveList(pid);
 
-	if(psProcessStats == NULL)
+	if (psProcessStats == NULL)
 	{
 		PVR_DPF((PVR_DBG_ERROR, "Process %d not found. This process may not be live anymore.", (IMG_INT)pid));
+		OSLockRelease(g_psLinkedListLock);
+
 		return PVRSRV_ERROR_PROCESS_NOT_FOUND;
 	}
 
 	OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
-	for ( i=0; i < PVRSRV_PROCESS_STAT_TYPE_COUNT; i++ )
+	for (i = 0; i < ui32ArrSize; i++)
 	{
-		ui32MemoryStats[i] = psProcessStats->i32StatValue[i];
+		pui32MemoryStats[i] = psProcessStats->i32StatValue[i];
 	}
 	OSLockRelease(psProcessStats->hLock);
 
@@ -3645,6 +3244,98 @@ PVRSRV_ERROR PVRSRVFindProcessMemStats(IMG_PID pid, IMG_UINT32 ui32ArrSize, IMG_
 	return PVRSRV_OK;
 
 } /* PVRSRVFindProcessMemStats */
+
+/*************************************************************************/ /*!
+@Function       PVRSRVGetProcessMemUsage
+@Description    Calculate allocated kernel and graphics memory for all live or
+                connected processes. Memstat values provided by this API relate
+                only to the physical memory allocated by the process and does
+                not relate to any of the mapped or imported memory.
+@Output         pui32TotalMem                   Total memory usage for all live
+                                                PIDs connected to the driver.
+@Output         pui32NumberOfLivePids           Number of live pids currently
+                                                connected to the server.
+@Output         ppsPerProcessMemUsageData       Handle to an array of
+                                                PVRSRV_PER_PROCESS_MEM_USAGE,
+                                                number of elements defined by
+                                                pui32NumberOfLivePids.
+@Return         PVRSRV_OK                       Success
+                PVRSRV_ERROR_PROCESS_NOT_FOUND  No live processes.
+                PVRSRV_ERROR_OUT_OF_MEMORY      Failed to allocate memory for
+                                                ppsPerProcessMemUsageData.
+*/ /**************************************************************************/
+PVRSRV_ERROR PVRSRVGetProcessMemUsage(IMG_UINT32 *pui32TotalMem,
+									  IMG_UINT32 *pui32NumberOfLivePids,
+									  PVRSRV_PER_PROCESS_MEM_USAGE **ppsPerProcessMemUsageData)
+{
+	IMG_UINT32 ui32Counter = 0;
+	IMG_UINT32 ui32NumberOfLivePids = 0;
+	PVRSRV_ERROR eError = PVRSRV_ERROR_PROCESS_NOT_FOUND;
+	PVRSRV_PROCESS_STATS* psProcessStats = NULL;
+	PVRSRV_PER_PROCESS_MEM_USAGE* psPerProcessMemUsageData = NULL;
+
+	OSLockAcquire(gsGlobalStats.hGlobalStatsLock);
+
+	*pui32TotalMem = GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_KMALLOC) +
+		GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_VMALLOC) +
+		GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_LMA) +
+		GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_GPUMEM_UMA) +
+		GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_UMA) +
+		GET_GLOBAL_STAT_VALUE(PVRSRV_DRIVER_STAT_TYPE_ALLOC_PT_MEMORY_LMA);
+
+	OSLockRelease(gsGlobalStats.hGlobalStatsLock);
+
+	OSLockAcquire(g_psLinkedListLock);
+	psProcessStats = g_psLiveList;
+
+	while (psProcessStats != NULL)
+	{
+		psProcessStats = psProcessStats->psNext;
+		ui32NumberOfLivePids++;
+	}
+
+	if (ui32NumberOfLivePids > 0)
+	{
+		/* Use OSAllocZMemNoStats to prevent deadlock. */
+		psPerProcessMemUsageData = OSAllocZMemNoStats(ui32NumberOfLivePids * sizeof(*psPerProcessMemUsageData));
+
+		if (psPerProcessMemUsageData)
+		{
+			psProcessStats = g_psLiveList;
+
+			while (psProcessStats != NULL)
+			{
+				OSLockAcquireNested(psProcessStats->hLock, PROCESS_LOCK_SUBCLASS_CURRENT);
+
+				psPerProcessMemUsageData[ui32Counter].ui32Pid = (IMG_UINT32)psProcessStats->pid;
+
+				psPerProcessMemUsageData[ui32Counter].ui32KernelMemUsage = psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_KMALLOC] +
+				psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_VMALLOC];
+
+				psPerProcessMemUsageData[ui32Counter].ui32GraphicsMemUsage = psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_UMA] +
+				psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_PAGES_PT_LMA] +
+				psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_LMA_PAGES] +
+				psProcessStats->i32StatValue[PVRSRV_PROCESS_STAT_TYPE_ALLOC_UMA_PAGES];
+
+				OSLockRelease(psProcessStats->hLock);
+				psProcessStats = psProcessStats->psNext;
+				ui32Counter++;
+			}
+			eError = PVRSRV_OK;
+		}
+		else
+		{
+			eError = PVRSRV_ERROR_OUT_OF_MEMORY;
+		}
+	}
+
+	OSLockRelease(g_psLinkedListLock);
+	*pui32NumberOfLivePids = ui32NumberOfLivePids;
+	*ppsPerProcessMemUsageData = psPerProcessMemUsageData;
+
+	return eError;
+
+} /* PVRSRVGetProcessMemUsage */
 
 bool MTKGetMemStatDump(void)
 {

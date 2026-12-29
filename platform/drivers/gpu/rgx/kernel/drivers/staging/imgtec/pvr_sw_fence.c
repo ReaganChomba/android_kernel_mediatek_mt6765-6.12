@@ -1,4 +1,3 @@
-/* -*- mode: c; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 /* vi: set ts=8 sw=8 sts=8: */
 /*************************************************************************/ /*!
 @File
@@ -48,7 +47,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/slab.h>
 #include <linux/printk.h>
 #include <linux/bug.h>
-#include <linux/string.h>
 
 #include "pvr_sw_fence.h"
 
@@ -102,7 +100,6 @@ static const char *pvr_sw_fence_get_timeline_name(struct dma_fence *fence)
 
 static void pvr_sw_fence_value_str(struct dma_fence *fence, char *str, int size)
 {
-	/* X652 6.12: dma_fence::seqno is u64 (dma-fence.h:93) */
 	snprintf(str, size, "%llu", (u64) fence->seqno);
 }
 
@@ -163,10 +160,9 @@ pvr_sw_fence_context_create(const char *context_name, const char *driver_name)
 		return NULL;
 
 	fence_context->context = dma_fence_context_alloc(1);
-	/* X652 6.12: strlcpy is gone (6.8); strscpy exists since 4.3 */
-	strscpy(fence_context->context_name, context_name,
+	strlcpy(fence_context->context_name, context_name,
 		sizeof(fence_context->context_name));
-	strscpy(fence_context->driver_name, driver_name,
+	strlcpy(fence_context->driver_name, driver_name,
 		sizeof(fence_context->driver_name));
 	atomic_set(&fence_context->seqno, 0);
 	atomic_set(&fence_context->fence_count, 0);

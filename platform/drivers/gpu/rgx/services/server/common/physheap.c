@@ -45,6 +45,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /***************************************************************************/
 #include "img_types.h"
+#include "img_defs.h"
 #include "physheap.h"
 #include "allocmem.h"
 #include "pvr_debug.h"
@@ -115,10 +116,7 @@ PVRSRV_ERROR PhysHeapRegister(PHYS_HEAP_CONFIG *psConfig,
 	}
 
 	psNew = OSAllocMem(sizeof(PHYS_HEAP));
-	if (psNew == NULL)
-	{
-		return PVRSRV_ERROR_OUT_OF_MEMORY;
-	}
+	PVR_RETURN_IF_NOMEM(psNew);
 
 	psNew->ui32PhysHeapID = psConfig->ui32PhysHeapID;
 	psNew->eType = psConfig->eType;
@@ -157,7 +155,7 @@ void PhysHeapUnregister(PHYS_HEAP *psPhysHeap)
 	{
 		PHYS_HEAP *psTmp = g_psPhysHeapList;
 
-		while(psTmp->psNext != psPhysHeap)
+		while (psTmp->psNext != psPhysHeap)
 		{
 			psTmp = psTmp->psNext;
 		}
@@ -187,7 +185,7 @@ PVRSRV_ERROR PhysHeapAcquire(IMG_UINT32 ui32PhysHeapID,
 		}
 		psTmp = psTmp->psNext;
 	}
-	
+
 	if (psTmp == NULL)
 	{
 		eError = PVRSRV_ERROR_PHYSHEAP_ID_INVALID;
@@ -195,7 +193,8 @@ PVRSRV_ERROR PhysHeapAcquire(IMG_UINT32 ui32PhysHeapID,
 	else
 	{
 		psTmp->ui32RefCount++;
-		PHYSHEAP_REFCOUNT_PRINT("%s: Heap %p, refcount = %d", __FUNCTION__, psTmp, psTmp->ui32RefCount);
+		PHYSHEAP_REFCOUNT_PRINT("%s: Heap %p, refcount = %d",
+								__func__, psTmp, psTmp->ui32RefCount);
 	}
 
 	OSLockRelease(g_hPhysHeapLock);
@@ -210,7 +209,8 @@ void PhysHeapRelease(PHYS_HEAP *psPhysHeap)
 
 	OSLockAcquire(g_hPhysHeapLock);
 	psPhysHeap->ui32RefCount--;
-	PHYSHEAP_REFCOUNT_PRINT("%s: Heap %p, refcount = %d", __FUNCTION__, psPhysHeap, psPhysHeap->ui32RefCount);
+	PHYSHEAP_REFCOUNT_PRINT("%s: Heap %p, refcount = %d",
+							__func__, psPhysHeap, psPhysHeap->ui32RefCount);
 	OSLockRelease(g_hPhysHeapLock);
 
 	PVR_DPF_RETURN;
@@ -218,6 +218,7 @@ void PhysHeapRelease(PHYS_HEAP *psPhysHeap)
 
 PHYS_HEAP_TYPE PhysHeapGetType(PHYS_HEAP *psPhysHeap)
 {
+	PVR_ASSERT(psPhysHeap->eType != PHYS_HEAP_TYPE_UNKNOWN);
 	return psPhysHeap->eType;
 }
 
@@ -321,15 +322,8 @@ PVRSRV_ERROR PhysHeapInit(void)
 
 	g_psPhysHeapList = NULL;
 
-	eError = OSLockCreate(&g_hPhysHeapLock, LOCK_TYPE_NONE);
-
-	if(eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "%s: Failed to create PhysHeapLock: %s",
-										__func__,
-										PVRSRVGETERRORSTRING(eError)));
-		return eError;
-	}
+	eError = OSLockCreate(&g_hPhysHeapLock);
+	PVR_LOG_RETURN_IF_ERROR(eError, "OSLockCreate");
 
 	return PVRSRV_OK;
 }

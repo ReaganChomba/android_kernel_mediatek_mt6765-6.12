@@ -1,4 +1,4 @@
-/**************************************************************************/ /*!
+/*************************************************************************/ /*!
 @File
 @Title          Common MMU Management
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
@@ -39,25 +39,26 @@ PURPOSE AND NONINFRINGEMENT; AND (B) IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-*/ /***************************************************************************/
+*/ /**************************************************************************/
 
 #ifndef MMU_COMMON_H
 #define MMU_COMMON_H
 
 /*
-	The Memory Management Unit (MMU) performs device virtual to physical translation.
+	The Memory Management Unit (MMU) performs device virtual to physical
+	translation.
 
 	Terminology:
 	 - page catalogue, PC	(optional, 3 tier MMU)
 	 - page directory, PD
 	 - page table, PT (can be variable sized)
 	 - data page, DP (can be variable sized)
-    Note: PD and PC are fixed size and can't be larger than
-           the native physical (CPU) page size
+	Note: PD and PC are fixed size and can't be larger than the native
+	      physical (CPU) page size
 	Shifts and AlignShift variables:
 	 - 'xxxShift' represent the number of bits a bitfield is shifted left from bit0
 	 - 'xxxAlignShift' is used to convert a bitfield (based at bit0) into byte units
-	 	by applying a bit shift left by 'xxxAlignShift' bits
+	   by applying a bit shift left by 'xxxAlignShift' bits
 */
 
 /*
@@ -83,6 +84,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 /* include/ */
 #include "img_types.h"
+#include "img_defs.h"
 #include "pvr_notifier.h"
 #include "pvrsrv_error.h"
 #include "servicesext.h"
@@ -126,7 +128,7 @@ typedef struct _MMU_FAULT_DATA_
 {
 	MMU_LEVEL	eTopLevel;
 	MMU_FAULT_TYPE	eType;
-	MMU_LEVEL_DATA	sLevelData[MMU_MAX_LEVEL];
+	MMU_LEVEL_DATA	sLevelData[MMU_LEVEL_LAST];
 } MMU_FAULT_DATA;
 
 struct _MMU_DEVVADDR_CONFIG_;
@@ -179,6 +181,8 @@ typedef struct _MMU_DEVICEATTRIBS_
 	PVRSRV_ERROR (*pfnGetPageSizeFromPDE4)(IMG_UINT32, IMG_UINT32 *);
 	/*! Callback for getting the page size from the PDE for the page table entry with 8 byte entry */
 	PVRSRV_ERROR (*pfnGetPageSizeFromPDE8)(IMG_UINT64, IMG_UINT32 *);
+	/*! Callback for getting the page size directly from the address. Supported on MMU4 */
+	PVRSRV_ERROR (*pfnGetPageSizeFromVirtAddr)(struct _PVRSRV_DEVICE_NODE_ *psDevNode, IMG_DEV_VIRTADDR, IMG_UINT32 *);
 
 	/*! Private data handle */
 	IMG_HANDLE hGetPageSizeFnPriv;
@@ -194,25 +198,25 @@ typedef struct _MMU_DEVVADDR_CONFIG_
 	/*! Page catalogue index shift */
 	IMG_UINT8	uiPCIndexShift;
 	/*! Total number of PC entries */
-	IMG_UINT32  uiNumEntriesPC;
+	IMG_UINT32	uiNumEntriesPC;
 	/*! Page directory mask */
 	IMG_UINT64	uiPDIndexMask;
 	/*! Page directory shift */
 	IMG_UINT8	uiPDIndexShift;
 	/*! Total number of PD entries */
-	IMG_UINT32  uiNumEntriesPD;
+	IMG_UINT32	uiNumEntriesPD;
 	/*! Page table mask */
 	IMG_UINT64	uiPTIndexMask;
 	/*! Page index shift */
 	IMG_UINT8	uiPTIndexShift;
 	/*! Total number of PT entries */
-	IMG_UINT32  uiNumEntriesPT;
+	IMG_UINT32	uiNumEntriesPT;
 	/*! Page offset mask */
 	IMG_UINT64	uiPageOffsetMask;
 	/*! Page offset shift */
 	IMG_UINT8	uiPageOffsetShift;
 	/*! First virtual address mappable for this config */
-	IMG_UINT64  uiOffsetInBytes;
+	IMG_UINT64	uiOffsetInBytes;
 
 } MMU_DEVVADDR_CONFIG;
 
@@ -230,20 +234,20 @@ typedef struct _MMU_DEVVADDR_CONFIG_
 */
 typedef struct _MMU_PxE_CONFIG_
 {
-	IMG_UINT8	uiBytesPerEntry;  /*! Size of an entry in bytes */
+	IMG_UINT8	uiBytesPerEntry; /*! Size of an entry in bytes */
 
-	IMG_UINT64	 uiAddrMask;      /*! Physical address mask */
-	IMG_UINT8	 uiAddrShift;     /*! Physical address shift */
-	IMG_UINT8	 uiAddrLog2Align; /*! Physical address Log 2 alignment */
+	IMG_UINT64	uiAddrMask;      /*! Physical address mask */
+	IMG_UINT8	uiAddrShift;     /*! Physical address shift */
+	IMG_UINT8	uiAddrLog2Align; /*! Physical address Log 2 alignment */
 
-	IMG_UINT64	 uiVarCtrlMask;	  /*! Variable control mask */
-	IMG_UINT8	 uiVarCtrlShift;  /*! Variable control shift */
+	IMG_UINT64	uiVarCtrlMask;   /*! Variable control mask */
+	IMG_UINT8	uiVarCtrlShift;  /*! Variable control shift */
 
-	IMG_UINT64	 uiProtMask;      /*! Protection flags mask */
-	IMG_UINT8	 uiProtShift;     /*! Protection flags shift */
+	IMG_UINT64	uiProtMask;      /*! Protection flags mask */
+	IMG_UINT8	uiProtShift;     /*! Protection flags shift */
 
-	IMG_UINT64   uiValidEnMask;   /*! Entry valid bit mask */
-	IMG_UINT8    uiValidEnShift;  /*! Entry valid bit shift */
+	IMG_UINT64	uiValidEnMask;   /*! Entry valid bit mask */
+	IMG_UINT8	uiValidEnShift;  /*! Entry valid bit shift */
 } MMU_PxE_CONFIG;
 
 /* MMU Protection flags */
@@ -259,8 +263,8 @@ typedef struct _MMU_PxE_CONFIG_
 typedef IMG_UINT32 MMU_PROTFLAGS_T;
 
 /* The following flags should be supplied by the caller: */
-#define MMU_PROTFLAGS_READABLE	   				(1U<<0)
-#define MMU_PROTFLAGS_WRITEABLE		   		    (1U<<1)
+#define MMU_PROTFLAGS_READABLE					(1U<<0)
+#define MMU_PROTFLAGS_WRITEABLE					(1U<<1)
 #define MMU_PROTFLAGS_CACHE_COHERENT			(1U<<2)
 #define MMU_PROTFLAGS_CACHED					(1U<<3)
 
@@ -276,6 +280,8 @@ typedef struct _MMU_CONTEXT_ MMU_CONTEXT;
 
 struct _PVRSRV_DEVICE_NODE_;
 
+struct _CONNECTION_DATA_;
+
 typedef struct _MMU_PAGESIZECONFIG_
 {
 	const MMU_PxE_CONFIG *psPDEConfig;
@@ -290,18 +296,21 @@ typedef struct _MMU_PAGESIZECONFIG_
 
 @Description    Create a new MMU context
 
+@Input          psConnection            Connection requesting the MMU context
+                                        creation. Can be NULL for kernel/FW
+                                        memory context.
 @Input          psDevNode               Device node of the device to create the
                                         MMU context for
-
 @Output         ppsMMUContext           The created MMU context
 
 @Return         PVRSRV_OK if the MMU context was successfully created
 */
 /*****************************************************************************/
-extern PVRSRV_ERROR
-MMU_ContextCreate (struct _PVRSRV_DEVICE_NODE_ *psDevNode,
-				   MMU_CONTEXT **ppsMMUContext,
-				   MMU_DEVICEATTRIBS *psDevAttrs);
+PVRSRV_ERROR
+MMU_ContextCreate(struct _CONNECTION_DATA_ *psConnection,
+                  struct _PVRSRV_DEVICE_NODE_ *psDevNode,
+                  MMU_CONTEXT **ppsMMUContext,
+                  MMU_DEVICEATTRIBS *psDevAttrs);
 
 
 /*************************************************************************/ /*!
@@ -314,8 +323,8 @@ MMU_ContextCreate (struct _PVRSRV_DEVICE_NODE_ *psDevNode,
 @Return         None
 */
 /*****************************************************************************/
-extern void
-MMU_ContextDestroy (MMU_CONTEXT *psMMUContext);
+void
+MMU_ContextDestroy(MMU_CONTEXT *psMMUContext);
 
 /*************************************************************************/ /*!
 @Function       MMU_Alloc
@@ -339,14 +348,14 @@ MMU_ContextDestroy (MMU_CONTEXT *psMMUContext);
 @Return         PVRSRV_OK if the allocation of the page tables was successful
 */
 /*****************************************************************************/
-extern PVRSRV_ERROR
-MMU_Alloc (MMU_CONTEXT *psMMUContext,
-           IMG_DEVMEM_SIZE_T uSize,
-           IMG_DEVMEM_SIZE_T *puActualSize,
-           IMG_UINT32 uiProtFlags,
-           IMG_DEVMEM_SIZE_T uDevVAddrAlignment,
-           IMG_DEV_VIRTADDR *psDevVAddr,
-           IMG_UINT32 uiLog2PageSize);
+PVRSRV_ERROR
+MMU_Alloc(MMU_CONTEXT *psMMUContext,
+          IMG_DEVMEM_SIZE_T uSize,
+          IMG_DEVMEM_SIZE_T *puActualSize,
+          IMG_UINT32 uiProtFlags,
+          IMG_DEVMEM_SIZE_T uDevVAddrAlignment,
+          IMG_DEV_VIRTADDR *psDevVAddr,
+          IMG_UINT32 uiLog2PageSize);
 
 
 /*************************************************************************/ /*!
@@ -356,19 +365,19 @@ MMU_Alloc (MMU_CONTEXT *psMMUContext,
 
 @Input          psMMUContext            MMU context to operate on
 
-@Input          psDevVAddr              Virtual address to start the free
+@Input          sDevVAddr               Virtual address to start the free
                                         from
 
-@Input          uSize                   The size of the allocation
+@Input          uiSize                  The size of the allocation
 
 @Return         None
 */
 /*****************************************************************************/
-extern void
-MMU_Free (MMU_CONTEXT *psMMUContext,
-          IMG_DEV_VIRTADDR sDevVAddr,
-          IMG_DEVMEM_SIZE_T uiSize,
-          IMG_UINT32 uiLog2DataPageSize);
+void
+MMU_Free(MMU_CONTEXT *psMMUContext,
+         IMG_DEV_VIRTADDR sDevVAddr,
+         IMG_DEVMEM_SIZE_T uiSize,
+         IMG_UINT32 uiLog2DataPageSize);
 
 
 /*************************************************************************/ /*!
@@ -399,7 +408,7 @@ MMU_Free (MMU_CONTEXT *psMMUContext,
 @Return         PVRSRV_OK if the mapping was successful
 */
 /*****************************************************************************/
-extern PVRSRV_ERROR
+PVRSRV_ERROR
 MMU_MapPages(MMU_CONTEXT *psMMUContext,
              PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
              IMG_DEV_VIRTADDR sDevVAddrBase,
@@ -418,7 +427,7 @@ MMU_MapPages(MMU_CONTEXT *psMMUContext,
 
 @Input          uiMappingFlags          Memalloc flags for the mapping
 
-@Input          psDevVAddr              Device virtual address of the 1st page
+@Input          sDevVAddr               Device virtual address of the 1st page
 
 @Input          ui32PageCount           Number of pages to unmap
 
@@ -427,21 +436,20 @@ MMU_MapPages(MMU_CONTEXT *psMMUContext,
 @Input          uiLog2PageSize          log2 size of the page
 
 
-@Input          bDummyBacking           Bool that indicates if the unmapped
-										regions need to be backed by dummy
-										page
+@Input          uiMemAllocFlags         Indicates if the unmapped regions need
+                                        to be backed by dummy or zero page
 
 @Return         None
 */
 /*****************************************************************************/
-extern void
-MMU_UnmapPages (MMU_CONTEXT *psMMUContext,
-				PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
-                IMG_DEV_VIRTADDR sDevVAddr,
-                IMG_UINT32 ui32PageCount,
-                IMG_UINT32 *pai32UnmapIndicies,
-                IMG_UINT32 uiLog2PageSize,
-                IMG_BOOL bDummyBacking);
+void
+MMU_UnmapPages(MMU_CONTEXT *psMMUContext,
+               PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
+               IMG_DEV_VIRTADDR sDevVAddr,
+               IMG_UINT32 ui32PageCount,
+               IMG_UINT32 *pai32UnmapIndicies,
+               IMG_UINT32 uiLog2PageSize,
+               PVRSRV_MEMALLOCFLAGS_T uiMemAllocFlags);
 
 /*************************************************************************/ /*!
 @Function       MMU_MapPMRFast
@@ -464,13 +472,13 @@ MMU_UnmapPages (MMU_CONTEXT *psMMUContext,
 @Return         PVRSRV_OK if the PMR was successfully mapped
 */
 /*****************************************************************************/
-extern PVRSRV_ERROR
-MMU_MapPMRFast (MMU_CONTEXT *psMMUContext,
-                IMG_DEV_VIRTADDR sDevVAddr,
-                const PMR *psPMR,
-                IMG_DEVMEM_SIZE_T uiSizeBytes,
-                PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
-                IMG_UINT32 uiLog2PageSize);
+PVRSRV_ERROR
+MMU_MapPMRFast(MMU_CONTEXT *psMMUContext,
+               IMG_DEV_VIRTADDR sDevVAddr,
+               const PMR *psPMR,
+               IMG_DEVMEM_SIZE_T uiSizeBytes,
+               PVRSRV_MEMALLOCFLAGS_T uiMappingFlags,
+               IMG_UINT32 uiLog2PageSize);
 
 /*************************************************************************/ /*!
 @Function       MMU_UnmapPMRFast
@@ -489,7 +497,7 @@ MMU_MapPMRFast (MMU_CONTEXT *psMMUContext,
 @Return         None
 */
 /*****************************************************************************/
-extern void
+void
 MMU_UnmapPMRFast(MMU_CONTEXT *psMMUContext,
                  IMG_DEV_VIRTADDR sDevVAddrBase,
                  IMG_UINT32 ui32PageCount,
@@ -569,8 +577,8 @@ MMU_ReleaseBaseAddr(MMU_CONTEXT *psMMUContext);
 
 @Input          ui32OSid                the OSid in question
 
-@Input			ui32OSidReg				The value that the firmware will assign to the
-										registers.
+@Input          ui32OSidReg             The value that the firmware will assign to the
+                                        registers.
 
 @Input          bOSidAxiProt            Toggles whether the AXI prot bit will be set or
                                         not.
@@ -578,7 +586,8 @@ MMU_ReleaseBaseAddr(MMU_CONTEXT *psMMUContext);
 */
 /***********************************************************************************/
 
-void MMU_SetOSids(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32OSid, IMG_UINT32 ui32OSidReg, IMG_BOOL bOSidAxiProt);
+void MMU_SetOSids(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32OSid,
+                  IMG_UINT32 ui32OSidReg, IMG_BOOL bOSidAxiProt);
 
 /***********************************************************************************/ /*!
 @Function       MMU_GetOSid
@@ -587,9 +596,9 @@ void MMU_SetOSids(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32OSid, IMG_UINT32 ui3
 
 @Input          psMMUContext            MMU context in which the OSid is stored
 
-@Output			pui32OSid               The OSid in question
+@Output         pui32OSid               The OSid in question
 
-@Output			pui32OSidReg            The OSid that the firmware will assign to the
+@Output         pui32OSidReg            The OSid that the firmware will assign to the
                                         registers.
 
 @Output         pbOSidAxiProt           Toggles whether the AXI prot bit will be set or
@@ -598,22 +607,39 @@ void MMU_SetOSids(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32OSid, IMG_UINT32 ui3
 */
 /***********************************************************************************/
 
-void MMU_GetOSids(MMU_CONTEXT *psMMUContext, IMG_UINT32 * pui32OSid, IMG_UINT32 * pui32OSidReg, IMG_BOOL *pbOSidAxiProt);
+void MMU_GetOSids(MMU_CONTEXT *psMMUContext, IMG_UINT32 * pui32OSid,
+                  IMG_UINT32 * pui32OSidReg, IMG_BOOL *pbOSidAxiProt);
 #endif
 
 /*************************************************************************/ /*!
-@Function       MMU_SetDeviceData
+@Function       MMU_AppendCacheFlags
 
-@Description    Set the device specific callback data
+@Description    Set the cache flags to the bitwise or of themselves and the
+                specified input flags, i.e. ui32CacheFlags |= ui32NewCacheFlags,
+                atomically.
 
-@Input          psMMUContext            MMU context to store the data on
+@Input          psMMUContext            MMU context
 
-@Input          hDevData                Device data
+@Input          ui32NewCacheFlags       Cache flags to append.
 
 @Return         None
 */
 /*****************************************************************************/
-void MMU_SetDeviceData(MMU_CONTEXT *psMMUContext, IMG_HANDLE hDevData);
+void MMU_AppendCacheFlags(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32NewCacheFlags);
+
+/*************************************************************************/ /*!
+@Function       MMU_ExchangeCacheFlags
+
+@Description    Exchange MMU context flags with specified value, atomically.
+
+@Input          psMMUContext            MMU context
+
+@Input          ui32CacheFlags          Cache flags to set.
+
+@Return         Previous MMU context cache flags.
+*/
+/*****************************************************************************/
+IMG_UINT32 MMU_ExchangeCacheFlags(MMU_CONTEXT *psMMUContext, IMG_UINT32 ui32NewCacheFlags);
 
 /*************************************************************************/ /*!
 @Function       MMU_CheckFaultAddress
@@ -625,36 +651,29 @@ void MMU_SetDeviceData(MMU_CONTEXT *psMMUContext, IMG_HANDLE hDevData);
 
 @Input          psDevVAddr              Address to check
 
-@Input          pfnDumpDebugPrintf      Debug print function
-
-@Input          pvDumpDebugFile         Optional file identifier to be passed
-                                        to the debug print function if required
-
 @Output          psOutFaultData          To store fault details after checking
 
 @Return         None
 */
 /*****************************************************************************/
 void MMU_CheckFaultAddress(MMU_CONTEXT *psMMUContext,
-				IMG_DEV_VIRTADDR *psDevVAddr,
-				DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
-				void *pvDumpDebugFile,
-				MMU_FAULT_DATA *psOutFaultData);
+                           IMG_DEV_VIRTADDR *psDevVAddr,
+                           MMU_FAULT_DATA *psOutFaultData);
 
 /*************************************************************************/ /*!
-@Function       MMUI_IsVDevAddrValid
+@Function       MMU_IsVDevAddrValid
 @Description    Checks if given address is valid.
 @Input          psMMUContext MMU context to store the data on
 @Input          uiLog2PageSize page size
-@Input          psDevVAddr Address to check
+@Input          sDevVAddr Address to check
 @Return         IMG_TRUE of address is valid
 */ /**************************************************************************/
 IMG_BOOL MMU_IsVDevAddrValid(MMU_CONTEXT *psMMUContext,
                              IMG_UINT32 uiLog2PageSize,
                              IMG_DEV_VIRTADDR sDevVAddr);
 
-
 #if defined(PDUMP)
+
 /*************************************************************************/ /*!
 @Function       MMU_ContextDerivePCPDumpSymAddr
 
@@ -670,9 +689,10 @@ IMG_BOOL MMU_IsVDevAddrValid(MMU_CONTEXT *psMMUContext,
 @Return         PVRSRV_OK if successful
 */
 /*****************************************************************************/
-extern PVRSRV_ERROR MMU_ContextDerivePCPDumpSymAddr(MMU_CONTEXT *psMMUContext,
-                                                    IMG_CHAR *pszPDumpSymbolicNameBuffer,
-                                                    size_t uiPDumpSymbolicNameBufferSize);
+PVRSRV_ERROR
+MMU_ContextDerivePCPDumpSymAddr(MMU_CONTEXT *psMMUContext,
+                                IMG_CHAR *pszPDumpSymbolicNameBuffer,
+                                size_t uiPDumpSymbolicNameBufferSize);
 
 /*************************************************************************/ /*!
 @Function       MMU_PDumpWritePageCatBase
@@ -681,20 +701,20 @@ extern PVRSRV_ERROR MMU_ContextDerivePCPDumpSymAddr(MMU_CONTEXT *psMMUContext,
 
 @Input          psMMUContext        MMU context to operate on
 
-@Input          pszSpaceName		PDump name of the mem/reg space
+@Input          pszSpaceName        PDump name of the mem/reg space
 
-@Input          uiOffset			Offset to write the address to
+@Input          uiOffset            Offset to write the address to
 
 @Return         PVRSRV_OK if successful
 */
 /*****************************************************************************/
 PVRSRV_ERROR MMU_PDumpWritePageCatBase(MMU_CONTEXT *psMMUContext,
-        								const IMG_CHAR *pszSpaceName,
-        								IMG_DEVMEM_OFFSET_T uiOffset,
-        								IMG_UINT32 ui32WordSize,
-        								IMG_UINT32 ui32AlignShift,
-        								IMG_UINT32 ui32Shift,
-        								PDUMP_FLAGS_T uiPdumpFlags);
+                                       const IMG_CHAR *pszSpaceName,
+                                       IMG_DEVMEM_OFFSET_T uiOffset,
+                                       IMG_UINT32 ui32WordSize,
+                                       IMG_UINT32 ui32AlignShift,
+                                       IMG_UINT32 ui32Shift,
+                                       PDUMP_FLAGS_T uiPdumpFlags);
 
 /*************************************************************************/ /*!
 @Function       MMU_AcquirePDumpMMUContext
@@ -704,14 +724,15 @@ PVRSRV_ERROR MMU_PDumpWritePageCatBase(MMU_CONTEXT *psMMUContext,
 
 @Input          psMMUContext            MMU context to operate on
 
-@Input          pszRegSpaceName         PDump name of the register space
-
 @Output         pui32PDumpMMUContextID  PDump MMU context ID
 
 @Return         PVRSRV_OK if successful
 */
 /*****************************************************************************/
-PVRSRV_ERROR MMU_AcquirePDumpMMUContext(MMU_CONTEXT *psMMUContext, IMG_UINT32 *pui32PDumpMMUContextID);
+PVRSRV_ERROR
+MMU_AcquirePDumpMMUContext(MMU_CONTEXT *psMMUContext,
+                           IMG_UINT32 *pui32PDumpMMUContextID,
+                           IMG_UINT32 ui32PDumpFlags);
 
 /*************************************************************************/ /*!
 @Function       MMU_ReleasePDumpMMUContext
@@ -720,27 +741,25 @@ PVRSRV_ERROR MMU_AcquirePDumpMMUContext(MMU_CONTEXT *psMMUContext, IMG_UINT32 *p
 
 @Input          psMMUContext            MMU context to operate on
 
-@Input          pszRegSpaceName         PDump name of the register space
-
-@Output         pui32PDumpMMUContextID  PDump MMU context ID
-
 @Return         PVRSRV_OK if successful
 */
 /*****************************************************************************/
-PVRSRV_ERROR MMU_ReleasePDumpMMUContext(MMU_CONTEXT *psMMUContext);
-#else	/* PDUMP */
+PVRSRV_ERROR
+MMU_ReleasePDumpMMUContext(MMU_CONTEXT *psMMUContext,
+                           IMG_UINT32 ui32PDumpFlags);
+#else /* PDUMP */
 
 #ifdef INLINE_IS_PRAGMA
 #pragma inline(MMU_PDumpWritePageCatBase)
 #endif
 static INLINE void
 MMU_PDumpWritePageCatBase(MMU_CONTEXT *psMMUContext,
-        						const IMG_CHAR *pszSpaceName,
-        						IMG_DEVMEM_OFFSET_T uiOffset,
-        						IMG_UINT32 ui32WordSize,
-        						IMG_UINT32 ui32AlignShift,
-        						IMG_UINT32 ui32Shift,
-        						PDUMP_FLAGS_T uiPdumpFlags)
+                          const IMG_CHAR *pszSpaceName,
+                          IMG_DEVMEM_OFFSET_T uiOffset,
+                          IMG_UINT32 ui32WordSize,
+                          IMG_UINT32 ui32AlignShift,
+                          IMG_UINT32 ui32Shift,
+                          PDUMP_FLAGS_T uiPdumpFlags)
 {
 	PVR_UNREFERENCED_PARAMETER(psMMUContext);
 	PVR_UNREFERENCED_PARAMETER(pszSpaceName);

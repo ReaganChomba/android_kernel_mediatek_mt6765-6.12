@@ -56,34 +56,36 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "tlserver.h"
 
 #include "pvrsrv_tlstreams.h"
+#define NO_STREAM_WAIT_PERIOD_US 2000000ULL
+#define NO_DATA_WAIT_PERIOD_US    500000ULL
+#define NO_ACQUIRE               0xffffffffU
 
-#define NO_STREAM_WAIT_PERIOD 2000000ULL
-#define NO_DATA_WAIT_PERIOD   1000000ULL
-#define NO_ACQUIRE            0xffffffffU
 
 /*
  * Transport Layer Client API Kernel-Mode bridge implementation
  */
 PVRSRV_ERROR
-TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
-				     IMG_UINT32 		   ui32Mode,
-			   	     PTL_STREAM_DESC* 	   ppsSD,
-				     PMR** 				   ppsTLPMR)
+TLServerOpenStreamKM(const IMG_CHAR*   pszName,
+                     IMG_UINT32        ui32Mode,
+                     PTL_STREAM_DESC*  ppsSD,
+                     PMR**             ppsTLPMR)
 {
-	PVRSRV_ERROR 	eError = PVRSRV_OK;
-	PVRSRV_ERROR 	eErrorEO = PVRSRV_OK;
+	PVRSRV_ERROR	eError = PVRSRV_OK;
+	PVRSRV_ERROR	eErrorEO = PVRSRV_OK;
 	PTL_SNODE		psNode;
 	PTL_STREAM		psStream;
 	TL_STREAM_DESC *psNewSD = NULL;
-	IMG_HANDLE 		hEvent;
+	IMG_HANDLE		hEvent;
 	IMG_BOOL		bIsWriteOnly = ui32Mode & PVRSRV_STREAM_FLAG_OPEN_WO ?
 	                               IMG_TRUE : IMG_FALSE;
 	IMG_BOOL		bResetOnOpen = ui32Mode & PVRSRV_STREAM_FLAG_RESET_ON_OPEN ?
 	                               IMG_TRUE : IMG_FALSE;
+	IMG_BOOL		bNoOpenCB    = ui32Mode & PVRSRV_STREAM_FLAG_IGNORE_OPEN_CALLBACK ?
+	                               IMG_TRUE : IMG_FALSE;
 	PTL_GLOBAL_DATA psGD = TLGGD();
 
 #if defined(PVR_DPF_FUNCTION_TRACE_ON)
-    PVR_DPF((PVR_DBG_CALLTRACE, "--> %s:%d entered (%s, %x)", __func__, __LINE__, pszName, ui32Mode));
+	PVR_DPF((PVR_DBG_CALLTRACE, "--> %s:%d entered (%s, %x)", __func__, __LINE__, pszName, ui32Mode));
 #endif
 
 	PVR_ASSERT(pszName);
@@ -99,7 +101,7 @@ TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
 	if ((psNode == NULL) && (ui32Mode & PVRSRV_STREAM_FLAG_OPEN_WAIT))
 	{	/* Blocking code to wait for stream to be created if it does not exist */
 		eError = OSEventObjectOpen(psGD->hTLEventObj, &hEvent);
-		PVR_LOGG_IF_ERROR (eError, "OSEventObjectOpen", e0);
+		PVR_LOG_GOTO_IF_ERROR (eError, "OSEventObjectOpen", e0);
 
 		do
 		{
@@ -111,7 +113,7 @@ TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
 				OSLockRelease (psGD->hTLGDLock);
 
 				/* Will exit OK or with timeout, both cases safe to ignore */
-				eErrorEO = OSEventObjectWaitTimeout(hEvent, NO_STREAM_WAIT_PERIOD);
+				eErrorEO = OSEventObjectWaitTimeout(hEvent, NO_STREAM_WAIT_PERIOD_US);
 
 				/* Acquire lock after waking up */
 				OSLockAcquire (psGD->hTLGDLock);
@@ -120,7 +122,7 @@ TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
 		while ((psNode == NULL) && (eErrorEO == PVRSRV_OK));
 
 		eError = OSEventObjectClose(hEvent);
-		PVR_LOGG_IF_ERROR (eError, "OSEventObjectClose", e0);
+		PVR_LOG_GOTO_IF_ERROR (eError, "OSEventObjectClose", e0);
 	}
 
 	/* Make sure we have found a stream node after wait/search */
@@ -168,13 +170,7 @@ TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
 			psNode->psWDesc->uiRefCount++;
 		}
 
-		if (!psNewSD)
-		{
-			PVR_DPF((PVR_DBG_ERROR, "Not possible to make a new stream"
-			        " writer descriptor"));
-			eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-			goto e0;
-		}
+		PVR_LOG_GOTO_IF_NOMEM(psNewSD, eError, e0);
 
 		psNode->uiWRefCount++;
 	}
@@ -219,7 +215,7 @@ TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
 	 * the stream buffer from user-mode process. */
 	eError = DevmemLocalGetImportHandle(TLStreamGetBufferPointer(psStream),
 	                                    (void**) ppsTLPMR);
-	PVR_LOGG_IF_ERROR(eError, "DevmemLocalGetImportHandle", e2);
+	PVR_LOG_GOTO_IF_ERROR(eError, "DevmemLocalGetImportHandle", e2);
 
 	psGD->uiClientCnt++;
 
@@ -236,7 +232,7 @@ TLServerOpenStreamKM(const IMG_CHAR*  	   pszName,
 	/* This callback is executed only on reader open. There are some actions
 	 * executed on reader open that don't make much sense for writers e.g.
 	 * injection on time synchronisation packet into the stream. */
-	if (!bIsWriteOnly && psStream->pfOnReaderOpenCallback != NULL)
+	if (!bIsWriteOnly && psStream->pfOnReaderOpenCallback != NULL && !bNoOpenCB)
 	{
 		psStream->pfOnReaderOpenCallback(psStream->pvOnReaderOpenUserData);
 	}
@@ -307,6 +303,9 @@ TLServerCloseStreamKM(PTL_STREAM_DESC psSD)
 	 * TLUnrefDescAndTryFreeStreamNode(). */
 	if (!bIsWriteOnly)
 	{
+		/* Reset the read position on close if the stream requires it. */
+		TLStreamResetReadPos(psStream);
+
 		/* Close and free the event handle resource used by this descriptor */
 		eError = OSEventObjectClose(psSD->hReadEvent);
 		if (eError != PVRSRV_OK)
@@ -396,11 +395,17 @@ TLServerReserveStreamKM(PTL_STREAM_DESC psSD,
 	 * made NULL by any producer context. */
 	PVR_ASSERT (psNode->psStream);
 
+	/* The TL writers that currently land here are at a very low to none risk
+	 * to breach max TL packet size constraint (even if there is no reader
+	 * connected to the TL stream and hence eventually will cause the TL stream
+	 * to be full). Hence no need to know the status of TL stream reader
+	 * connection.
+	 */
 	eError = TLStreamReserve2(psNode->psStream, &pui8Buffer, ui32Size,
-	                          ui32SizeMin, pui32Available);
+				  ui32SizeMin, pui32Available, NULL);
 	if (eError != PVRSRV_OK)
 	{
-		PVR_DPF((PVR_DBG_WARNING, "Failed to reserve %u (%u, %u) bytes in the stream, error %s.", \
+		PVR_DPF((PVR_DBG_WARNING, "Failed to reserve %u (%u, %u) bytes in the stream, error %s.",
 				ui32Size, ui32SizeMin, *pui32Available, PVRSRVGETERRORSTRING(eError)));
 	}
 	else if (pui8Buffer == NULL)
@@ -481,11 +486,11 @@ TLServerDiscoverStreamsKM(const IMG_CHAR *pszNamePattern,
 {
 	PTL_SNODE psNode = NULL;
 	IMG_CHAR (*paszStreams)[PRVSRVTL_MAX_STREAM_NAME_SIZE] =
-			(IMG_CHAR (*)[PRVSRVTL_MAX_STREAM_NAME_SIZE]) pszStreams;
+			(IMG_CHAR (*)[PRVSRVTL_MAX_STREAM_NAME_SIZE]) (void *)pszStreams;
 
 	if (*pszNamePattern == '\0')
 		return PVRSRV_ERROR_INVALID_PARAMS;
-	
+
 	if (ui32Size % PRVSRVTL_MAX_STREAM_NAME_SIZE != 0)
 		return PVRSRV_ERROR_INVALID_PARAMS;
 
@@ -513,14 +518,14 @@ TLServerDiscoverStreamsKM(const IMG_CHAR *pszNamePattern,
 
 PVRSRV_ERROR
 TLServerAcquireDataKM(PTL_STREAM_DESC psSD,
-		   	   		  IMG_UINT32*	  puiReadOffset,
-		   	   		  IMG_UINT32* 	  puiReadLen)
+                      IMG_UINT32*     puiReadOffset,
+                      IMG_UINT32*     puiReadLen)
 {
-	PVRSRV_ERROR 		eError = PVRSRV_OK;
-	TL_GLOBAL_DATA*		psGD = TLGGD();
-	IMG_UINT32		    uiTmpOffset;
-	IMG_UINT32  		uiTmpLen = 0;
-	PTL_SNODE			psNode;
+	PVRSRV_ERROR    eError = PVRSRV_OK;
+	TL_GLOBAL_DATA* psGD = TLGGD();
+	IMG_UINT32      uiTmpOffset;
+	IMG_UINT32      uiTmpLen = 0;
+	PTL_SNODE       psNode;
 
 	PVR_DPF_ENTERED;
 
@@ -548,50 +553,92 @@ TLServerAcquireDataKM(PTL_STREAM_DESC psSD,
 	 * Hence, no checks for stream being NON NULL are required after this. */
 	PVR_ASSERT (psNode->psStream);
 
+	psSD->ui32ReadLen = 0;	/* Handle NULL read returns */
+
 	do
 	{
 		uiTmpLen = TLStreamAcquireReadPos(psNode->psStream, psSD->ui32Flags & PVRSRV_STREAM_FLAG_DISABLE_PRODUCER_CALLBACK, &uiTmpOffset);
 
+		/* Check we have not already exceeded read limit with just offset
+		 * regardless of data length to ensure the client sees the RC */
+		if (psSD->ui32Flags & PVRSRV_STREAM_FLAG_READ_LIMIT)
+		{
+			/* Check to see if we are reading beyond the read limit */
+			if (uiTmpOffset >= psSD->ui32ReadLimit)
+			{
+				PVR_DPF_RETURN_RC(PVRSRV_ERROR_STREAM_READLIMIT_REACHED);
+			}
+		}
+
 		if (uiTmpLen > 0)
 		{ /* Data found */
 
+			/* Check we have not already exceeded read limit offset+len */
+			if (psSD->ui32Flags & PVRSRV_STREAM_FLAG_READ_LIMIT)
+			{
+				/* Adjust the read length if it goes beyond the read limit
+				 * limit always guaranteed to be on packet */
+				if ((uiTmpOffset + uiTmpLen) >= psSD->ui32ReadLimit)
+				{
+					uiTmpLen = psSD->ui32ReadLimit - uiTmpOffset;
+				}
+			}
+
 			*puiReadOffset = uiTmpOffset;
 			*puiReadLen = uiTmpLen;
+			psSD->ui32ReadLen = uiTmpLen;	/* Save the original data length in the stream desc */
 			PVR_DPF_RETURN_OK;
 		}
 		else if (!(psSD->ui32Flags & PVRSRV_STREAM_FLAG_ACQUIRE_NONBLOCKING))
 		{ /* No data found blocking */
 
+			/* Instead of doing a complete sleep for `NO_DATA_WAIT_PERIOD_US` us, we sleep in chunks
+			 * of 168 ms. In a "deferred" signal scenario from writer, this gives us a chance to
+			 * wake-up (timeout) early and continue reading in-case some data is available */
+			IMG_UINT64 ui64WaitInChunksUs = MIN(NO_DATA_WAIT_PERIOD_US, 168000ULL);
+			IMG_BOOL bDataFound = IMG_FALSE;
+
 			TL_COUNTER_INC(psSD->ui32NoDataSleep);
 
-			eError = OSEventObjectWaitTimeout(psSD->hReadEvent, NO_DATA_WAIT_PERIOD);
-			if (eError == PVRSRV_OK)
-			{ /* Data present */
-
-				TL_COUNTER_INC(psSD->ui32Signalled);
-
-				continue; /* Acquire read position again */
-			}
-			else if (eError == PVRSRV_ERROR_TIMEOUT)
-			{ /* Timeout back to client if still no data, optimisation help reduce bridge calls */
-
-				if (TLStreamOutOfData(psNode->psStream))
+			LOOP_UNTIL_TIMEOUT(NO_DATA_WAIT_PERIOD_US)
+			{
+				eError = OSEventObjectWaitTimeout(psSD->hReadEvent, ui64WaitInChunksUs);
+				if (eError == PVRSRV_OK)
 				{
-					/* Return on timeout if stream empty, else let while exit and return data */
-					TL_COUNTER_INC(psSD->ui32TimeoutEmpty);
-					PVR_DPF_RETURN_RC(eError);
+					bDataFound = IMG_TRUE;
+					TL_COUNTER_INC(psSD->ui32Signalled);
+					break;
+				}
+				else if (eError == PVRSRV_ERROR_TIMEOUT)
+				{
+					if (TLStreamOutOfData(psNode->psStream))
+					{
+						/* Return on timeout if stream empty, else let while exit and return data */
+						continue;
+					}
+					else
+					{
+						bDataFound = IMG_TRUE;
+						TL_COUNTER_INC(psSD->ui32TimeoutData);
+						PVR_DPF((PVR_DBG_MESSAGE, "%s: Data found at timeout. Current BuffUt = %u",
+												 __func__, TLStreamGetUT(psNode->psStream)));
+						break;
+					}
 				}
 				else
-				{
-					/* Data available, loop and repeat read procedure, to honour read limit/error path */
-					TL_COUNTER_INC(psSD->ui32TimeoutData);
-
-					continue; /* Acquire read position again */
+				{ /* Some other system error with event objects */
+					PVR_DPF_RETURN_RC(eError);
 				}
+			} END_LOOP_UNTIL_TIMEOUT();
+
+			if (bDataFound)
+			{
+				continue;
 			}
 			else
-			{ /* Some other system error with event objects */
-				PVR_DPF_RETURN_RC(eError);
+			{
+				TL_COUNTER_INC(psSD->ui32TimeoutEmpty);
+				return PVRSRV_ERROR_TIMEOUT;
 			}
 		}
 		else
@@ -610,11 +657,11 @@ TLServerAcquireDataKM(PTL_STREAM_DESC psSD,
 
 PVRSRV_ERROR
 TLServerReleaseDataKM(PTL_STREAM_DESC psSD,
-		 	 		  IMG_UINT32  	  uiReadOffset,
-		 	 		  IMG_UINT32  	  uiReadLen)
+                      IMG_UINT32      uiReadOffset,
+                      IMG_UINT32      uiReadLen)
 {
-	TL_GLOBAL_DATA*		psGD = TLGGD();
-	PTL_SNODE			psNode;
+	TL_GLOBAL_DATA* psGD = TLGGD();
+	PTL_SNODE psNode;
 
 	PVR_DPF_ENTERED;
 
@@ -627,6 +674,11 @@ TLServerReleaseDataKM(PTL_STREAM_DESC psSD,
 	if (psGD->psHead == NULL)
 	{
 		PVR_DPF_RETURN_RC(PVRSRV_ERROR_STREAM_ERROR);
+	}
+
+	if ((uiReadLen % PVRSRVTL_PACKET_ALIGNMENT != 0))
+	{
+		PVR_DPF_RETURN_RC(PVRSRV_ERROR_INVALID_PARAMS);
 	}
 
 	/* Check stream still valid */
@@ -643,9 +695,7 @@ TLServerReleaseDataKM(PTL_STREAM_DESC psSD,
 	PVR_DPF((PVR_DBG_VERBOSE, "TLReleaseDataKM uiReadOffset=%d, uiReadLen=%d", uiReadOffset, uiReadLen));
 
 	/* Move read position on to free up space in stream buffer */
-	TLStreamAdvanceReadPos(psNode->psStream, uiReadLen);
-
-	PVR_DPF_RETURN_OK;
+	PVR_DPF_RETURN_RC(TLStreamAdvanceReadPos(psNode->psStream, uiReadLen, psSD->ui32ReadLen));
 }
 
 PVRSRV_ERROR
@@ -687,11 +737,7 @@ TLServerWriteDataKM(PTL_STREAM_DESC psSD,
 	PVR_ASSERT (psNode->psStream);
 
 	eError = TLStreamWrite(psNode->psStream, pui8Data, ui32Size);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "Failed to write data to the stream (%d).",
-		        eError));
-	}
+	PVR_LOG_IF_ERROR(eError, "TLStreamWrite");
 
 	OSLockAcquire(psGD->hTLGDLock);
 	TLReturnStreamNode(psNode);
@@ -700,7 +746,6 @@ TLServerWriteDataKM(PTL_STREAM_DESC psSD,
 	PVR_DPF_RETURN_RC(eError);
 }
 
-/*****************************************************************************
+/******************************************************************************
  End of file (tlserver.c)
-*****************************************************************************/
-
+******************************************************************************/

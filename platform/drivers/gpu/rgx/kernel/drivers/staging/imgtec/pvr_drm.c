@@ -1,4 +1,3 @@
-/* -*- mode: c; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 /* vi: set ts=8 sw=8 sts=8: */
 /*************************************************************************/ /*!
 @File
@@ -42,27 +41,25 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
-
 #include <linux/version.h>
+
 #include <drm/drm.h>
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0))
-/* X652 6.12: drmP.h is gone (5.5); include what this file uses */
-#include <drm/drm_device.h>
 #include <drm/drm_drv.h>
-#include <drm/drm_file.h>
 #include <drm/drm_ioctl.h>
-#include <drm/drm_mode_config.h>
 #include <drm/drm_print.h>
+#include <linux/dma-mapping.h>
 #else
 #include <drm/drmP.h> /* include before drm_crtc.h for kernels older than 3.9 */
 #endif
+
 #include <drm/drm_crtc.h>
 #include <linux/device.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
-#include <linux/version.h>
 
 #include "module_common.h"
 #include "pvr_drm.h"
@@ -84,7 +81,7 @@ static int pvr_pm_suspend(struct device *dev)
 
 	DRM_DEBUG_DRIVER("device %p\n", dev);
 
-	return PVRSRVCommonDeviceSuspend(priv->dev_node);
+	return PVRSRVDeviceSuspend(priv->dev_node);
 }
 
 static int pvr_pm_resume(struct device *dev)
@@ -94,7 +91,7 @@ static int pvr_pm_resume(struct device *dev)
 
 	DRM_DEBUG_DRIVER("device %p\n", dev);
 
-	return PVRSRVCommonDeviceResume(priv->dev_node);
+	return PVRSRVDeviceResume(priv->dev_node);
 }
 
 const struct dev_pm_ops pvr_pm_ops = {
@@ -117,8 +114,10 @@ int pvr_drm_load(struct drm_device *ddev, unsigned long flags)
 	dev_set_drvdata(ddev->dev, ddev);
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0))
-	/* older kernels do not have render drm_minor member in drm_device,
-	 * so we fallback to primary node for device identification */
+	/*
+	 * Older kernels do not have render drm_minor member in drm_device,
+	 * so we fallback to primary node for device identification
+	 */
 	deviceId = ddev->primary->index;
 #else
 	if (ddev->render)
@@ -127,26 +126,30 @@ int pvr_drm_load(struct drm_device *ddev, unsigned long flags)
 		deviceId = ddev->primary->index;
 #endif
 
-	priv = kmalloc(sizeof(*priv), GFP_KERNEL);
+	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
 	if (!priv) {
 		err = -ENOMEM;
 		goto err_exit;
 	}
 	ddev->dev_private = priv;
 
+	if (!ddev->dev->dma_parms)
+		ddev->dev->dma_parms = &priv->dma_parms;
+	dma_set_max_seg_size(ddev->dev, DMA_BIT_MASK(32));
+
 #if defined(SUPPORT_BUFFER_SYNC) || defined(SUPPORT_NATIVE_FENCE_SYNC)
 	priv->fence_status_wq = create_freezable_workqueue("pvr_fce_status");
 	if (!priv->fence_status_wq) {
 		DRM_ERROR("failed to create fence status workqueue\n");
 		err = -ENOMEM;
-		goto err_free_priv;
+		goto err_unset_dma_parms;
 	}
 #endif
 
-	srv_err = PVRSRVDeviceCreate(ddev->dev, deviceId, &priv->dev_node);
+	srv_err = PVRSRVCommonDeviceCreate(ddev->dev, deviceId, &priv->dev_node);
 	if (srv_err != PVRSRV_OK) {
 		DRM_ERROR("failed to create device node for device %p (%s)\n",
-			  ddev->dev, PVRSRVGetErrorStringKM(srv_err));
+			  ddev->dev, PVRSRVGetErrorString(srv_err));
 		if (srv_err == PVRSRV_ERROR_PROBE_DEFER)
 			err = -EPROBE_DEFER;
 		else
@@ -154,37 +157,26 @@ int pvr_drm_load(struct drm_device *ddev, unsigned long flags)
 		goto err_workqueue_destroy;
 	}
 
-	err = PVRSRVCommonDeviceInit(priv->dev_node);
+	err = PVRSRVDeviceInit(priv->dev_node);
 	if (err) {
 		DRM_ERROR("device %p initialisation failed (err=%d)\n",
 			  ddev->dev, err);
 		goto err_device_destroy;
 	}
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
-	/* X652 6.12: drm_mode_config_init() wraps the managed
-	 * drmm_mode_config_init(), which can fail (drm_mode_config.h:959-974) */
-	err = drm_mode_config_init(ddev);
-	if (err)
-		goto err_common_deinit;
-#else
 	drm_mode_config_init(ddev);
-#endif
 
 	return 0;
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
-err_common_deinit:
-	PVRSRVCommonDeviceDeinit(priv->dev_node);
-#endif
-
 err_device_destroy:
-	PVRSRVDeviceDestroy(priv->dev_node);
+	PVRSRVCommonDeviceDestroy(priv->dev_node);
 err_workqueue_destroy:
 #if defined(SUPPORT_BUFFER_SYNC) || defined(SUPPORT_NATIVE_FENCE_SYNC)
 	destroy_workqueue(priv->fence_status_wq);
-err_free_priv:
+err_unset_dma_parms:
 #endif
+	if (ddev->dev->dma_parms == &priv->dma_parms)
+		ddev->dev->dma_parms = NULL;
 	kfree(priv);
 err_exit:
 	return err;
@@ -205,13 +197,16 @@ void pvr_drm_unload(struct drm_device *ddev)
 
 	drm_mode_config_cleanup(ddev);
 
-	PVRSRVCommonDeviceDeinit(priv->dev_node);
+	PVRSRVDeviceDeinit(priv->dev_node);
 
-	PVRSRVDeviceDestroy(priv->dev_node);
+	PVRSRVCommonDeviceDestroy(priv->dev_node);
 
 #if defined(SUPPORT_BUFFER_SYNC) || defined(SUPPORT_NATIVE_FENCE_SYNC)
 	destroy_workqueue(priv->fence_status_wq);
 #endif
+
+	if (ddev->dev->dma_parms == &priv->dma_parms)
+		ddev->dev->dma_parms = NULL;
 
 	kfree(priv);
 	ddev->dev_private = NULL;
@@ -231,7 +226,7 @@ static int pvr_drm_open(struct drm_device *ddev, struct drm_file *dfile)
 		return -ENOENT;
 	}
 
-	err = PVRSRVCommonDeviceOpen(priv->dev_node, dfile);
+	err = PVRSRVDeviceOpen(priv->dev_node, dfile);
 	if (err)
 		module_put(THIS_MODULE);
 
@@ -242,41 +237,19 @@ static void pvr_drm_release(struct drm_device *ddev, struct drm_file *dfile)
 {
 	struct pvr_drm_private *priv = ddev->dev_private;
 
-	PVRSRVCommonDeviceRelease(priv->dev_node, dfile);
+	PVRSRVDeviceRelease(priv->dev_node, dfile);
 
 	module_put(THIS_MODULE);
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
-/*
- * X652 6.12: DRM_UNLOCKED is gone from enum drm_ioctl_flags (drm_ioctl.h:77-122);
- * driver ioctls never take the DRM global lock there, as 4.9 did with the flag.
- */
-#define PVR_DRM_UNLOCKED 0
-#else
-#define PVR_DRM_UNLOCKED DRM_UNLOCKED
-#endif
-
 /*
  * The DRM global lock is taken for ioctls unless the DRM_UNLOCKED flag is set.
- * If you revise one of the driver specific ioctls, or add a new one, that has
- * DRM_UNLOCKED set then consider whether the gPVRSRVLock mutex needs to be
- * taken.
  */
 static struct drm_ioctl_desc pvr_drm_ioctls[] = {
-	DRM_IOCTL_DEF_DRV(PVR_SRVKM_CMD, PVRSRV_BridgeDispatchKM, DRM_RENDER_ALLOW | PVR_DRM_UNLOCKED),
-#if defined(PDUMP)
-	DRM_IOCTL_DEF_DRV(PVR_DBGDRV_CMD, dbgdrv_ioctl, DRM_RENDER_ALLOW | DRM_AUTH | PVR_DRM_UNLOCKED),
-#endif
+	DRM_IOCTL_DEF_DRV(PVR_SRVKM_CMD, PVRSRV_BridgeDispatchKM, DRM_RENDER_ALLOW | DRM_UNLOCKED)
 };
 
 #if defined(CONFIG_COMPAT)
-#if defined(PDUMP)
-static drm_ioctl_compat_t *pvr_drm_compat_ioctls[] = {
-	[DRM_PVR_DBGDRV_CMD] = dbgdrv_ioctl_compat,
-};
-#endif
-
 static long pvr_compat_ioctl(struct file *file, unsigned int cmd,
 			     unsigned long arg)
 {
@@ -285,35 +258,14 @@ static long pvr_compat_ioctl(struct file *file, unsigned int cmd,
 	if (nr < DRM_COMMAND_BASE)
 		return drm_compat_ioctl(file, cmd, arg);
 
-#if defined(PDUMP)
-	if (nr < DRM_COMMAND_BASE + ARRAY_SIZE(pvr_drm_compat_ioctls)) {
-		drm_ioctl_compat_t *pfnBridge;
-
-		pfnBridge = pvr_drm_compat_ioctls[nr - DRM_COMMAND_BASE];
-		if (pfnBridge)
-			return pfnBridge(file, cmd, arg);
-	}
-#endif
-
 	return drm_ioctl(file, cmd, arg);
 }
 #endif /* defined(CONFIG_COMPAT) */
 
 static const struct file_operations pvr_drm_fops = {
 	.owner			= THIS_MODULE,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
-	/* X652 6.12: drm_open_helper() refuses fops without it (drm_file.c:312,
-	 * WARN + -EINVAL, device run 34); DRM_GEM_FOPS sets the same flag. */
-	.fop_flags		= FOP_UNSIGNED_OFFSET,
-#endif
 	.open			= drm_open,
 	.release		= drm_release,
-	/*
-	 * FIXME:
-	 * Wrap this in a function that checks enough data has been
-	 * supplied with the ioctl (e.g. _IOCDIR(nr) != _IOC_NONE &&
-	 * _IOC_SIZE(nr) == size).
-	 */
 	.unlocked_ioctl		= drm_ioctl,
 #if defined(CONFIG_COMPAT)
 	.compat_ioctl		= pvr_compat_ioctl,
@@ -329,9 +281,7 @@ static const struct file_operations pvr_drm_fops = {
 const struct drm_driver pvr_drm_generic_driver = {
 	.driver_features	= DRIVER_MODESET | DRIVER_RENDER,
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
-	.dev_priv_size		= 0,	/* X652 6.12: field removed; it was 0 */
-#endif
+	.dev_priv_size		= 0,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
 	.load			= NULL,
 	.unload			= NULL,

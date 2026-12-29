@@ -41,13 +41,12 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 
-#include "pvr_debugfs.h"
+#include "di_server.h"
 #include "pvr_uaccess.h"
 #include <linux/moduleparam.h>
 #include <linux/workqueue.h>
 #include <linux/string.h>
-#include "kernel_compatibility.h"	/* X652 6.12: strlcpy */
-#include <linux/types.h>	/* X652 6.12: bool (no <stdbool.h> for kernel code) */
+#include <stdbool.h>
 
 /* Common and SO layer */
 #include "img_defs.h"
@@ -59,14 +58,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxdevice.h"
 #include "rgxfwutils.h"
 #include "rgxhwperf.h"
-#include "debugmisc_server.h"
 #include "htbserver.h"
 #include "rgxutils.h"
 #include "rgxapi_km.h"
 
 
 /* defines for default values */
-#include "rgx_fwif.h"
+#include "rgx_fwif_km.h"
 #include "htbuffer_types.h"
 
 #include "pvr_notifier.h"
@@ -75,15 +73,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "km_apphint.h"
 
 #if defined(PDUMP)
-#include <linux/stdarg.h>
+#include <stdarg.h>
 #include "pdump_km.h"
 #endif
 
 /* Size of temporary buffers used to read and write AppHint data.
- * Must be large enough to contain any strings read/written
- * but no larger than 4096 with is the buffer size for the
- * kernel_param_ops .get function.
- * And less than 1024 to keep the stack frame size within bounds.
+ * Must be large enough to contain any strings read or written but no larger
+ * than 4096: which is the buffer size for the kernel_param_ops .get
+ * function. And less than 1024 to keep the stack frame size within bounds.
  */
 #define APPHINT_BUFFER_SIZE 512
 
@@ -94,14 +91,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * AppHint mnemonic data type helper tables
 ******************************************************************************/
 struct apphint_lookup {
-	char *name;
+	const char *name;
 	int value;
 };
 
 static const struct apphint_lookup fwt_logtype_tbl[] = {
-	{ "trace", 2},
-	{ "tbi", 1},
+	{ "trace", 0},
 	{ "none", 0}
+#if defined(SUPPORT_TBI_INTERFACE)
+	, { "tbi", 1}
+#endif
 };
 
 static const struct apphint_lookup fwt_loggroup_tbl[] = {
@@ -126,6 +125,7 @@ static const struct apphint_lookup htb_logmode_tbl[] = {
 	{ "restricted", HTB_LOGMODE_RESTRICTEDPID}
 };
 
+__maybe_unused
 static const struct apphint_lookup timecorr_clk_tbl[] = {
 	{ "mono", 0 },
 	{ "mono_raw", 1 },
@@ -172,7 +172,7 @@ struct apphint_param {
 struct apphint_init_data {
 	IMG_UINT32 id;			/* index into AppHint Table */
 	APPHINT_CLASS class;
-	IMG_CHAR *name;
+	const IMG_CHAR *name;
 	union apphint_value default_value;
 };
 
@@ -197,6 +197,7 @@ struct apphint_work {
 static const struct apphint_init_data init_data_buildvar[] = {
 #define X(a, b, c, d, e) \
 	{APPHINT_ID_ ## a, APPHINT_CLASS_ ## c, #a, {.b=d} },
+	APPHINT_LIST_BUILDVAR_COMMON
 	APPHINT_LIST_BUILDVAR
 #undef X
 };
@@ -204,6 +205,7 @@ static const struct apphint_init_data init_data_buildvar[] = {
 static const struct apphint_init_data init_data_modparam[] = {
 #define X(a, b, c, d, e) \
 	{APPHINT_ID_ ## a, APPHINT_CLASS_ ## c, #a, {.b=d} },
+	APPHINT_LIST_MODPARAM_COMMON
 	APPHINT_LIST_MODPARAM
 #undef X
 };
@@ -211,6 +213,7 @@ static const struct apphint_init_data init_data_modparam[] = {
 static const struct apphint_init_data init_data_debugfs[] = {
 #define X(a, b, c, d, e) \
 	{APPHINT_ID_ ## a, APPHINT_CLASS_ ## c, #a, {.b=d} },
+	APPHINT_LIST_DEBUGFS_COMMON
 	APPHINT_LIST_DEBUGFS
 #undef X
 };
@@ -218,6 +221,7 @@ static const struct apphint_init_data init_data_debugfs[] = {
 static const struct apphint_init_data init_data_debugfs_device[] = {
 #define X(a, b, c, d, e) \
 	{APPHINT_ID_ ## a, APPHINT_CLASS_ ## c, #a, {.b=d} },
+	APPHINT_LIST_DEBUGFS_DEVICE_COMMON
 	APPHINT_LIST_DEBUGFS_DEVICE
 #undef X
 };
@@ -255,16 +259,16 @@ static const struct apphint_class_state class_state[] = {
 static struct apphint_state
 {
 	struct workqueue_struct *workqueue;
-	PPVR_DEBUGFS_DIR_DATA debugfs_device_rootdir[APPHINT_DEVICES_MAX];
-	PPVR_DEBUGFS_ENTRY_DATA debugfs_device_entry[APPHINT_DEVICES_MAX][APPHINT_DEBUGFS_DEVICE_ID_MAX];
-	PPVR_DEBUGFS_DIR_DATA debugfs_rootdir;
-	PPVR_DEBUGFS_ENTRY_DATA debugfs_entry[APPHINT_DEBUGFS_ID_MAX];
-	PPVR_DEBUGFS_DIR_DATA buildvar_rootdir;
-	PPVR_DEBUGFS_ENTRY_DATA buildvar_entry[APPHINT_BUILDVAR_ID_MAX];
+	DI_GROUP *debugfs_device_rootdir[APPHINT_DEVICES_MAX];
+	DI_ENTRY *debugfs_device_entry[APPHINT_DEVICES_MAX][APPHINT_DEBUGFS_DEVICE_ID_MAX];
+	DI_GROUP *debugfs_rootdir;
+	DI_ENTRY *debugfs_entry[APPHINT_DEBUGFS_ID_MAX];
+	DI_GROUP *buildvar_rootdir;
+	DI_ENTRY *buildvar_entry[APPHINT_BUILDVAR_ID_MAX];
 
-	int num_devices;
+	unsigned num_devices;
 	PVRSRV_DEVICE_NODE *devices[APPHINT_DEVICES_MAX];
-	int initialized;
+	unsigned initialized;
 
 	/* Array contains value space for 1 copy of all apphint values defined
 	 * (for device 1) and N copies of device specific apphint values for
@@ -382,7 +386,7 @@ static void apphint_action_worker(struct work_struct *work)
 		if (PVRSRV_OK != result) {
 			PVR_DPF((PVR_DBG_ERROR,
 			         "%s: failed (%s)",
-			         __func__, PVRSRVGetErrorStringKM(result)));
+			         __func__, PVRSRVGetErrorString(result)));
 		}
 	} else {
 		if (a->free) {
@@ -501,7 +505,7 @@ static int apphint_read(char *buffer, size_t count, APPHINT_ID ue,
 			}
 		}
 		if (i == size) {
-			if (strlen(arg) == 0) {
+			if (OSStringLength(arg) == 0) {
 				PVR_DPF((PVR_DBG_ERROR,
 					"%s: No value set for AppHint",
 					__func__));
@@ -554,7 +558,7 @@ static int apphint_read(char *buffer, size_t count, APPHINT_ID ue,
 	{
 		/* buffer may include '\n', remove it */
 		char *string = strsep(&buffer, "\n");
-		size_t len = strlen(string);
+		size_t len = OSStringLength(string);
 
 		if (!len) {
 			result = -EINVAL;
@@ -563,13 +567,13 @@ static int apphint_read(char *buffer, size_t count, APPHINT_ID ue,
 
 		++len;
 
-		value->STRING = kmalloc(len, GFP_KERNEL);
+		value->STRING = kmalloc(len , GFP_KERNEL);
 		if (!value->STRING) {
 			result = -ENOMEM;
 			goto err_exit;
 		}
 
-		strlcpy(value->STRING, string, len);
+		OSStringLCopy(value->STRING, string, len);
 		break;
 	}
 	default:
@@ -579,6 +583,59 @@ static int apphint_read(char *buffer, size_t count, APPHINT_ID ue,
 
 err_exit:
 	return (result < 0) ? result : count;
+}
+
+static PVRSRV_ERROR get_apphint_value_from_action(const struct apphint_action * const action,
+												  union apphint_value * const value)
+{
+	APPHINT_ID id;
+	APPHINT_DATA_TYPE data_type;
+	PVRSRV_ERROR result = PVRSRV_OK;
+
+	get_apphint_id_from_action_addr(action, &id);
+	data_type = param_lookup[id].data_type;
+
+	if (action->query.UINT64) {
+		switch (data_type) {
+		case APPHINT_DATA_TYPE_UINT64:
+			result = action->query.UINT64(action->device,
+										  action->private_data,
+										  &value->UINT64);
+			break;
+
+		case APPHINT_DATA_TYPE_UINT32:
+		case APPHINT_DATA_TYPE_UINT32Bitfield:
+		case APPHINT_DATA_TYPE_UINT32List:
+			result = action->query.UINT32(action->device,
+										  action->private_data,
+										  &value->UINT32);
+			break;
+
+		case APPHINT_DATA_TYPE_BOOL:
+			result = action->query.BOOL(action->device,
+										action->private_data,
+										&value->BOOL);
+			break;
+
+		case APPHINT_DATA_TYPE_STRING:
+			result = action->query.STRING(action->device,
+										  action->private_data,
+										  &value->STRING);
+			break;
+		default:
+			PVR_DPF((PVR_DBG_ERROR,
+			         "%s: unrecognised data type (%d), index (%d)",
+			         __func__, data_type, id));
+		}
+	} else {
+		*value = action->stored;
+	}
+
+	if (PVRSRV_OK != result) {
+		PVR_DPF((PVR_DBG_ERROR, "%s: failed (%d), index (%d)", __func__, result, id));
+	}
+
+	return result;
 }
 
 /**
@@ -597,46 +654,7 @@ static int apphint_write(char *buffer, const size_t size,
 	get_apphint_id_from_action_addr(a, &id);
 	hint = &param_lookup[id];
 
-	if (a->query.UINT64) {
-		switch (hint->data_type) {
-		case APPHINT_DATA_TYPE_UINT64:
-			result = a->query.UINT64(a->device,
-			                         a->private_data,
-			                         &value.UINT64);
-			break;
-
-		case APPHINT_DATA_TYPE_UINT32:
-		case APPHINT_DATA_TYPE_UINT32Bitfield:
-		case APPHINT_DATA_TYPE_UINT32List:
-			result = a->query.UINT32(a->device,
-			                         a->private_data,
-			                         &value.UINT32);
-			break;
-
-		case APPHINT_DATA_TYPE_BOOL:
-			result = a->query.BOOL(a->device,
-			                       a->private_data,
-			                       &value.BOOL);
-			break;
-
-		case APPHINT_DATA_TYPE_STRING:
-			result = a->query.STRING(a->device,
-									 a->private_data,
-									 &value.STRING);
-			break;
-		default:
-			PVR_DPF((PVR_DBG_ERROR,
-			         "%s: unrecognised data type (%d), index (%d)",
-			         __func__, hint->data_type, id));
-		}
-
-		if (PVRSRV_OK != result) {
-			PVR_DPF((PVR_DBG_ERROR, "%s: failed (%d), index (%d)",
-			         __func__, result, id));
-		}
-	} else {
-		value = a->stored;
-	}
+	result = get_apphint_value_from_action(a, &value);
 
 	switch (hint->data_type) {
 	case APPHINT_DATA_TYPE_UINT64:
@@ -777,7 +795,7 @@ static const struct kernel_param_ops apphint_kparam_fops = {
 };
 
 /*
- * call module_param_cb() for all AppHints listed in APPHINT_LIST_MODPARAM
+ * call module_param_cb() for all AppHints listed in APPHINT_LIST_MODPARAM_COMMON + APPHINT_LIST_MODPARAM
  * apphint_modparam_class_ ## resolves to apphint_modparam_enable() except for
  * AppHint classes that have been disabled.
  */
@@ -787,6 +805,7 @@ static const struct kernel_param_ops apphint_kparam_fops = {
 
 #define X(a, b, c, d, e) \
 	apphint_modparam_class_ ##c(a, APPHINT_ID_ ## a, 0444)
+	APPHINT_LIST_MODPARAM_COMMON
 	APPHINT_LIST_MODPARAM
 #undef X
 
@@ -794,7 +813,7 @@ static const struct kernel_param_ops apphint_kparam_fops = {
 *******************************************************************************
  Debugfs get (seq file) operations - supporting functions
 ******************************************************************************/
-static void *apphint_seq_start(struct seq_file *s, loff_t *pos)
+static void *apphint_di_start(OSDI_IMPL_ENTRY *s, IMG_UINT64 *pos)
 {
 	if (*pos == 0) {
 		/* We want only one entry in the sequence, one call to show() */
@@ -806,13 +825,13 @@ static void *apphint_seq_start(struct seq_file *s, loff_t *pos)
 	return NULL;
 }
 
-static void apphint_seq_stop(struct seq_file *s, void *v)
+static void apphint_di_stop(OSDI_IMPL_ENTRY *s, void *v)
 {
 	PVR_UNREFERENCED_PARAMETER(s);
 	PVR_UNREFERENCED_PARAMETER(v);
 }
 
-static void *apphint_seq_next(struct seq_file *s, void *v, loff_t *pos)
+static void *apphint_di_next(OSDI_IMPL_ENTRY *s, void *v, IMG_UINT64 *pos)
 {
 	PVR_UNREFERENCED_PARAMETER(s);
 	PVR_UNREFERENCED_PARAMETER(v);
@@ -820,14 +839,15 @@ static void *apphint_seq_next(struct seq_file *s, void *v, loff_t *pos)
 	return NULL;
 }
 
-static int apphint_seq_show(struct seq_file *s, void *v)
+static int apphint_di_show(OSDI_IMPL_ENTRY *s, void *v)
 {
 	IMG_CHAR km_buffer[APPHINT_BUFFER_SIZE];
 	int result;
+	void *private = DIGetPrivData(s);
 
 	PVR_UNREFERENCED_PARAMETER(v);
 
-	result = apphint_write(km_buffer, APPHINT_BUFFER_SIZE, s->private);
+	result = apphint_write(km_buffer, APPHINT_BUFFER_SIZE, private);
 	if (result < 0) {
 		PVR_DPF((PVR_DBG_ERROR, "%s: failure", __func__));
 	} else {
@@ -835,31 +855,23 @@ static int apphint_seq_show(struct seq_file *s, void *v)
 		result += snprintf(km_buffer + result,
 				APPHINT_BUFFER_SIZE - result,
 				"\n");
-		seq_puts(s, km_buffer);
+		DIPuts(s, km_buffer);
 	}
 
 	/* have to return 0 to see output */
 	return (result < 0) ? result : 0;
 }
 
-static const struct seq_operations apphint_seq_fops = {
-	.start = apphint_seq_start,
-	.stop  = apphint_seq_stop,
-	.next  = apphint_seq_next,
-	.show  = apphint_seq_show,
-};
-
 /*
 *******************************************************************************
  Debugfs supporting functions
 ******************************************************************************/
+
 /**
- * apphint_set - Handle a debugfs value update
+ * apphint_set - Handle a DI value update
  */
-static ssize_t apphint_set(const char __user *buffer,
-			    size_t count,
-			    loff_t *ppos,
-			    void *data)
+static IMG_INT64 apphint_set(const IMG_CHAR *buffer, IMG_UINT64 count,
+                             IMG_UINT64 *ppos, void *data)
 {
 	APPHINT_ID id;
 	union apphint_value value;
@@ -871,18 +883,17 @@ static ssize_t apphint_set(const char __user *buffer,
 		return -EIO;
 
 	if (count >= APPHINT_BUFFER_SIZE) {
-		PVR_DPF((PVR_DBG_ERROR, "%s: String too long (%zd)",
+		PVR_DPF((PVR_DBG_ERROR, "%s: String too long (%" IMG_INT64_FMTSPECd ")",
 			__func__, count));
 		result = -EINVAL;
 		goto err_exit;
 	}
 
-	if (pvr_copy_from_user(km_buffer, buffer, count)) {
-		PVR_DPF((PVR_DBG_ERROR, "%s: Copy of user data failed",
-			__func__));
-		result = -EFAULT;
-		goto err_exit;
-	}
+	/* apphint_read() modifies the buffer so we need to copy it */
+	memcpy(km_buffer, buffer, count);
+	/* count is larger than real buffer by 1 because DI framework appends
+	 * a '\0' character at the end, but here we're ignoring this */
+	count -= 1;
 	km_buffer[count] = '\0';
 
 	get_apphint_id_from_action_addr(action, &id);
@@ -898,16 +909,22 @@ err_exit:
 /**
  * apphint_debugfs_init - Create the specified debugfs entries
  */
-static int apphint_debugfs_init(char *sub_dir,
-		int device_num,
+static int apphint_debugfs_init(const char *sub_dir,
+		unsigned device_num,
 		unsigned init_data_size,
 		const struct apphint_init_data *init_data,
-		PPVR_DEBUGFS_DIR_DATA parentdir,
-		PPVR_DEBUGFS_DIR_DATA *rootdir, PPVR_DEBUGFS_ENTRY_DATA *entry)
+		DI_GROUP *parentdir,
+		DI_GROUP **rootdir,
+		DI_ENTRY *entry[])
 {
-	int result = 0;
+	PVRSRV_ERROR result;
 	unsigned i;
 	int device_value_offset = device_num * APPHINT_DEBUGFS_DEVICE_ID_MAX;
+	const DI_ITERATOR_CB iterator = {
+		.pfnStart = apphint_di_start, .pfnStop = apphint_di_stop,
+		.pfnNext  = apphint_di_next,  .pfnShow = apphint_di_show,
+		.pfnWrite = apphint_set,      .ui32WriteLenMax = APPHINT_BUFFER_SIZE
+	};
 
 	if (*rootdir) {
 		PVR_DPF((PVR_DBG_WARNING,
@@ -916,8 +933,7 @@ static int apphint_debugfs_init(char *sub_dir,
 		goto err_exit;
 	}
 
-	result = PVRDebugFSCreateEntryDir(sub_dir, parentdir,
-					  rootdir);
+	result = DICreateGroup(sub_dir, parentdir, rootdir);
 	if (result < 0) {
 		PVR_DPF((PVR_DBG_WARNING,
 			"Failed to create \"%s\" DebugFS directory.", sub_dir));
@@ -928,20 +944,20 @@ static int apphint_debugfs_init(char *sub_dir,
 		if (!class_state[init_data[i].class].enabled)
 			continue;
 
-		result = PVRDebugFSCreateEntry(init_data[i].name,
+		result = DICreateEntry(init_data[i].name,
 				*rootdir,
-				&apphint_seq_fops,
-				apphint_set,
-				NULL,
-				NULL,
+				&iterator,
 				(void *) &apphint.val[init_data[i].id + device_value_offset],
+				DI_ENTRY_TYPE_GENERIC,
 				&entry[i]);
-		if (result < 0) {
+		if (result != PVRSRV_OK) {
 			PVR_DPF((PVR_DBG_WARNING,
 				"Failed to create \"%s/%s\" DebugFS entry.",
 				sub_dir, init_data[i].name));
 		}
 	}
+
+	return 0;
 
 err_exit:
 	return result;
@@ -951,19 +967,19 @@ err_exit:
  * apphint_debugfs_deinit- destroy the debugfs entries
  */
 static void apphint_debugfs_deinit(unsigned num_entries,
-		PPVR_DEBUGFS_DIR_DATA *rootdir, PPVR_DEBUGFS_ENTRY_DATA *entry)
+		DI_GROUP **rootdir,
+		DI_ENTRY *entry[])
 {
 	unsigned i;
 
 	for (i = 0; i < num_entries; i++) {
 		if (entry[i]) {
-			PVRDebugFSRemoveEntry(&entry[i]);
-			entry[i] = NULL;
+			DIDestroyEntry(entry[i]);
 		}
 	}
 
 	if (*rootdir) {
-		PVRDebugFSRemoveEntryDir(rootdir);
+		DIDestroyGroup(*rootdir);
 		*rootdir = NULL;
 	}
 }
@@ -987,21 +1003,62 @@ static void apphint_pdump_values(void *flags, const IMG_CHAR *format, ...)
 }
 #endif
 
-static void apphint_dump_values(char *group_name,
+static IMG_BOOL is_apphint_value_equal(const APPHINT_DATA_TYPE data_type,
+									const union apphint_value * const left,
+									const union apphint_value * const right)
+{
+		switch (data_type) {
+		case APPHINT_DATA_TYPE_UINT64:
+			return left->UINT64 == right->UINT64;
+		case APPHINT_DATA_TYPE_UINT32:
+		case APPHINT_DATA_TYPE_UINT32List:
+		case APPHINT_DATA_TYPE_UINT32Bitfield:
+			return left->UINT32 == right->UINT32;
+		case APPHINT_DATA_TYPE_BOOL:
+			return left->BOOL == right->BOOL;
+		case APPHINT_DATA_TYPE_STRING:
+			return (OSStringNCompare(left->STRING, right->STRING, OSStringLength(right->STRING) + 1) == 0 ? IMG_TRUE : IMG_FALSE);
+		default:
+			PVR_DPF((PVR_DBG_WARNING, "%s: unhandled data type (%d)", __func__, data_type));
+			return IMG_FALSE;
+		}
+}
+
+static void apphint_dump_values(const char *group_name,
 			int device_num,
 			const struct apphint_init_data *group_data,
 			int group_size,
 			DUMPDEBUG_PRINTF_FUNC *pfnDumpDebugPrintf,
-			void *pvDumpDebugFile)
+			void *pvDumpDebugFile,
+			bool list_all)
 {
 	int i, result;
 	int device_value_offset = device_num * APPHINT_DEBUGFS_DEVICE_ID_MAX;
 	char km_buffer[APPHINT_BUFFER_SIZE];
+	char count = 0;
 
 	PVR_DUMPDEBUG_LOG("  %s", group_name);
-	for (i = 0; i < group_size; i++) {
-		result = apphint_write(km_buffer, APPHINT_BUFFER_SIZE,
-				&apphint.val[group_data[i].id + device_value_offset]);
+	for (i = 0; i < group_size; i++)
+	{
+		IMG_UINT32 id = group_data[i].id;
+		APPHINT_DATA_TYPE data_type = param_lookup[id].data_type;
+		const struct apphint_action *action = &apphint.val[id + device_value_offset];
+		union apphint_value value;
+
+		result = get_apphint_value_from_action(action, &value);
+
+		if (PVRSRV_OK != result) {
+			continue;
+		}
+
+		/* List only apphints with non-default values */
+		if (!list_all &&
+			is_apphint_value_equal(data_type, &value, &group_data[i].default_value)) {
+			continue;
+		}
+
+		result = apphint_write(km_buffer, APPHINT_BUFFER_SIZE, action);
+		count++;
 
 		if (result <= 0) {
 			PVR_DUMPDEBUG_LOG("    %s: <Error>",
@@ -1010,6 +1067,10 @@ static void apphint_dump_values(char *group_name,
 			PVR_DUMPDEBUG_LOG("    %s: %s",
 				group_data[i].name, km_buffer);
 		}
+	}
+
+	if (count == 0) {
+		PVR_DUMPDEBUG_LOG("    none");
 	}
 }
 
@@ -1025,20 +1086,20 @@ static void apphint_dump_state(PVRSRV_DBGREQ_HANDLE hDebugRequestHandle,
 	char km_buffer[APPHINT_BUFFER_SIZE];
 	PVRSRV_DEVICE_NODE *device = (PVRSRV_DEVICE_NODE *)hDebugRequestHandle;
 
-	if (DEBUG_REQUEST_VERBOSITY_HIGH == ui32VerbLevel) {
+	if (DD_VERB_LVL_ENABLED(ui32VerbLevel, DEBUG_REQUEST_VERBOSITY_HIGH)) {
 		PVR_DUMPDEBUG_LOG("------[ AppHint Settings ]------");
 
 		apphint_dump_values("Build Vars", 0,
 			init_data_buildvar, ARRAY_SIZE(init_data_buildvar),
-			pfnDumpDebugPrintf, pvDumpDebugFile);
+			pfnDumpDebugPrintf, pvDumpDebugFile, true);
 
 		apphint_dump_values("Module Params", 0,
 			init_data_modparam, ARRAY_SIZE(init_data_modparam),
-			pfnDumpDebugPrintf, pvDumpDebugFile);
+			pfnDumpDebugPrintf, pvDumpDebugFile, false);
 
 		apphint_dump_values("Debugfs Params", 0,
 			init_data_debugfs, ARRAY_SIZE(init_data_debugfs),
-			pfnDumpDebugPrintf, pvDumpDebugFile);
+			pfnDumpDebugPrintf, pvDumpDebugFile, false);
 
 		for (i = 0; i < APPHINT_DEVICES_MAX; i++) {
 			if (!apphint.devices[i]
@@ -1056,7 +1117,8 @@ static void apphint_dump_state(PVRSRV_DBGREQ_HANDLE hDebugRequestHandle,
 					    init_data_debugfs_device,
 					    ARRAY_SIZE(init_data_debugfs_device),
 					    pfnDumpDebugPrintf,
-					    pvDumpDebugFile);
+					    pvDumpDebugFile,
+						false);
 		}
 	}
 }
@@ -1110,7 +1172,7 @@ int pvr_apphint_device_register(PVRSRV_DEVICE_NODE *device)
 {
 	int result, i;
 	char device_num[APPHINT_BUFFER_SIZE];
-	int device_value_offset;
+	unsigned device_value_offset;
 
 	if (!apphint.initialized) {
 		result = -EAGAIN;
@@ -1122,7 +1184,7 @@ int pvr_apphint_device_register(PVRSRV_DEVICE_NODE *device)
 		goto err_out;
 	}
 
-	result = snprintf(device_num, APPHINT_BUFFER_SIZE, "%d", apphint.num_devices);
+	result = snprintf(device_num, APPHINT_BUFFER_SIZE, "%u", apphint.num_devices);
 	if (result < 0) {
 		PVR_DPF((PVR_DBG_WARNING,
 			"snprintf failed (%d)", result));
@@ -1187,6 +1249,8 @@ void pvr_apphint_device_unregister(PVRSRV_DEVICE_NODE *device)
 	                       apphint.debugfs_device_entry[i]);
 
 	apphint.devices[i] = NULL;
+
+	WARN_ON(apphint.num_devices==0);
 	apphint.num_devices--;
 }
 
@@ -1271,10 +1335,84 @@ int pvr_apphint_get_string(APPHINT_ID ue, IMG_CHAR *pBuffer, size_t size)
 {
 	int error = -ERANGE;
 	if (ue < APPHINT_ID_MAX && apphint.val[ue].stored.STRING) {
-		if (strlcpy(pBuffer, apphint.val[ue].stored.STRING, size) < size) {
+		if (OSStringLCopy(pBuffer, apphint.val[ue].stored.STRING, size) < size) {
 			error = 0;
 		}
 	}
+	return error;
+}
+
+int pvr_apphint_set_uint64(APPHINT_ID ue, IMG_UINT64 Val)
+{
+	int error = -ERANGE;
+
+	if ((ue < APPHINT_ID_MAX) &&
+		(param_lookup[ue].data_type == APPHINT_DATA_TYPE_UINT64)) {
+
+		if (apphint.val[ue].set.UINT64) {
+			apphint.val[ue].set.UINT64(apphint.val[ue].device, apphint.val[ue].private_data, Val);
+		} else {
+			apphint.val[ue].stored.UINT64 = Val;
+		}
+		error = 0;
+	}
+
+	return error;
+}
+
+int pvr_apphint_set_uint32(APPHINT_ID ue, IMG_UINT32 Val)
+{
+	int error = -ERANGE;
+
+	if ((ue < APPHINT_ID_MAX) &&
+		(param_lookup[ue].data_type == APPHINT_DATA_TYPE_UINT32)) {
+
+		if (apphint.val[ue].set.UINT32) {
+			apphint.val[ue].set.UINT32(apphint.val[ue].device, apphint.val[ue].private_data, Val);
+		} else {
+			apphint.val[ue].stored.UINT32 = Val;
+		}
+		error = 0;
+	}
+
+	return error;
+}
+
+int pvr_apphint_set_bool(APPHINT_ID ue, IMG_BOOL Val)
+{
+	int error = -ERANGE;
+
+	if ((ue < APPHINT_ID_MAX) &&
+		(param_lookup[ue].data_type == APPHINT_DATA_TYPE_BOOL)) {
+
+		error = 0;
+		if (apphint.val[ue].set.BOOL) {
+			apphint.val[ue].set.BOOL(apphint.val[ue].device, apphint.val[ue].private_data, Val);
+		} else {
+			apphint.val[ue].stored.BOOL = Val;
+		}
+	}
+
+	return error;
+}
+
+int pvr_apphint_set_string(APPHINT_ID ue, IMG_CHAR *pBuffer, size_t size)
+{
+	int error = -ERANGE;
+
+	if ((ue < APPHINT_ID_MAX) &&
+		((param_lookup[ue].data_type == APPHINT_DATA_TYPE_STRING) &&
+		apphint.val[ue].stored.STRING)) {
+
+		if (apphint.val[ue].set.STRING) {
+			error = apphint.val[ue].set.STRING(apphint.val[ue].device, apphint.val[ue].private_data, pBuffer);
+		} else {
+			if (strlcpy(apphint.val[ue].stored.STRING, pBuffer, size) < size) {
+				error = 0;
+			}
+		}
+	}
+
 	return error;
 }
 
@@ -1428,4 +1566,3 @@ void pvr_apphint_register_handlers_string(APPHINT_ID id,
 }
 
 /* EOF */
-

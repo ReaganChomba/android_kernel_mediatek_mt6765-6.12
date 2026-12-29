@@ -1,4 +1,3 @@
-/* -*- mode: c; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 /* vi: set ts=8 sw=8 sts=8: */
 /*************************************************************************/ /*!
 @File
@@ -44,27 +43,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */ /**************************************************************************/
 
 #include <linux/version.h>
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0))
-/* X652 6.12: drmP.h is gone (5.5); include what this file uses */
 #include <drm/drm_drv.h>
 #include <drm/drm_print.h>
+#include <linux/mod_devicetable.h>
+#include <linux/dma-mapping.h>
+#include <linux/of.h>
+#include <linux/slab.h>
 #else
 #include <drm/drmP.h>
 #endif
-#include <linux/mod_devicetable.h>	/* X652 6.12: of_device_id, platform_device_id */
+
 #include <linux/module.h>
-#include <linux/of.h>			/* X652 6.12: of_match_ptr */
 #include <linux/platform_device.h>
 
 #include "module_common.h"
 #include "pvr_drv.h"
 #include "pvrmodule.h"
 #include "sysinfo.h"
+
 #include "mtk_mfgsys.h"
+
+/* This header must always be included last */
+#include "kernel_compatibility.h"
 
 static struct drm_driver pvr_drm_platform_driver;
 
-#if 0 /*defined(MODULE) && !defined(PVR_LDM_PLATFORM_PRE_REGISTERED)*/
+#if 0 /* defined(MODULE) && !defined(PVR_LDM_PLATFORM_PRE_REGISTERED) */
 /*
  * This is an arbitrary value. If it's changed then the 'num_devices' module
  * parameter description should also be updated to match.
@@ -103,7 +109,7 @@ MODULE_PARM_DESC(num_devices,
 
 static int pvr_devices_register(void)
 {
-#if 0 /*defined(MODULE) && !defined(PVR_LDM_PLATFORM_PRE_REGISTERED)*/
+#if 0 /* defined(MODULE) && !defined(PVR_LDM_PLATFORM_PRE_REGISTERED) */
 	struct platform_device_info pvr_dev_info = {
 		.name = SYS_RGX_DEV_NAME,
 		.id = -2,
@@ -142,7 +148,7 @@ static int pvr_devices_register(void)
 
 static void pvr_devices_unregister(void)
 {
-#if 0 /*defined(MODULE) && !defined(PVR_LDM_PLATFORM_PRE_REGISTERED)*/
+#if 0 /* defined(MODULE) && !defined(PVR_LDM_PLATFORM_PRE_REGISTERED) */
 	unsigned int i;
 
 	BUG_ON(!pvr_devices);
@@ -177,6 +183,7 @@ static int pvr_probe(struct platform_device *pdev)
 	ddev->platformdev = pdev;
 #endif
 
+	MTK_LOGI("@%s: pvrsrvkm driver probe\n", __func__);
 	/*
 	 * The load callback, called from drm_dev_register, is deprecated,
 	 * because of potential race conditions. Calling the function here,
@@ -185,7 +192,7 @@ static int pvr_probe(struct platform_device *pdev)
 	BUG_ON(pvr_drm_platform_driver.load != NULL);
 	ret = pvr_drm_load(ddev, 0);
 	if (ret)
-		goto err_drm_dev_unref;
+		goto err_drm_dev_put;
 
 	ret = drm_dev_register(ddev, 0);
 	if (ret)
@@ -204,12 +211,8 @@ static int pvr_probe(struct platform_device *pdev)
 
 err_drm_dev_unload:
 	pvr_drm_unload(ddev);
-err_drm_dev_unref:
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
-	drm_dev_put(ddev);	/* X652 6.12: drm_dev_unref removed */
-#else
-	drm_dev_unref(ddev);
-#endif
+err_drm_dev_put:
+	drm_dev_put(ddev);
 	return	ret;
 #else
 	DRM_DEBUG_DRIVER("device %p\n", &pdev->dev);
@@ -218,12 +221,7 @@ err_drm_dev_unref:
 #endif
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0))
-/* X652 6.12: platform_driver.remove returns void (platform_device.h:253) */
-static void pvr_remove(struct platform_device *pdev)
-#else
 static int pvr_remove(struct platform_device *pdev)
-#endif
 {
 	struct drm_device *ddev = platform_get_drvdata(pdev);
 
@@ -238,17 +236,11 @@ static int pvr_remove(struct platform_device *pdev)
 	BUG_ON(pvr_drm_platform_driver.unload != NULL);
 	pvr_drm_unload(ddev);
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
 	drm_dev_put(ddev);
-#else
-	drm_dev_unref(ddev);
-#endif
 #else
 	drm_put_dev(ddev);
 #endif
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0))
 	return 0;
-#endif
 }
 
 static void pvr_shutdown(struct platform_device *pdev)
@@ -258,7 +250,7 @@ static void pvr_shutdown(struct platform_device *pdev)
 
 	DRM_DEBUG_DRIVER("device %p\n", &pdev->dev);
 
-	PVRSRVCommonDeviceShutdown(priv->dev_node);
+	PVRSRVDeviceShutdown(priv->dev_node);
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
@@ -269,7 +261,9 @@ static struct of_device_id pvr_of_ids[] = {
 	{},
 };
 
+#if !defined(CHROMIUMOS_KERNEL) || !defined(MODULE)
 MODULE_DEVICE_TABLE(of, pvr_of_ids);
+#endif
 #endif
 
 static struct platform_device_id pvr_platform_ids[] = {
@@ -278,7 +272,10 @@ static struct platform_device_id pvr_platform_ids[] = {
 #endif
 	{ }
 };
+
+#if !defined(CHROMIUMOS_KERNEL) || !defined(MODULE)
 MODULE_DEVICE_TABLE(platform, pvr_platform_ids);
+#endif
 
 static struct platform_driver pvr_platform_driver = {
 	.driver = {
@@ -299,6 +296,7 @@ static int __init pvr_init(void)
 	int err;
 
 	DRM_DEBUG_DRIVER("\n");
+	MTK_LOGI("@%s: start to initialize pvrsrvkm driver\n", __func__);
 
 #if defined(MODULE)
 	err = mtk_mfg_async_init();
@@ -316,7 +314,7 @@ static int __init pvr_init(void)
 	pvr_drm_platform_driver.set_busid = drm_platform_set_busid;
 #endif
 
-	err = PVRSRVCommonDriverInit();
+	err = PVRSRVDriverInit();
 	if (err)
 		return err;
 
@@ -324,13 +322,7 @@ static int __init pvr_init(void)
 	if (err)
 		return err;
 
-	err = pvr_devices_register();
-
-#if defined(CONFIG_MACH_MT8167)
-	MTKCommonDisablePowerDomain();
-#endif
-
-	return err;
+	return pvr_devices_register();
 }
 
 static void __exit pvr_exit(void)
@@ -339,19 +331,10 @@ static void __exit pvr_exit(void)
 
 	pvr_devices_unregister();
 	platform_driver_unregister(&pvr_platform_driver);
-	PVRSRVCommonDriverDeinit();
+	PVRSRVDriverDeinit();
 
 	DRM_DEBUG_DRIVER("done\n");
 }
 
 late_initcall(pvr_init);
 module_exit(pvr_exit);
-
-#if defined(MODULE)
-/*
- * X652 6.12: pvr registers a second DRM device; load the display driver
- * first so it keeps /dev/dri/card0 (modules.load orders them the same way,
- * board/x652/providers.json "load_after"). Ordering only, no symbol use.
- */
-MODULE_SOFTDEP("pre: x652-display");
-#endif

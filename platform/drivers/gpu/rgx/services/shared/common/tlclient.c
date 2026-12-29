@@ -1,5 +1,5 @@
 /*************************************************************************/ /*!
-@File			tlclient.c
+@File           tlclient.c
 @Title          Services Transport Layer shared API
 @Copyright      Copyright (c) Imagination Technologies Ltd. All Rights Reserved
 @Description    Transport layer common API used in both clients and server
@@ -88,7 +88,7 @@ typedef struct _TL_STREAM_DESC_
 
 	/* Offset in bytes into the circular buffer and valid only after
 	 * an Acquire call and undefined after a release. */
-	IMG_UINT32 	uiReadOffset;
+	IMG_UINT32	uiReadOffset;
 
 	/* Always a positive integer when the Acquire call returns and a release
 	 * is outstanding. Undefined at all other times. */
@@ -101,7 +101,7 @@ typedef struct _TL_STREAM_DESC_
 
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientOpenStream(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientOpenStream(SHARED_DEV_CONNECTION hDevConnection,
 		const IMG_CHAR* pszName,
 		IMG_UINT32   ui32Mode,
 		IMG_HANDLE*  phSD)
@@ -113,7 +113,7 @@ PVRSRV_ERROR TLClientOpenStream(IMG_HANDLE hSrvHandle,
 	IMG_DEVMEM_SIZE_T uiImportSize;
 	IMG_UINT32 ui32MemFlags = PVRSRV_MEMALLOCFLAG_CPU_READABLE;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(pszName);
 	PVR_ASSERT(phSD);
 	*phSD = NULL;
@@ -121,18 +121,13 @@ PVRSRV_ERROR TLClientOpenStream(IMG_HANDLE hSrvHandle,
 	/* Allocate memory for the stream descriptor object, initialise with
 	 * "no data read" yet. */
 	psSD = OSAllocZMem(sizeof(TL_STREAM_DESC));
-	if (psSD == NULL)
-	{
-		eError = PVRSRV_ERROR_OUT_OF_MEMORY;
-		PVR_DPF((PVR_DBG_ERROR, "BridgeTLOpenStream: KM returned %d", eError));
-		goto e0;
-	}
+	PVR_LOG_GOTO_IF_NOMEM(psSD, eError, e0);
 	psSD->uiReadLen = psSD->uiReadOffset = NO_ACQUIRE;
 
 	/* Send open stream request to kernel server to get stream handle and
 	 * buffer cookie so we can get access to the buffer in this process. */
-	eError = BridgeTLOpenStream(hSrvHandle, pszName, ui32Mode,
-										&psSD->hServerSD, &hTLPMR);
+	eError = BridgeTLOpenStream(GetBridgeHandle(hDevConnection), pszName,
+			ui32Mode, &psSD->hServerSD, &hTLPMR);
 	if (eError != PVRSRV_OK)
 	{
 		if ((ui32Mode & PVRSRV_STREAM_FLAG_OPEN_WAIT) &&
@@ -140,34 +135,34 @@ PVRSRV_ERROR TLClientOpenStream(IMG_HANDLE hSrvHandle,
 		{
 			goto e1;
 		}
-		PVR_LOGG_IF_ERROR(eError, "BridgeTLOpenStream", e1);
+		PVR_LOG_GOTO_IF_ERROR(eError, "BridgeTLOpenStream", e1);
 	}
 
 	/* Convert server export cookie into a cookie for use by this client */
-	eError = DevmemMakeLocalImportHandle(hSrvHandle,
-										hTLPMR, &hTLImportHandle);
-	PVR_LOGG_IF_ERROR(eError, "DevmemMakeLocalImportHandle", e2);
+	eError = DevmemMakeLocalImportHandle(hDevConnection,
+			hTLPMR, &hTLImportHandle);
+	PVR_LOG_GOTO_IF_ERROR(eError, "DevmemMakeLocalImportHandle", e2);
 
 	ui32MemFlags |= ui32Mode & PVRSRV_STREAM_FLAG_OPEN_WO ?
 	        PVRSRV_MEMALLOCFLAG_CPU_WRITEABLE : 0;
 	/* Now convert client cookie into a client handle on the buffer's
 	 * physical memory region */
-	eError = DevmemLocalImport(hSrvHandle,
+	eError = DevmemLocalImport(hDevConnection,
 	                           hTLImportHandle,
 	                           PVRSRV_MEMALLOCFLAG_CPU_READABLE |
 	                           PVRSRV_MEMALLOCFLAG_CPU_WRITEABLE,
 	                           &psSD->psUMmemDesc,
 	                           &uiImportSize,
 	                           "TLBuffer");
-	PVR_LOGG_IF_ERROR(eError, "DevmemImport", e3);
+	PVR_LOG_GOTO_IF_ERROR(eError, "DevmemImport", e3);
 
 	/* Now map the memory into the virtual address space of this process. */
 	eError = DevmemAcquireCpuVirtAddr(psSD->psUMmemDesc, (void **)
 															&psSD->pBaseAddr);
-	PVR_LOGG_IF_ERROR(eError, "DevmemAcquireCpuVirtAddr", e4);
+	PVR_LOG_GOTO_IF_ERROR(eError, "DevmemAcquireCpuVirtAddr", e4);
 
 	/* Ignore error, not much that can be done */
-	(void) DevmemUnmakeLocalImportHandle(hSrvHandle,
+	(void) DevmemUnmakeLocalImportHandle(hDevConnection,
 			hTLImportHandle);
 
 	/* Return client descriptor handle to caller */
@@ -178,13 +173,13 @@ PVRSRV_ERROR TLClientOpenStream(IMG_HANDLE hSrvHandle,
 e4:
 	DevmemFree(psSD->psUMmemDesc);
 e3:
-	(void) DevmemUnmakeLocalImportHandle(hSrvHandle,
+	(void) DevmemUnmakeLocalImportHandle(hDevConnection,
 				&hTLImportHandle);
 /* Clean up post stream open */
 e2:
-	BridgeTLCloseStream(hSrvHandle, psSD->hServerSD);
+	BridgeTLCloseStream(GetBridgeHandle(hDevConnection), psSD->hServerSD);
 
-/* Cleanup post allocation of the descriptor object */
+/* Clean up post allocation of the descriptor object */
 e1:
 	OSFreeMem(psSD);
 
@@ -192,21 +187,21 @@ e0:
 	return eError;
 }
 
-
 IMG_INTERNAL
-PVRSRV_ERROR TLClientCloseStream(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientCloseStream(SHARED_DEV_CONNECTION hDevConnection,
 		IMG_HANDLE hSD)
 {
 	PVRSRV_ERROR          eError = PVRSRV_OK;
 	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(hSD);
 
 	/* Check the caller provided connection is valid */
 	if (!psSD->hServerSD)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "TLClientCloseStream: descriptor already closed/not open"));
+		PVR_DPF((PVR_DBG_ERROR, "%s: descriptor already "
+				"closed/not open", __func__));
 		return PVRSRV_ERROR_HANDLE_NOT_FOUND;
 	}
 
@@ -214,8 +209,8 @@ PVRSRV_ERROR TLClientCloseStream(IMG_HANDLE hSrvHandle,
 	 * as there is not much we can do if it is an error other than close */
 	if (psSD->uiReadLen != NO_ACQUIRE)
 	{
-		(void) BridgeTLReleaseData(hSrvHandle, psSD->hServerSD,
-									psSD->uiReadOffset, psSD->uiReadLen);
+		(void) BridgeTLReleaseData(GetBridgeHandle(hDevConnection),
+				psSD->hServerSD, psSD->uiReadOffset, psSD->uiReadLen);
 		psSD->uiReadLen = psSD->uiReadOffset = NO_ACQUIRE;
 	}
 
@@ -226,41 +221,36 @@ PVRSRV_ERROR TLClientCloseStream(IMG_HANDLE hSrvHandle,
 
 	/* Send close to server to clean up kernel mode resources for this
 	 * handle and release the memory. */
-	eError = BridgeTLCloseStream(hSrvHandle, psSD->hServerSD);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "BridgeTLCloseStream: KM returned %d", eError));
-		/* Not much we can do with error, fall through to clean up
-		 * return eError; */
-	}
+	eError = BridgeTLCloseStream(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD);
+	PVR_LOG_IF_ERROR(eError, "BridgeTLCloseStream");
 
 	OSCachedMemSet(psSD, 0x00, sizeof(TL_STREAM_DESC));
-	OSFreeMem (psSD);
+	OSFreeMem(psSD);
 
 	return eError;
 }
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientDiscoverStreams(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientDiscoverStreams(SHARED_DEV_CONNECTION hDevConnection,
 		const IMG_CHAR *pszNamePattern,
 		IMG_CHAR aszStreams[][PRVSRVTL_MAX_STREAM_NAME_SIZE],
 		IMG_UINT32 *pui32NumFound)
 {
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(pszNamePattern);
 	PVR_ASSERT(pui32NumFound);
 
-	return BridgeTLDiscoverStreams(hSrvHandle,
-	                               pszNamePattern,
-	                               // we need to treat this as one dimensional
-	                               // array
-	                               *pui32NumFound * PRVSRVTL_MAX_STREAM_NAME_SIZE,
-	                               (IMG_CHAR *) aszStreams,
-	                               pui32NumFound);
+	return BridgeTLDiscoverStreams(GetBridgeHandle(hDevConnection),
+			pszNamePattern,
+			// we need to treat this as one dimensional array
+			*pui32NumFound * PRVSRVTL_MAX_STREAM_NAME_SIZE,
+			(IMG_CHAR *) aszStreams,
+			pui32NumFound);
 }
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientReserveStream(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientReserveStream(SHARED_DEV_CONNECTION hDevConnection,
 		IMG_HANDLE hSD,
 		IMG_UINT8 **ppui8Data,
 		IMG_UINT32 ui32Size)
@@ -269,18 +259,14 @@ PVRSRV_ERROR TLClientReserveStream(IMG_HANDLE hSrvHandle,
 	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
 	IMG_UINT32 ui32BufferOffset, ui32Dummy;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(hSD);
 	PVR_ASSERT(ppui8Data);
 	PVR_ASSERT(ui32Size);
 
-	eError = BridgeTLReserveStream(hSrvHandle, psSD->hServerSD,
-	                               &ui32BufferOffset, ui32Size, ui32Size,
-	                               &ui32Dummy);
-	if (eError != PVRSRV_OK)
-	{
-		return eError;
-	}
+	eError = BridgeTLReserveStream(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD, &ui32BufferOffset, ui32Size, ui32Size, &ui32Dummy);
+	PVR_RETURN_IF_ERROR(eError);
 
 	*ppui8Data = psSD->pBaseAddr + ui32BufferOffset;
 
@@ -288,7 +274,7 @@ PVRSRV_ERROR TLClientReserveStream(IMG_HANDLE hSrvHandle,
 }
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientReserveStream2(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientReserveStream2(SHARED_DEV_CONNECTION hDevConnection,
 		IMG_HANDLE hSD,
 		IMG_UINT8 **ppui8Data,
 		IMG_UINT32 ui32Size,
@@ -299,18 +285,15 @@ PVRSRV_ERROR TLClientReserveStream2(IMG_HANDLE hSrvHandle,
 	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
 	IMG_UINT32 ui32BufferOffset;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(hSD);
 	PVR_ASSERT(ppui8Data);
 	PVR_ASSERT(ui32Size);
 
-	eError = BridgeTLReserveStream(hSrvHandle, psSD->hServerSD,
-	                               &ui32BufferOffset, ui32Size, ui32SizeMin,
-	                               pui32Available);
-	if (eError != PVRSRV_OK)
-	{
-		return eError;
-	}
+	eError = BridgeTLReserveStream(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD, &ui32BufferOffset, ui32Size, ui32SizeMin,
+			pui32Available);
+	PVR_RETURN_IF_ERROR(eError);
 
 	*ppui8Data = psSD->pBaseAddr + ui32BufferOffset;
 
@@ -318,28 +301,26 @@ PVRSRV_ERROR TLClientReserveStream2(IMG_HANDLE hSrvHandle,
 }
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientCommitStream(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientCommitStream(SHARED_DEV_CONNECTION hDevConnection,
 		IMG_HANDLE hSD,
 		IMG_UINT32 ui32Size)
 {
 	PVRSRV_ERROR eError;
 	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(hSD);
 	PVR_ASSERT(ui32Size);
 
-	eError = BridgeTLCommitStream(hSrvHandle, psSD->hServerSD, ui32Size);
-	if (eError != PVRSRV_OK)
-	{
-		return eError;
-	}
+	eError = BridgeTLCommitStream(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD, ui32Size);
+	PVR_RETURN_IF_ERROR(eError);
 
 	return PVRSRV_OK;
 }
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientAcquireData(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientAcquireData(SHARED_DEV_CONNECTION hDevConnection,
 		IMG_HANDLE  hSD,
 		IMG_PBYTE*  ppPacketBuf,
 		IMG_UINT32* pui32BufLen)
@@ -347,61 +328,60 @@ PVRSRV_ERROR TLClientAcquireData(IMG_HANDLE hSrvHandle,
 	PVRSRV_ERROR eError = PVRSRV_OK;
 	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(hSD);
 	PVR_ASSERT(ppPacketBuf);
 	PVR_ASSERT(pui32BufLen);
 
+	/* In case of non-blocking acquires, which can return no data, and
+	 * error paths ensure we clear the output parameters first. */
+	*ppPacketBuf = NULL;
+	*pui32BufLen = 0;
+
 	/* Check Acquire has not been called twice in a row without a release */
 	if (psSD->uiReadOffset != NO_ACQUIRE)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "TLClientAcquireData: acquire already outstanding"));
+		PVR_DPF((PVR_DBG_ERROR, "%s: acquire already "
+				"outstanding, ReadOffset(%d), ReadLength(%d)",
+				__func__, psSD->uiReadOffset, psSD->uiReadLen));
 		return PVRSRV_ERROR_RETRY;
 	}
 
-	*pui32BufLen = 0;
 	/* Ask the kernel server for the next chunk of data to read */
-	eError = BridgeTLAcquireData(hSrvHandle, psSD->hServerSD,
-									&psSD->uiReadOffset, &psSD->uiReadLen);
+	eError = BridgeTLAcquireData(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD, &psSD->uiReadOffset, &psSD->uiReadLen);
 	if (eError != PVRSRV_OK)
 	{
+		/* Mask reporting of the errors seen under normal operation */
 		if ((eError != PVRSRV_ERROR_RESOURCE_UNAVAILABLE) &&
-			(eError != PVRSRV_ERROR_TIMEOUT))
+			(eError != PVRSRV_ERROR_TIMEOUT) &&
+			(eError != PVRSRV_ERROR_STREAM_READLIMIT_REACHED))
 		{
-			PVR_DPF((PVR_DBG_ERROR, "BridgeTLAcquireData: KM returned %d", eError));
+			PVR_LOG_ERROR(eError, "BridgeTLAcquireData");
 		}
 		psSD->uiReadOffset = psSD->uiReadLen = NO_ACQUIRE;
 		return eError;
 	}
+	/* else PVRSRV_OK */
 
 	/* Return the data offset and length to the caller if bytes are available
-	 * to be read. Could be zero for non-blocking mode. */
+	 * to be read. Could be zero for non-blocking mode so pass back cleared
+	 * values above */
 	if (psSD->uiReadLen)
 	{
 		*ppPacketBuf = psSD->pBaseAddr + psSD->uiReadOffset;
 		*pui32BufLen = psSD->uiReadLen;
 	}
-	else
-	{
-		/* On non-blocking, zero length data could be returned from server
-		 * Which is basically a no-acquire operation */
-		*ppPacketBuf = NULL;
-		*pui32BufLen = 0;
-	}
 
-	return eError;
+	return PVRSRV_OK;
 }
 
-
-IMG_INTERNAL
-PVRSRV_ERROR TLClientReleaseData(IMG_HANDLE hSrvHandle,
-		IMG_HANDLE hSD)
+static PVRSRV_ERROR _TLClientReleaseDataLen(
+		SHARED_DEV_CONNECTION hDevConnection,
+		TL_STREAM_DESC* psSD,
+		IMG_UINT32 uiReadLen)
 {
-	PVRSRV_ERROR eError = PVRSRV_OK;
-	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
-
-	PVR_ASSERT(hSrvHandle);
-	PVR_ASSERT(hSD);
+	PVRSRV_ERROR eError;
 
 	/* the previous acquire did not return any data, this is a no-operation */
 	if (psSD->uiReadLen == 0)
@@ -412,19 +392,15 @@ PVRSRV_ERROR TLClientReleaseData(IMG_HANDLE hSrvHandle,
 	/* Check release has not been called twice in a row without an acquire */
 	if (psSD->uiReadOffset == NO_ACQUIRE)
 	{
-		PVR_DPF((PVR_DBG_ERROR, "TLClientReleaseData_: no acquire to release"));
+		PVR_DPF((PVR_DBG_ERROR, "%s: no acquire to release", __func__));
 		return PVRSRV_ERROR_RETRY;
 	}
 
 	/* Inform the kernel to release the data from the buffer */
-	eError = BridgeTLReleaseData(hSrvHandle, psSD->hServerSD,
-										psSD->uiReadOffset, psSD->uiReadLen);
-	if (eError != PVRSRV_OK)
-	{
-		PVR_DPF((PVR_DBG_ERROR, "BridgeTLReleaseData: KM returned %d", eError));
-		/* Need to continue to keep client data consistent, fall through
-		 * return eError */
-	}
+	eError = BridgeTLReleaseData(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD,
+			psSD->uiReadOffset, uiReadLen);
+	PVR_LOG_IF_ERROR(eError, "BridgeTLReleaseData");
 
 	/* Reset state to indicate no outstanding acquire */
 	psSD->uiReadLen = psSD->uiReadOffset = NO_ACQUIRE;
@@ -433,7 +409,38 @@ PVRSRV_ERROR TLClientReleaseData(IMG_HANDLE hSrvHandle,
 }
 
 IMG_INTERNAL
-PVRSRV_ERROR TLClientWriteData(IMG_HANDLE hSrvHandle,
+PVRSRV_ERROR TLClientReleaseData(SHARED_DEV_CONNECTION hDevConnection,
+		IMG_HANDLE hSD)
+{
+	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
+
+	PVR_ASSERT(hDevConnection);
+	PVR_ASSERT(hSD);
+
+	return _TLClientReleaseDataLen(hDevConnection, psSD, psSD->uiReadLen);
+}
+
+IMG_INTERNAL
+PVRSRV_ERROR TLClientReleaseDataLess(SHARED_DEV_CONNECTION hDevConnection,
+		IMG_HANDLE hSD, IMG_UINT32 uiActualReadLen)
+{
+	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
+
+	PVR_ASSERT(hDevConnection);
+	PVR_ASSERT(hSD);
+
+	/* Check the specified size is within the size returned by Acquire */
+	if (uiActualReadLen > psSD->uiReadLen)
+	{
+		PVR_DPF((PVR_DBG_ERROR, "%s: no acquire to release", __func__));
+		return PVRSRV_ERROR_INVALID_PARAMS;
+	}
+
+	return _TLClientReleaseDataLen(hDevConnection, psSD, uiActualReadLen);
+}
+
+IMG_INTERNAL
+PVRSRV_ERROR TLClientWriteData(SHARED_DEV_CONNECTION hDevConnection,
 		IMG_HANDLE hSD,
 		IMG_UINT32 ui32Size,
 		IMG_BYTE *pui8Data)
@@ -441,12 +448,13 @@ PVRSRV_ERROR TLClientWriteData(IMG_HANDLE hSrvHandle,
 	PVRSRV_ERROR eError;
 	TL_STREAM_DESC* psSD = (TL_STREAM_DESC*) hSD;
 
-	PVR_ASSERT(hSrvHandle);
+	PVR_ASSERT(hDevConnection);
 	PVR_ASSERT(hSD);
 	PVR_ASSERT(ui32Size);
 	PVR_ASSERT(pui8Data);
 
-	eError = BridgeTLWriteData(hSrvHandle, psSD->hServerSD, ui32Size, pui8Data);
+	eError = BridgeTLWriteData(GetBridgeHandle(hDevConnection),
+			psSD->hServerSD, ui32Size, pui8Data);
 	if (eError != PVRSRV_OK)
 	{
 		if (eError == PVRSRV_ERROR_STREAM_FULL)
@@ -465,8 +473,8 @@ PVRSRV_ERROR TLClientWriteData(IMG_HANDLE hSrvHandle,
 		}
 		else
 		{
-			PVR_DPF((PVR_DBG_ERROR, "TLClientWriteData: KM returned %d",
-			        eError));
+			PVR_DPF((PVR_DBG_ERROR, "%s: KM returned %d",
+			        __func__, eError));
 		}
 	}
 
@@ -476,4 +484,3 @@ PVRSRV_ERROR TLClientWriteData(IMG_HANDLE hSrvHandle,
 /******************************************************************************
  End of file (tlclient.c)
 ******************************************************************************/
-

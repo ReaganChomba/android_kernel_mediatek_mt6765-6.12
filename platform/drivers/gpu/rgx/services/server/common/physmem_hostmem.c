@@ -82,13 +82,12 @@ static PHYS_HEAP_CONFIG gsPhysHeapConfigHostMemDevice[] =
 		&gsHostMemDevPhysHeapFuncs,
 		NULL,
 		0,
-		IMG_FALSE,
 		(IMG_HANDLE)&gsHostMemDevConfig[0],
 	}
 };
 
 /* device configuration for host driver's device */
-static PVRSRV_DEVICE_CONFIG gsHostMemDevConfig[] = 
+static PVRSRV_DEVICE_CONFIG gsHostMemDevConfig[] =
 {
 	{
 		.pszName = "HostMemDevice",
