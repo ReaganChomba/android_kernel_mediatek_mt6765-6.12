@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config ION
+	bool "Android ION compatibility layer (DMA-BUF heaps)"
+	depends on DMABUF_HEAPS && DMABUF_HEAPS_SYSTEM
+	default y if MACH_MT6765
+	help
+	  Provides /dev/ion and in-kernel ION compatibility over Linux 7.3
+	  DMA-BUF heaps so legacy Android vendor blobs and MediaTek multimedia
+	  drivers continue to operate without the removed staging ION driver.
+
+config MTK_ION
+	bool "MediaTek ION compatibility extensions"
+	depends on ION
+	default y if MACH_MT6765
+	help
+	  Enables MediaTek custom ION ioctls (ION_CMD_SYSTEM, ION_CMD_MULTIMEDIA),
+	  M4U IOVA mapping integration, and framebuffer carveout heap support.
+
+config MTK_ION_COMPAT_KUNIT_TEST
+	tristate "KUnit tests for MediaTek ION compatibility layer" if !KUNIT_ALL_TESTS
+	depends on MTK_ION && KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  KUnit test suite verifying handle lifecycle, kernel mapping, DMA-BUF
+	  share/import refcounting, MTK multimedia metadata/config locking,
+	  error paths, and ABI invariants for ion-compat.
