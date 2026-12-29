@@ -36,7 +36,9 @@
  * shares the reset. With panel_power=0 the output off/on only switches the backlight
  * (device runs 17 and 19: picture right). Device run 18 tried sleep in/out alone
  * through the video-mode command path: the picture came back with black columns at
- * the left; 4.9 never does that.
+ * the left; 4.9 never does that. On Android the output goes off and on with the
+ * composer's SetPowerMode (drm_hwcomposer: a teardown commit, then a full modeset;
+ * see x652_plane_atomic_check).
  *
  * Not included yet: system suspend, the touch gesture mode (bias kept on), more
  * than one layer.
@@ -71,6 +73,7 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 
+#include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_drv.h>
@@ -247,6 +250,7 @@ struct x652 {
 	struct drm_simple_display_pipe pipe;
 	struct drm_connector connector;
 	struct drm_crtc_funcs crtc_funcs;
+	struct drm_plane_helper_funcs plane_helper;
 	struct backlight_device *bl;
 	void __iomem *regs[ARRAY_SIZE(blocks)];
 	void __iomem *ovl, *ovl2l, *pwm, *rdma, *dsi, *mutex;
@@ -393,10 +397,14 @@ static struct drm_driver x652_driver_named;
 
 /* ---------------------------------------------------------------- backlight */
 
-/* LK's order (its log): duty, enable, then commit 1 and 0. */
+/*
+ * LK's order (its log): duty, enable, then commit 1 and 0. bl_power counts
+ * (backlight_get_brightness): Android's drm_hwcomposer switches the backlight off
+ * by writing 4 (FB_BLANK_POWERDOWN) to bl_power, not 0 to brightness.
+ */
 static void x652_backlight_apply(struct x652 *d)
 {
-	unsigned int level = d->blanked ? 0 : d->bl->props.brightness;
+	unsigned int level = d->blanked ? 0 : backlight_get_brightness(d->bl);
 	u32 con1 = readl(d->pwm + PWM_CON_1);
 
 	if (level)
@@ -1035,6 +1043,31 @@ static int x652_check(struct drm_simple_display_pipe *pipe, struct drm_plane_sta
 	return 0;
 }
 
+/*
+ * The simple pipe's plane check with can_update_disabled = true. Android 17's
+ * drm_hwcomposer turns the display off (SetPowerMode OFF) with a teardown commit:
+ * CRTC ACTIVE = 0, MODE_ID = 0, connector CRTC_ID = 0, and the plane left as it is,
+ * still on the CRTC with its framebuffer. The simple pipe's own check
+ * (drm_simple_kms_plane_atomic_check, can_update_disabled = false) rejects that
+ * with "Cannot update plane of a disabled CRTC", so the off commit failed with
+ * -EINVAL, x652_disable never ran and the panel stayed on. A plane on a disabled
+ * CRTC is not visible (empty clip) and x652_update writes nothing while the CRTC
+ * is inactive. Everything accepted before is accepted the same way.
+ */
+static int x652_plane_atomic_check(struct drm_plane *plane, struct drm_atomic_state *state)
+{
+	struct drm_simple_display_pipe *pipe = container_of(plane, struct drm_simple_display_pipe, plane);
+	struct drm_plane_state *plane_state = drm_atomic_get_new_plane_state(state, plane);
+	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, &pipe->crtc);
+	int ret;
+
+	ret = drm_atomic_helper_check_plane_state(plane_state, crtc_state, DRM_PLANE_NO_SCALING,
+						  DRM_PLANE_NO_SCALING, false, true);
+	if (ret || !plane_state->visible)
+		return ret;
+	return x652_check(pipe, plane_state, crtc_state);
+}
+
 /* With vsync the event goes out at the vblank that shows the frame; else at once. */
 static void x652_send_event(struct drm_simple_display_pipe *pipe)
 {
@@ -1313,6 +1346,9 @@ static int x652_probe(struct platform_device *pdev)
 	d->crtc_funcs = *d->pipe.crtc.funcs;
 	d->crtc_funcs.page_flip = x652_page_flip;
 	d->pipe.crtc.funcs = &d->crtc_funcs;
+	d->plane_helper = *d->pipe.plane.helper_private;
+	d->plane_helper.atomic_check = x652_plane_atomic_check;
+	drm_plane_helper_add(&d->pipe.plane, &d->plane_helper);
 	drm_mode_config_reset(&d->drm);
 	WRITE_ONCE(d->crtc_ready, d->vsync);
 
