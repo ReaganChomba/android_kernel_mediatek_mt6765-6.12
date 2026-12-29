@@ -84,5 +84,6 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/regulator/x652:ktd2151-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/gpu/x652:x652-display.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/dma-buf/heaps/x652:x652-system-heap.mgk_64_k612.6.12.user',
     ],
 )

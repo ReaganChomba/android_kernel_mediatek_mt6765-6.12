@@ -265,6 +265,27 @@
         "platform/drivers/sensors/stk3337-x652.c"
       ],
       "reason": "Own package. Stage-1 read-only sensors report on request: SCP DT/clkctrl state and AP i2c0/i2c1 chip-ID reads at the SCP firmware's sensor addresses; the donor scp/cm4 and sensor 1.0 hub modules are not used. mmc5633-x652: I2C-only backport of the mainline IIO mmc5633 driver (matches memsic,mmc5603); the pinned ACK has none. mc3416-x652: own IIO driver; register use recovered from the stock SCP firmware mc34xx overlay (no upstream or 4.9 driver for the part). stk3337-x652: own IIO driver; register use recovered from the stock SCP firmware stk3337_als/stk3337_ps overlays."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/dma-buf/heaps/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_dmabuf_heaps.BUILD",
+      "copy_ack": [
+        {
+          "path": "drivers/dma-buf/heaps/system_heap.c",
+          "as": "x652-system-heap.c",
+          "sha256": "3c6ba8da6a4ae9306eee7140a53d7aa324b183fe205f1a57135fd89b1665d409",
+          "git_blob": "e541e7c68530e08a29b980a32a2ab2f8f9fa83c0"
+        },
+        {
+          "path": "drivers/dma-buf/heaps/recycle_helper.h",
+          "as": "recycle_helper.h",
+          "sha256": "b8241e862d55fdb25750ba8d63e2feb21e83f3174c5eb3a2024bbf3afac6bf7b",
+          "git_blob": "bbd2fedf0a02b19cebc0fe5fe98b022dc29e02ff"
+        }
+      ],
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "reason": "Own package below the donor heaps directory; no donor BUILD or Kconfig changes. The GKI base has CONFIG_DMABUF_HEAPS=y without CONFIG_DMABUF_HEAPS_SYSTEM, so Android has no /dev/dma_heap/system and codec2 falls back to ION (absent on 6.12). The pinned ACK system heap is built unchanged as x652-system-heap.ko (heaps \"system\" and \"system-uncached\"). The donor mtk_system_heap.c is not used: its system_heap.ko needs the Oplus boost-pool, osvelte and aizerofs modules and the SMMU-v3 headers."
     }
   ],
   "modifications": [
@@ -901,6 +922,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/sensors/stk3337-x652.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/dma-buf/heaps/x652:x652-system-heap.mgk_64_k612.6.12.user",
+      "out": "x652-system-heap.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "ack:drivers/dma-buf/heaps/system_heap.c"
       ]
     }
   ],
