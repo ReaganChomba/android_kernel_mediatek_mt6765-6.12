@@ -47,7 +47,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/workqueue.h>
 #include <linux/string.h>
 #include "kernel_compatibility.h"	/* X652 6.12: strlcpy */
-#include <stdbool.h>
+#include <linux/types.h>	/* X652 6.12: bool (no <stdbool.h> for kernel code) */
 
 /* Common and SO layer */
 #include "img_defs.h"
