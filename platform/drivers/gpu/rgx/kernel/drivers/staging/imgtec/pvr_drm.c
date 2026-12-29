@@ -301,6 +301,11 @@ static long pvr_compat_ioctl(struct file *file, unsigned int cmd,
 
 static const struct file_operations pvr_drm_fops = {
 	.owner			= THIS_MODULE,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+	/* X652 6.12: drm_open_helper() refuses fops without it (drm_file.c:312,
+	 * WARN + -EINVAL, device run 34); DRM_GEM_FOPS sets the same flag. */
+	.fop_flags		= FOP_UNSIGNED_OFFSET,
+#endif
 	.open			= drm_open,
 	.release		= drm_release,
 	/*
