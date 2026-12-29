@@ -920,6 +920,9 @@ bool mtk_get_dvfs_loading_mode(unsigned int *pui32LoadingMode)
 }
 EXPORT_SYMBOL(mtk_get_dvfs_loading_mode);
 
+/* X652 6.12: this file is linked into ged.ko (X652_GPU_HAL_IN_GED), whose
+ * ged_main.c provides the module init/exit; the HAL's own are empty. */
+#ifndef X652_GPU_HAL_IN_GED
 static int mtk_gpu_hal_init(void)
 {
 	/*Do Nothing*/
@@ -938,4 +941,5 @@ module_exit(mtk_gpu_hal_exit);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MediaTek GPU HAL");
 MODULE_AUTHOR("MediaTek Inc.");
+#endif /* X652_GPU_HAL_IN_GED */
 

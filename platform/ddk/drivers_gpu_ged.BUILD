@@ -53,5 +53,6 @@ define_mgk_ddk_ko(
     local_defines = [
         "GED_DVFS_DEBUG_BUF",
         "GED_DEBUG_FS",
+        "X652_GPU_HAL_IN_GED",
     ],
 )
