@@ -1136,7 +1136,13 @@ static void OSTimerCallbackBody(TIMER_CALLBACK_DATA *psTimerCBData)
 */ /**************************************************************************/
 static void OSTimerCallbackWrapper(struct timer_list *psTimer)
 {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0))
 	TIMER_CALLBACK_DATA *psTimerCBData = timer_container_of(psTimerCBData, psTimer, sTimer);
+#else
+	/* X652 6.12: timer_container_of() is from 6.16; from_timer() is the
+	 * same container_of (6.12 include/linux/timer.h:132). */
+	TIMER_CALLBACK_DATA *psTimerCBData = from_timer(psTimerCBData, psTimer, sTimer);
+#endif
 #else
 /*************************************************************************/ /*!
 @Function       OSTimerCallbackWrapper

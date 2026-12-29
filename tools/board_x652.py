@@ -1137,10 +1137,10 @@ MODEM_WRITES = re.compile(r"\b(writel|writel_relaxed|writeb|writew|writeq|iowrit
 # X652 GPU stage-1 inputs. Stock: mt6765-stock-reference.dts:2604-2618, scpsys@10001000 :379-381.
 GPU = "/mfg_doma@13000000"
 GPU_PROBE = SOURCE / "platform/drivers/gpu/x652-gpu-probe.c"   # stage-1 probe, no longer built
-# The built driver: DDK m1.10ED5130912 pvrsrvkm, power layer and build options
+# The built driver: DDK 1.13@5776728 pvrsrvkm, power layer and build options
 GPU_DDK = SOURCE / "platform/drivers/gpu/rgx"
-GPU_MFGSYS = GPU_DDK / "services/system/rgx_x652/mtk_mfgsys.c"
-GPU_SYSINFO = GPU_DDK / "services/system/rgx_x652/sysinfo.h"
+GPU_MFGSYS = GPU_DDK / "services/system/rogue/rgx_x652/mtk_mfgsys.c"
+GPU_SYSINFO = GPU_DDK / "services/system/rogue/rgx_x652/sysinfo.h"
 GPU_CONFIG = GPU_DDK / "include/config_kernel_user_mt6765.h"
 # Power-path constants mtk_mfgsys.c must define (values from GPU_PROBE_REGS)
 GPU_POWER_REGS = {"SPM_BASE", "SPM_PWR_STATUS", "SPM_PWR_STATUS_2ND", "SPM_MFG_ASYNC_PWR_CON", "SPM_MFG_PWR_CON",

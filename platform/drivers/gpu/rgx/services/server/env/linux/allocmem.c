@@ -231,7 +231,11 @@ void *(OSAllocMem)(IMG_UINT32 ui32Size DEBUG_MEMSTATS_PARAMS)
 
 	if ((ui32Size + ALLOCMEM_MEMSTATS_PADDING) <= g_ui32kmallocThreshold)
 	{
-		pvRet = kmalloc(ui32Size + ALLOCMEM_MEMSTATS_PADDING, GFP_KERNEL);
+		/* X652 6.12: request the whole slab object. The PID goes in its last 4 bytes
+		 * (ksize() - 4), past ui32Size + 4 when the size is rounded up; the 6.12 build
+		 * bounds-checks that store against the requested size (__alloc_size) and traps
+		 * (brk #1 in OSAllocMem, 1.10 device run 32; same code in 1.13). */
+		pvRet = kmalloc(kmalloc_size_roundup(ui32Size + ALLOCMEM_MEMSTATS_PADDING), GFP_KERNEL);
 		if (pvRet == NULL)
 		{
 			OSTryDecreaseKmallocThreshold();
@@ -261,7 +265,11 @@ void *(OSAllocZMem)(IMG_UINT32 ui32Size DEBUG_MEMSTATS_PARAMS)
 
 	if ((ui32Size + ALLOCMEM_MEMSTATS_PADDING) <= g_ui32kmallocThreshold)
 	{
-		pvRet = kzalloc(ui32Size + ALLOCMEM_MEMSTATS_PADDING, GFP_KERNEL);
+		/* X652 6.12: request the whole slab object. The PID goes in its last 4 bytes
+		 * (ksize() - 4), past ui32Size + 4 when the size is rounded up; the 6.12 build
+		 * bounds-checks that store against the requested size (__alloc_size) and traps
+		 * (brk #1 in OSAllocMem, 1.10 device run 32; same code in 1.13). */
+		pvRet = kzalloc(kmalloc_size_roundup(ui32Size + ALLOCMEM_MEMSTATS_PADDING), GFP_KERNEL);
 		if (pvRet == NULL)
 		{
 			OSTryDecreaseKmallocThreshold();

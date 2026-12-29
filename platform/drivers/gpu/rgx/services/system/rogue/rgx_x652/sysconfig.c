@@ -271,7 +271,10 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 		} else {
 			PVR_DPF((PVR_DBG_ERROR,
 				 "rgx irq not available (%d)", rgx_irq));
-			return PVRSRV_ERROR_INIT_FAILURE;
+			/* X652 6.12: pass a deferred IRQ on (as the 1.10 port did) */
+			return (rgx_irq == -EPROBE_DEFER) ?
+				PVRSRV_ERROR_PROBE_DEFER :
+				PVRSRV_ERROR_INIT_FAILURE;
 		}
 
 		reg_res = platform_get_resource(gpsPVRCfgDev,
@@ -336,7 +339,19 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 	gsDevices[0].pvOSDevice = pvOSDevice;
 	*ppsDevConfig = &gsDevices[0];
 
-	err = MTKRGXDeviceInit(gsDevices);
+	/*
+	 * X652 6.12: the MFG clocks, Vcore supply and SPM mapping are taken in
+	 * MTKRGXDeviceInit (rgx_x652/mtk_mfgsys.c) and may defer, so its result
+	 * is checked (as in the 1.10 port).
+	 */
+	{
+		int ret = MTKRGXDeviceInit(gsDevices);
+
+		if (ret == -EPROBE_DEFER)
+			return PVRSRV_ERROR_PROBE_DEFER;
+		if (ret)
+			return PVRSRV_ERROR_INIT_FAILURE;
+	}
 	return err;
 }
 

@@ -93,14 +93,19 @@
         {
           "source": "platform/drivers/gpu/rgx",
           "exclude": [
-            "Kbuild",
-            "Makefile.mt6765-4.9",
+            "Makefile",
             "PORTING.md",
-            "SOURCES.4.9"
+            "SOURCES.1.13"
+          ],
+          "upstream": [
+            {"repo": "OnePlusOSS/android_kernel_4.19_oneplus_mt6765", "commit": "d178aca45689ff6438f0cf803c8a8978fab621bb",
+             "path": "drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728", "use": "verbatim import (SOURCES.1.13)"},
+            {"repo": "kelexine/android_kernel_cubot_mt6765-7.3", "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
+             "path": "drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728", "use": "Linux 7.3 port changes taken over, then adapted to 6.12"}
           ]
         }
       ],
-      "reason": "Own package. GE8320 services driver pvrsrvkm from the 4.9 DDK m1.10ED5130912 (PVRVERSION_BUILD 5130912), ported to 6.12; replaces x652-gpu-probe (same mediatek,doma node). Firmware rgx.fw is not in the repository; the driver loads it by name at runtime."
+      "reason": "Own package. GE8320 services driver pvrsrvkm, DDK 1.13@5776728 (PVRVERSION_BUILD 5776728, the MT6765 4.19 drop for doma; user decision 2026-12-29, the 1.10 port is tag x652-gpu-ddk1.10-8411cbf), ported to 6.12; binds mediatek,doma. Firmware rgx.fw and rgx.sh are not in the repository; the driver loads them by name at runtime."
     },
     {
       "path": "kernel_device_modules-6.12/drivers/tee/x652/BUILD.bazel",

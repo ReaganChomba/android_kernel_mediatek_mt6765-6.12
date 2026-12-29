@@ -1,3 +1,13 @@
+/*
+ * X652 6.12 port of the MT6765 user build options of DDK 1.13@5776728
+ * (OnePlus MT6765 4.19 drop, as adjusted by the Cubot 7.3 port). Changes:
+ *  - SUPPORT_ION, PVR_ANDROID_ION_HEADER, PVR_ANDROID_ION_PRIV_HEADER and
+ *    PVRSRV_ENABLE_PVR_ION_STATS removed: 6.12 has no ION (the 1.10 port did
+ *    the same); buffers come in through physmem_dmabuf.c (generic dma-buf).
+ *    ion_support.c and pvr_ion_stats.c are not built.
+ *  - PVR_ANDROID_ION_USE_SG_LENGTH kept (as in the 1.10 port): no IOMMU in
+ *    front of mfg_doma, so sg->length equals sg_dma_len() per entry.
+ */
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 2020 MediaTek Inc.
@@ -160,12 +170,8 @@
 #define PVRSRV_RGX_LOG2_CLIENT_CCB_MAX_SIZE_KICKSYNC 13
 #define PVRSRV_RGX_LOG2_CLIENT_CCB_MAX_SIZE_TDM 17
 #define ANDROID
-#define SUPPORT_ION
-#define PVR_ANDROID_ION_HEADER "ion.h"
-#define PVR_ANDROID_ION_PRIV_HEADER "ion.h"
 #define PVR_ANDROID_ION_USE_SG_LENGTH
 #define PVR_ANDROID_SYNC_HEADER "linux/sync.h"
-#define PVRSRV_ENABLE_PVR_ION_STATS
 #define MTK_USE_HW_APM
 #define MTK_DEBUG_PROC_PRINT
 #define MTK_CONFIG_OF
