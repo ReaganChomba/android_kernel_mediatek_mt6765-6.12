@@ -59,6 +59,17 @@ bool mtk_get_gpu_power_loading(unsigned int *pLoading);
 bool mtk_enable_gpu_dvfs_timer(bool bEnable);
 bool mtk_boost_gpu_freq(void);
 bool mtk_set_bottom_gpu_freq(unsigned int ui32FreqLevel);
+bool mtk_get_bottom_gpu_freq(unsigned int *pui32FreqLevel);
+bool mtk_do_gpu_dvfs(unsigned long t, long phase,
+	unsigned long ul3DFenceDoneTime);
+bool mtk_gpu_sodi_entry(void);
+bool mtk_gpu_sodi_exit(void);
+bool mtk_get_sw_vsync_phase(long *plPhase);
+bool mtk_get_sw_vsync_time(unsigned long *pulTime);
+bool mtk_get_gpu_fence_done(unsigned long *pulTime);
+bool mtk_gpu_dvfs_set_mode(int eMode);
+int mtk_get_gpu_power_state(void);
+bool mtk_gpu_dvfs_clock_switch(bool bSwitch);
 
 /* ui32FreqLevel: 0=>lowest freq, count-1=>highest freq */
 bool mtk_custom_get_gpu_freq_level_count(unsigned int *pui32FreqLevelCount);

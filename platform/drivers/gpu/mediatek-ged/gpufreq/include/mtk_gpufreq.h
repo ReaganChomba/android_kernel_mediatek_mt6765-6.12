@@ -73,6 +73,7 @@ extern unsigned int mt_gpufreq_get_seg_max_opp_index(void);
 extern void mt_gpufreq_set_loading(unsigned int gpu_loading);
 extern void mt_gpufreq_power_limit_notify_registerCB(
 	gpufreq_power_limit_notify pCB);
+extern int MTKPowerStatus(void);
 /* End of legacy APIs */
 
 #endif /* _MT_GPUFREQ_H_ */

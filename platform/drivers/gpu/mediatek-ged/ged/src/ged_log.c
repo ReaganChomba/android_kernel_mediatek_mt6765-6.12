@@ -24,7 +24,6 @@
 #include "ged_debugFS.h"
 #endif
 #include "ged_hashtable.h"
-#include "ged_sysfs.h"
 
 enum {
 	/* 0x00 - 0xff reserved for internal buffer type */
@@ -101,9 +100,6 @@ static GED_HASHTABLE_HANDLE ghHashTable;
 
 unsigned int ged_log_trace_enable;
 unsigned int ged_log_perf_trace_enable;
-
-static struct kobject *gpu_debug_kobj;
-static unsigned int gpu_debug_log_enable;
 
 //-----------------------------------------------------------------------------
 //
@@ -190,15 +186,15 @@ GED_ERROR __ged_log_buf_vprint(struct GED_LOG_BUF *psGEDLogBuf,
 
 	/* record the user time */
 	if (attrs & GED_LOG_ATTR_TIME_TPT) {
-		struct timeval time;
+		struct timespec64 ts;
 		unsigned long local_time;
 
-		do_gettimeofday(&time);
-		local_time = (u32)(time.tv_sec - (sys_tz.tz_minuteswest * 60));
+		ktime_get_real_ts64(&ts);
+		local_time = (u32)(ts.tv_sec - (sys_tz.tz_minuteswest * 60));
 
 		curline->tattrs = GED_LOG_ATTR_TIME_TPT;
 		curline->time = local_time;
-		curline->time_usec = time.tv_usec;
+		curline->time_usec = ts.tv_nsec / 1000;
 		curline->pid = current->tgid;
 		curline->tid = current->pid;
 	}
@@ -285,10 +281,7 @@ static int __ged_log_buf_write(struct GED_LOG_BUF *psGEDLogBuf,
 
 	cnt = (i32Count >= 256) ? 255 : i32Count;
 
-	if (ged_copy_from_user(buf, pszBuffer, cnt) != 0) {
-		GED_LOGE("Fail to ged_copy_from_user\n");
-		return 0;
-	}
+	ged_copy_from_user(buf, pszBuffer, cnt);
 
 	buf[cnt] = 0;
 
@@ -389,7 +382,7 @@ static int ged_log_buf_seq_show_print(struct seq_file *psSeqFile,
 			struct rtc_time tm;
 
 			local_time = line->time;
-			rtc_time_to_tm(local_time, &tm);
+			rtc_time64_to_tm(local_time, &tm);
 
 			seq_printf(psSeqFile,
 				"%02d-%02d %02d:%02d:%02d.%06lu %5d %5d ",
@@ -534,20 +527,10 @@ GED_LOG_BUF_HANDLE ged_log_buf_alloc(
 			psGEDLogBuf->psLine[i].offset = -1;
 	}
 
-	if (pszName) {
-		int cx;
-
-		cx = snprintf(psGEDLogBuf->acName,
+	if (pszName)
+		snprintf(psGEDLogBuf->acName,
 			GED_LOG_BUF_NAME_LENGTH, "%s", pszName);
-		if (cx < 0 || cx >= GED_LOG_BUF_NAME_LENGTH) {
-			GED_LOGE("Failed to snprintf (%s)!\n",
-				pszName);
-			ged_free(psGEDLogBuf->pMemory,
-				psGEDLogBuf->i32MemorySize);
-			ged_free(psGEDLogBuf, sizeof(struct GED_LOG_BUF));
-			return (GED_LOG_BUF_HANDLE)0;
-		}
-	}
+
 
 	// Add into the global list
 	INIT_LIST_HEAD(&psGEDLogBuf->sList);
@@ -997,40 +980,6 @@ static const struct seq_operations gsGEDLogReadOps = {
 	.show = ged_log_buf_seq_show,
 };
 #endif /* GED_DEBUG_FS */
-
-//-----------------------------------------------------------------------------
-unsigned int is_gpu_ged_log_enable(void)
-{
-	return gpu_debug_log_enable;
-}
-
-static ssize_t gpu_debug_log_store(struct kobject *kobj, struct kobj_attribute *attr,
-		const char *buf, size_t count)
-{
-	char acBuffer[GED_SYSFS_MAX_BUFF_SIZE];
-	int i32Value;
-
-	if ((count > 0) && (count < GED_SYSFS_MAX_BUFF_SIZE)) {
-		if (scnprintf(acBuffer, GED_SYSFS_MAX_BUFF_SIZE, "%s", buf)) {
-			if (kstrtoint(acBuffer, 0, &i32Value) == 0) {
-				if (i32Value < 0)
-					i32Value = 0;
-				gpu_debug_log_enable = i32Value;
-			}
-		}
-	}
-
-	return count;
-}
-
-static ssize_t gpu_debug_log_show(struct kobject *kobj, struct kobj_attribute *attr,
-		char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "gpu_debug_log(%d)\n", gpu_debug_log_enable);
-}
-
-static KOBJ_ATTR_RW(gpu_debug_log);
-
 //-----------------------------------------------------------------------------
 GED_ERROR ged_log_system_init(void)
 {
@@ -1072,19 +1021,6 @@ GED_ERROR ged_log_system_init(void)
 	ged_log_trace_enable = 0;
 	ged_log_perf_trace_enable = 0;
 
-	err = ged_sysfs_create_dir(NULL, "gpu_debug", &gpu_debug_kobj);
-	if (unlikely(err != GED_OK)) {
-		GED_LOGE("ged: failed to create gpu_debug dir!\n");
-		goto ERROR;
-	}
-
-	err = ged_sysfs_create_file(gpu_debug_kobj, &kobj_attr_gpu_debug_log);
-	if (unlikely(err != GED_OK)) {
-		GED_LOGE("ged: failed to create gpu_debug_log entry!\n");
-		goto ERROR;
-	}
-	gpu_debug_log_enable = 0;
-
 	return err;
 
 ERROR:
@@ -1101,9 +1037,6 @@ void ged_log_system_exit(void)
 	ged_debugFS_remove_entry_dir(gpsGEDLogBufsDir);
 	ged_debugFS_remove_entry(gpsGEDLogEntry);
 #endif
-
-	ged_sysfs_remove_file(gpu_debug_kobj, &kobj_attr_gpu_debug_log);
-	ged_sysfs_remove_dir(&gpu_debug_kobj);
 }
 //-----------------------------------------------------------------------------
 int ged_log_buf_write(GED_LOG_BUF_HANDLE hLogBuf,
@@ -1138,7 +1071,7 @@ static int ged_log_buf_dump(struct GED_LOG_BUF *psGEDLogBuf, int i)
 			struct rtc_time tm;
 
 			local_time = line->time;
-			rtc_time_to_tm(local_time, &tm);
+			rtc_time64_to_tm(local_time, &tm);
 
 			pr_debug("%02d-%02d %02d:%02d:%02d.%06lu %5d %5d ",
 					tm.tm_mon + 1, tm.tm_mday,
@@ -1188,29 +1121,12 @@ void ged_log_dump(GED_LOG_BUF_HANDLE hLogBuf)
 	}
 }
 
-static unsigned long __read_mostly tracing_mark_write_addr;
-static inline void __mt_update_tracing_mark_write_addr(void)
-{
-/*
- * kallsyms_lookup_name can only be used by build-in module in
- * kernel-4.19, and it cause build error in gki flavor, so we check
- * CONFIG_MTK_GPU_SUPPORT=y
- */
-#ifdef CONFIG_MTK_GPU_SUPPORT
-	if (unlikely(tracing_mark_write_addr == 0)) {
-		tracing_mark_write_addr =
-			kallsyms_lookup_name("tracing_mark_write");
-	}
-#endif
-}
 void ged_log_trace_begin(char *name)
 {
 	if (ged_log_trace_enable) {
-		__mt_update_tracing_mark_write_addr();
 #ifdef ENABLE_GED_SYSTRACE_UTIL
 		preempt_disable();
-		event_trace_printk(tracing_mark_write_addr,
-			"B|%d|%s\n", current->tgid, name);
+		trace_printk("B|%d|%s\n", current->tgid, name);
 		preempt_enable();
 #endif
 	}
@@ -1219,10 +1135,9 @@ EXPORT_SYMBOL(ged_log_trace_begin);
 void ged_log_trace_end(void)
 {
 	if (ged_log_trace_enable) {
-		__mt_update_tracing_mark_write_addr();
 #ifdef ENABLE_GED_SYSTRACE_UTIL
 		preempt_disable();
-		event_trace_printk(tracing_mark_write_addr, "E\n");
+		trace_printk("E\n");
 		preempt_enable();
 #endif
 	}
@@ -1231,11 +1146,9 @@ EXPORT_SYMBOL(ged_log_trace_end);
 void ged_log_trace_counter(char *name, int count)
 {
 	if (ged_log_trace_enable) {
-		__mt_update_tracing_mark_write_addr();
 #ifdef ENABLE_GED_SYSTRACE_UTIL
 		preempt_disable();
-		event_trace_printk(tracing_mark_write_addr,
-			"C|5566|%s|%d\n", name, count);
+		trace_printk("C|5566|%s|%d\n", name, count);
 		preempt_enable();
 #endif
 	}
@@ -1245,15 +1158,9 @@ void ged_log_perf_trace_counter(char *name, long long count, int pid,
 	unsigned long frameID, u64 BQID)
 {
 	if (ged_log_perf_trace_enable) {
-		__mt_update_tracing_mark_write_addr();
-/*
- * event_trace_printk cause build error in gki flavor, so we also check
- * CONFIG_MTK_GPU_SUPPORT=y
- */
 #if (defined(CONFIG_EVENT_TRACING) && defined(CONFIG_MTK_GPU_SUPPORT))
 		preempt_disable();
-		event_trace_printk(tracing_mark_write_addr,
-			"C|%d|%s|%lld|%llu|%lu\n", pid,
+		trace_printk("C|%d|%s|%lld|%llu|%lu\n", pid,
 			name, count, (unsigned long long)BQID, frameID);
 		preempt_enable();
 #endif

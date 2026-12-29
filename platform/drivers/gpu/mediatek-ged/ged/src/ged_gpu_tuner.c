@@ -28,22 +28,15 @@ static int debug = DEBUG_OFF;
 #define GPU_TUNER_INFO(fmt, args...) pr_info(GPU_TUNER_TAG fmt, ##args)
 #define GPU_TUNER_ERROR(fmt, args...) pr_info(GPU_TUNER_TAG fmt, ##args)
 
-static GED_ERROR _tolower_s(
+static void _tolower_s(
 		char *p)
 {
-	GED_ERROR ret = GED_OK;
 	const int tolower = 'a' - 'A';
-
-	int str_len = strlen(p);
-
-	if (*(p + str_len) != '\0')
-		return GED_ERROR_INVALID_PARAMS;
 
 	for ( ; *p; ++p) {
 		if (*p >= 'A' && *p <= 'Z')
 			*p += tolower;
 	}
-	return ret;
 }
 
 static GED_ERROR _translateCmdToFeature(
@@ -65,7 +58,7 @@ static GED_ERROR _translateCmdToFeature(
 	return ret;
 }
 
-int _tokenizer(
+static int _tokenizer(
 		char *src,
 		int len,
 		int *index,
@@ -128,14 +121,11 @@ static struct GED_GPU_TUNER_ITEM *_ged_gpu_tuner_find_item_by_package_name(
 		struct list_head *listentry;
 		struct GED_GPU_TUNER_ITEM *item;
 		char *p = packagename;
-		GED_ERROR err = GED_OK;
 
 		if (!packagename)
 			return NULL;
 
-		err = _tolower_s(p);
-		if (err != GED_OK)
-			return NULL;
+		_tolower_s(p);
 		list_for_each(listentry, &gItemList) {
 
 			item = list_entry(listentry,
@@ -210,7 +200,7 @@ static ssize_t custom_hint_set_store(struct kobject *kobj,
 	int i;
 	char *packagename, *cmd, *val;
 	int value = 0;
-	int feature, len;
+	int feature;
 	GED_ERROR ret;
 
 	if (!((count > 0) && (count < GED_SYSFS_MAX_BUFF_SIZE)))
@@ -244,10 +234,10 @@ static ssize_t custom_hint_set_store(struct kobject *kobj,
 		else
 			ret = ged_gpu_tuner_hint_restore(packagename, feature);
 
-		len = strlen(packagename);
-		strncpy(gpu_tuner_last_custom_hint.packagename,
-			packagename, len);
-		strncpy(gpu_tuner_last_custom_hint.cmd, cmd, strlen(cmd));
+		strscpy(gpu_tuner_last_custom_hint.packagename,
+			packagename, sizeof(gpu_tuner_last_custom_hint.packagename));
+		strscpy(gpu_tuner_last_custom_hint.cmd, cmd,
+			sizeof(gpu_tuner_last_custom_hint.cmd));
 
 		gpu_tuner_last_custom_hint.feature = feature;
 		gpu_tuner_last_custom_hint.value = value;
@@ -345,7 +335,6 @@ GED_ERROR ged_gpu_get_stauts_by_packagename(
 {
 	struct GED_GPU_TUNER_ITEM *item = NULL;
 	char *p = packagename;
-	GED_ERROR err = GED_OK;
 
 	if (!status || !packagename) {
 		GPU_TUNER_ERROR("[%s] invalid parameter\n", __func__);
@@ -354,9 +343,7 @@ GED_ERROR ged_gpu_get_stauts_by_packagename(
 
 	GPU_TUNER_DEBUG("[%s][IN] name(%s)\n", __func__, packagename);
 
-	err = _tolower_s(p);
-	if (err != GED_OK)
-		return err;
+	_tolower_s(p);
 	if (!strncmp(packagename, global_packagename,
 		strlen(global_packagename)))
 		status->status.feature |= gpu_tuner_status.status.feature;
@@ -383,7 +370,6 @@ GED_ERROR ged_gpu_tuner_hint_set(
 
 	GED_ERROR err = GED_OK;
 	struct GED_GPU_TUNER_ITEM *item = NULL;
-	int len = 0;
 	bool find = false;
 	char *p = packagename;
 
@@ -395,9 +381,7 @@ GED_ERROR ged_gpu_tuner_hint_set(
 	GPU_TUNER_DEBUG("[%s][IN] name(%s) feature(%08x)\n",
 	__func__, packagename, eFeature);
 
-	err = _tolower_s(p);
-	if (err != GED_OK)
-		return err;
+	_tolower_s(p);
 	if (!strncmp(packagename, global_packagename,
 		strlen(global_packagename))) {
 		mutex_lock(&gsGPUTunerLock);
@@ -422,9 +406,7 @@ GED_ERROR ged_gpu_tuner_hint_set(
 			}
 
 			memset(item->status.packagename, 0, BUF_LEN);
-				len = strlen(packagename);
-
-			strncpy(item->status.packagename, packagename, len);
+			strscpy(item->status.packagename, packagename, BUF_LEN);
 			item->status.feature = item->status.value = 0;
 			memset(item->status.cmd, 0, BUF_LEN);
 		}
@@ -473,9 +455,7 @@ GED_ERROR ged_gpu_tuner_hint_restore(
 	GPU_TUNER_DEBUG("[%s][IN] name(%s) feature(%08x)\n",
 	__func__, packagename, eFeature);
 
-	err = _tolower_s(p);
-	if (err != GED_OK)
-		return err;
+	_tolower_s(p);
 	if (!strncmp(packagename, global_packagename,
 	strlen(global_packagename))) {
 		mutex_lock(&gsGPUTunerLock);
@@ -601,7 +581,6 @@ int ged_bridge_gpu_tuner_status(
 	GPU_TUNER_DEBUG("[%s][IN] name(%s)\n", __func__, in->name);
 
 	item.status.feature = 0;
-	in->name[sizeof(in->name)-1] = '\0';
 	err = ged_gpu_get_stauts_by_packagename(in->name, &item);
 	if (err == GED_OK) {
 		out->feature = item.status.feature;

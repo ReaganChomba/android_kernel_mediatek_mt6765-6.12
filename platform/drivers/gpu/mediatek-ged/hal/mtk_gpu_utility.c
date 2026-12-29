@@ -450,16 +450,15 @@ bool mtk_gpu_dvfs_clock_switch(bool bSwitch)
 EXPORT_SYMBOL(mtk_gpu_dvfs_clock_switch);
 
 //-----------------------------------------------------------------------------
-void (*mtk_get_gpu_dvfs_from_fp)(enum MTK_GPU_DVFS_TYPE *p,
-	unsigned long *q) = NULL;
-EXPORT_SYMBOL(mtk_get_gpu_dvfs_from_fp);
+void (*mtk_GetGpuDVFSfromFp)(enum MTK_GPU_DVFS_TYPE *p, unsigned long *q) = 0;
+EXPORT_SYMBOL(mtk_GetGpuDVFSfromFp);
 
 bool mtk_get_gpu_dvfs_from(enum MTK_GPU_DVFS_TYPE *peType,
 	unsigned long *pulFreq)
 {
-	if (mtk_get_gpu_dvfs_from_fp != NULL) {
+	if (mtk_GetGpuDVFSfromFp != NULL) {
 		if (peType && pulFreq) {
-			mtk_get_gpu_dvfs_from_fp(peType, pulFreq);
+			mtk_GetGpuDVFSfromFp(peType, pulFreq);
 			return true;
 		}
 	}
@@ -696,8 +695,7 @@ bool mtk_register_gpu_power_change(const char *name,
 		return false;
 
 	entry->callback = callback;
-	strncpy(entry->name, name, sizeof(entry->name) - 1);
-	entry->name[sizeof(entry->name) - 1] = 0;
+	strscpy(entry->name, name, sizeof(entry->name));
 	INIT_LIST_HEAD(&entry->sList);
 
 	mutex_lock(&g_power_change.lock);

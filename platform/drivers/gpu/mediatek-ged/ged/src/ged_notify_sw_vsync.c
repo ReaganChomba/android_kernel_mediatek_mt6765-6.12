@@ -153,7 +153,7 @@ static bool g_bGPUClock;
  * void timer_switch(bool bTock)
  * only set the staus, not really operating on real timer
  */
-void timer_switch(bool bTock)
+static void timer_switch(bool bTock)
 {
 	mutex_lock(&gsVsyncStampLock);
 	g_timer_on = bTock;
@@ -162,7 +162,7 @@ void timer_switch(bool bTock)
 	mutex_unlock(&gsVsyncStampLock);
 }
 
-void timer_switch_locked(bool bTock)
+static void timer_switch_locked(bool bTock)
 {
 	g_timer_on = bTock;
 	if (bTock)
@@ -350,7 +350,7 @@ GED_ERROR ged_notify_sw_vsync(GED_VSYNC_TYPE eType,
 }
 
 extern unsigned int gpu_loading;
-enum hrtimer_restart ged_sw_vsync_check_cb(struct hrtimer *timer)
+static enum hrtimer_restart ged_sw_vsync_check_cb(struct hrtimer *timer)
 {
 	unsigned long long temp;
 	long long llDiff;
@@ -540,8 +540,8 @@ GED_ERROR ged_notify_sw_vsync_system_init(void)
 	mutex_init(&gsVsyncStampLock);
 	mutex_init(&gsVsyncModeLock);
 
-	hrtimer_init(&g_HT_hwvsync_emu, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	g_HT_hwvsync_emu.function = ged_sw_vsync_check_cb;
+	hrtimer_setup(&g_HT_hwvsync_emu, ged_sw_vsync_check_cb,
+		CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	mtk_gpu_sodi_entry_fp = ged_sodi_start;
 	mtk_gpu_sodi_exit_fp = ged_sodi_stop;
