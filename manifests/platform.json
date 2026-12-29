@@ -108,6 +108,26 @@
       "reason": "Own package. GE8320 services driver pvrsrvkm, DDK 1.13@5776728 (PVRVERSION_BUILD 5776728, the MT6765 4.19 drop for doma; user decision 2026-12-29, the 1.10 port is tag x652-gpu-ddk1.10-8411cbf), ported to 6.12; binds mediatek,doma. Firmware rgx.fw and rgx.sh are not in the repository; the driver loads them by name at runtime."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/misc/x652/ion-compat/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_ion_compat.BUILD",
+      "copy_port_tree": [
+        {
+          "source": "platform/drivers/ion-compat",
+          "exclude": [
+            "Kconfig",
+            "Makefile",
+            "SOURCES.cubot"
+          ],
+          "upstream": [
+            {"repo": "kelexine/android_kernel_cubot_mt6765-7.3", "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
+             "path": "drivers/misc/mediatek/ion-compat", "use": "verbatim import (SOURCES.cubot), KUnit file left out, then MODULE_IMPORT_NS for 6.12"}
+          ]
+        }
+      ],
+      "reason": "Own package. /dev/ion (MediaTek ION ioctls incl. ION_CMD_SYSTEM / ION_CMD_MULTIMEDIA) over the DMA-BUF system heaps for the DDK 1.13 userspace (gralloc.rogue, libgralloc_extra); 6.12 has no ION. Allocates from x652-system-heap (dma_heap_find system / system-uncached)."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/tee/x652/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_tee_x652.BUILD",
@@ -543,6 +563,14 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/gpu/rgx"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/x652/ion-compat:ion-compat.mgk_64_k612.6.12.user",
+      "out": "ion-compat.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/ion-compat"
       ]
     },
     {

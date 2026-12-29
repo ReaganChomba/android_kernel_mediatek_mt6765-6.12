@@ -85,5 +85,6 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/gpu/x652:x652-display.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/gpu/rgx:pvrsrvkm.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/dma-buf/heaps/x652:x652-system-heap.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/misc/x652/ion-compat:ion-compat.mgk_64_k612.6.12.user',
     ],
 )

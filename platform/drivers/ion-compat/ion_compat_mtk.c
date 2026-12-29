@@ -622,4 +622,5 @@ void ion_sec_heap_dump_info(void)
 }
 EXPORT_SYMBOL(ion_sec_heap_dump_info);
 
-MODULE_IMPORT_NS("DMA_BUF");
+/* X652 6.12: MODULE_IMPORT_NS() stringifies its argument (module.h:302) */
+MODULE_IMPORT_NS(DMA_BUF);

@@ -1226,5 +1226,8 @@ subsys_initcall_sync(ion_compat_init);
 MODULE_DESCRIPTION("MediaTek ION Compatibility Layer over DMA-BUF Heaps");
 MODULE_AUTHOR("kelexine <https://github.com/kelexine>");
 MODULE_LICENSE("GPL");
-MODULE_IMPORT_NS("DMA_BUF");
-MODULE_IMPORT_NS("DMA_BUF_HEAP");
+/* X652 6.12: MODULE_IMPORT_NS() stringifies its argument (module.h:302) */
+MODULE_IMPORT_NS(DMA_BUF);
+/* X652 6.12: dma_heap_find/dma_heap_buffer_alloc/dma_heap_put are plain
+ * EXPORT_SYMBOL_GPL in the pinned ACK (drivers/dma-buf/dma-heap.c:89,127),
+ * no DMA_BUF_HEAP namespace to import. */
