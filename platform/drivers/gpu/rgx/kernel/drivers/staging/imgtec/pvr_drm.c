@@ -324,7 +324,9 @@ static const struct file_operations pvr_drm_fops = {
 const struct drm_driver pvr_drm_generic_driver = {
 	.driver_features	= DRIVER_MODESET | DRIVER_RENDER,
 
-	.dev_priv_size		= 0,
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
+	.dev_priv_size		= 0,	/* X652 6.12: field removed; it was 0 */
+#endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
 	.load			= NULL,
 	.unload			= NULL,

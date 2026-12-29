@@ -51,7 +51,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #else
 #include <drm/drmP.h>
 #endif
+#include <linux/mod_devicetable.h>	/* X652 6.12: of_device_id, platform_device_id */
 #include <linux/module.h>
+#include <linux/of.h>			/* X652 6.12: of_match_ptr */
 #include <linux/platform_device.h>
 
 #include "module_common.h"
