@@ -9,6 +9,9 @@
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/sched/clock.h>
+/* X652 6.12: task_tgid_nr() is in linux/pid.h (6.12 pid.h:246), no longer
+ * pulled in by the headers above. */
+#include <linux/pid.h>
 #include <linux/interrupt.h>
 
 #include <linux/uaccess.h>
