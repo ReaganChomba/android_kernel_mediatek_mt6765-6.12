@@ -540,8 +540,15 @@ GED_ERROR ged_notify_sw_vsync_system_init(void)
 	mutex_init(&gsVsyncStampLock);
 	mutex_init(&gsVsyncModeLock);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
 	hrtimer_setup(&g_HT_hwvsync_emu, ged_sw_vsync_check_cb,
 		CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+#else
+	/* X652 6.12: no hrtimer_setup() in the pinned 6.12 (hrtimer.h:230 has
+	 * hrtimer_init only); the OnePlus 1.13 source does it this way. */
+	hrtimer_init(&g_HT_hwvsync_emu, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	g_HT_hwvsync_emu.function = ged_sw_vsync_check_cb;
+#endif
 
 	mtk_gpu_sodi_entry_fp = ged_sodi_start;
 	mtk_gpu_sodi_exit_fp = ged_sodi_stop;
