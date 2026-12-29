@@ -958,5 +958,83 @@ class CpufreqPlanTests(unittest.TestCase):
             out = subprocess.run([exe], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout)
 
+
+class DmaHeapTests(unittest.TestCase):
+    """/dev/dma_heap/system: pinned ACK system heap as x652-system-heap.ko, not x652.config."""
+
+    def test_device_config_does_not_claim_base_kernel_heaps(self):
+        values = ci.config_values((ci.SOURCE / "configs/x652.config").read_text())
+        self.assertFalse(set(values) & set(ci.BASE_ONLY_CONFIG))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "configs").mkdir()
+            (root / "manifests").mkdir()
+            (root / "configs/x652.config").write_text("CONFIG_DMABUF_HEAPS_SYSTEM=y\n")
+            (root / "manifests/platform.json").write_text(json.dumps({"required_config": {}}))
+            with patch.object(ci, "SOURCE", root):
+                bad = ci.assert_config("CONFIG_DMABUF_HEAPS_SYSTEM=y\n")
+        self.assertIn("CONFIG_DMABUF_HEAPS_SYSTEM", bad)
+
+    def test_base_kernel_has_heaps_core_but_no_system_heap(self):
+        good = {"CONFIG_DMA_SHARED_BUFFER": "y", "CONFIG_DMABUF_HEAPS": "y"}
+        self.assertEqual(ci.base_heap_mismatches(good), {})
+        self.assertIn("CONFIG_DMABUF_HEAPS_SYSTEM",
+                      ci.base_heap_mismatches({**good, "CONFIG_DMABUF_HEAPS_SYSTEM": "y"}))
+        self.assertIn("CONFIG_DMABUF_HEAPS", ci.base_heap_mismatches({"CONFIG_DMA_SHARED_BUFFER": "y"}))
+
+    def test_copy_ack_copies_pinned_bytes_and_rejects_drift(self):
+        import provider_gate
+        import types
+        data = b"// pinned\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws, source = root / "kernel", root / "source"
+            (root / "kernel-6.12/drivers").mkdir(parents=True)
+            (root / "kernel-6.12/drivers/heap.c").write_bytes(data)
+            (source / "manifests").mkdir(parents=True)
+            (source / "pkg.BUILD").write_text("# build\n")
+            ws.mkdir()
+            entry = {"path": "drivers/heap.c", "as": "x652-heap.c", "sha256": hashlib.sha256(data).hexdigest()}
+            manifest = {"source_repairs": [], "modifications": [], "additions": [
+                {"path": "dm/x652/BUILD.bazel", "create": True, "append_file": "pkg.BUILD", "copy_ack": [entry]}]}
+            (source / "manifests/platform.json").write_text(json.dumps(manifest))
+            fake = types.SimpleNamespace(SOURCE=source, WS=ws, META=root, check_scope=ci.check_scope,
+                                         repair_framework_source=ci.repair_framework_source,
+                                         write_json=lambda p, v: None)
+            provider_gate.apply(fake)
+            self.assertEqual((ws / "dm/x652/x652-heap.c").read_bytes(), data)
+            shutil.rmtree(ws / "dm")
+            (root / "kernel-6.12/drivers/heap.c").write_bytes(data + b"changed\n")
+            with self.assertRaises(RuntimeError):
+                provider_gate.apply(fake)
+
+    def test_heap_module_is_a_provider_built_from_the_pinned_ack_source(self):
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        label = "//kernel_device_modules-6.12/drivers/dma-buf/heaps/x652:x652-system-heap.mgk_64_k612.6.12.user"
+        self.assertIn(label, [p["label"] for p in manifest["providers"]])
+        self.assertIn("'%s'" % label, (ci.SOURCE / "platform/ddk/root.BUILD").read_text())
+        item = next(a for a in manifest["additions"] if a.get("copy_ack"))
+        self.assertEqual(item["ack_commit"], ci.MANIFEST["sources"]["core"])
+        names = {e["as"] for e in item["copy_ack"]}
+        build = (ci.SOURCE / item["append_file"]).read_text()
+        self.assertEqual(set(re.findall(r'"([\w.-]+\.[ch])"', build)), names)
+        self.assertIn('name = "x652-system-heap"', build)
+
+    def test_root_build_lists_exactly_the_manifest_providers(self):
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        labels = {p["label"] for p in manifest["providers"] if "bin_path" not in p}
+        listed = set(re.findall(r"'(//[^']+)'", (ci.SOURCE / "platform/ddk/root.BUILD").read_text()))
+        self.assertEqual(labels, listed)
+
+
+
+class BazelDiskCacheTest(unittest.TestCase):
+    def test_build_commands_get_the_disk_cache(self):
+        env = {"BAZEL_DISK_CACHE": "/c/cache"}
+        self.assertEqual(ci.bazel_args(["build", "--jobs=2", "//x:y"], env),
+                         ["build", "--disk_cache=/c/cache", "--jobs=2", "//x:y"])
+        self.assertEqual(ci.bazel_args(["query", "//x:y"], env), ["query", "//x:y"])
+        self.assertEqual(ci.bazel_args(["build", "//x:y"], {}), ["build", "//x:y"])
+
 if __name__ == "__main__":
     unittest.main()

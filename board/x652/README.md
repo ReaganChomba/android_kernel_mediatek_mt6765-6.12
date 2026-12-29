@@ -667,3 +667,35 @@ Not in this build: the GPU driver (the only DDK 1.10@5130912 kernel source is
 the 4.9 one; a 6.12 port is about 26k lines of OS glue), the modem (LK loads no
 modem in recovery), the SCP sensor hub (accelerometer, light/proximity,
 magnetometer) and Android 16.
+
+## DMA-BUF system heap for Android (x652-system-heap.ko)
+
+Android 17's codec2 (`media.swcodec`) and gralloc allocate from `/dev/dma_heap/system`.
+Without it codec2 falls back to ION, which 6.12 does not have, and crashes in
+`C2AllocatorIon::setUsageMapper`. The GKI base config has `CONFIG_DMABUF_HEAPS=y` but
+no `CONFIG_DMABUF_HEAPS_SYSTEM` (phone ikconfig and `base-resolved.config`). Commit
+39fa4fe set that option in `configs/x652.config`. That file only reaches the
+device-modules configuration, so the setting did nothing. `ci.py` now rejects
+base-only options in that file (`BASE_ONLY_CONFIG`). It also requires the base to keep
+`DMABUF_HEAPS=y` and to build no system heap of its own (`BASE_HEAP_CONFIG`). A
+built-in "system" heap would make the module's `dma_heap_add()` fail. Then the module
+would not load, and first-stage init would reboot.
+
+The heap is the pinned ACK `drivers/dma-buf/heaps/system_heap.c` (blob e541e7c6) and
+its header-only `recycle_helper.h` (blob bbd2fedf). Both are built unchanged as the DDK
+module `x652-system-heap` in its own package, `drivers/dma-buf/heaps/x652`.
+`provider_gate.py` (`copy_ack`) copies them from the ACK checkout and checks their
+SHA-256 first. The module registers the heaps "system" and "system-uncached". It has
+no DT node and no module dependencies. It is a platform provider, so it is part of
+the closure and its `modules.load`. The CI depmod run against `System.map` checks
+its imports.
+
+The donor's `mtk_system_heap.c` is not used. Its `system_heap.ko` depends on the
+Oplus boost-pool, osvelte and aizerofs modules and on the SMMU-v3 headers. No CMA
+heap is built. With no DT CMA region, the default area comes from
+`CONFIG_CMA_SIZE_MBYTES=16`, which the ACK CMA heap would name "reserved". That is
+not the "linux,cma" heap that Android looks for.
+
+The smoke report (report 1) lists `/sys/class/dma_heap`. It then allocates 4 MiB from
+"system" and 64 KiB from "system-uncached", mmaps each buffer, checks that it is
+zeroed, and writes and reads a pattern.

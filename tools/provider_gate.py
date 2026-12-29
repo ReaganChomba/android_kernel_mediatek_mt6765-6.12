@@ -70,6 +70,13 @@ def apply(ci):
                 (path.parent / Path(name).name).write_bytes((ci.SOURCE / name).read_bytes())
             for tree in item.get("copy_port_tree", []):   # a source tree whose layout must be kept
                 copy_tree(ci, ci.SOURCE / tree["source"], path.parent, set(tree.get("exclude", [])))
+            for entry in item.get("copy_ack", []):   # pinned ACK sources, byte for byte
+                source = roots["ack"] / entry["path"]
+                ci.check_scope(source, roots["ack"])
+                data = source.read_bytes()
+                if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                    raise RuntimeError("Pinned ACK source changed: " + entry["path"])
+                (path.parent / entry["as"]).write_bytes(data)
             continue
         text = path.read_text(encoding="utf-8")
         if hashlib.sha256(text.encode()).hexdigest() != item["source_text_sha256_lf"]:

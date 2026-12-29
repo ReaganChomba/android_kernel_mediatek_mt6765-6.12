@@ -332,9 +332,29 @@ def config_values(text):
     return values
 
 
+# Options that only the GKI vmlinux (base config) decides. x652.config reaches the
+# device-modules configuration only, so a value there would pass assert_config while the
+# booted kernel differs (39fa4fe set both heaps =y; the phone's ikconfig had neither).
+BASE_ONLY_CONFIG = ("CONFIG_DMABUF_HEAPS_SYSTEM", "CONFIG_DMABUF_HEAPS_CMA")
+
+# The base kernel X652 boots. x652-system-heap.ko registers the "system" and
+# "system-uncached" heaps; a built-in system heap would make its dma_heap_add() fail
+# ("Already registered heap named system"), the module would not load and Android's
+# first-stage init reboots.
+BASE_HEAP_CONFIG = {"CONFIG_DMA_SHARED_BUFFER": "y", "CONFIG_DMABUF_HEAPS": "y",
+                    "CONFIG_DMABUF_HEAPS_SYSTEM": "n"}
+
+
+def base_heap_mismatches(base_values):
+    return {key: {"expected": value, "actual": base_values.get(key, "n")}
+            for key, value in BASE_HEAP_CONFIG.items() if base_values.get(key, "n") != value}
+
+
 def assert_config(text):
     values = config_values(text)
     expected = config_values((SOURCE / "configs/x652.config").read_text())
+    misplaced = {key: {"expected": "set by the base kernel config, not x652.config", "actual": expected.pop(key)}
+                 for key in BASE_ONLY_CONFIG if key in expected}
     expected.update({"CONFIG_DEVICE_MODULES_PINCTRL_MT6765": "m",
                      "CONFIG_DEVICE_MODULES_REGULATOR_MT6357": "m",
                      "CONFIG_DEVICE_MODULE_COMMON_CLK_MT6765": "m",
@@ -343,6 +363,7 @@ def assert_config(text):
         expected.update(json.loads((SOURCE / "manifests/platform.json").read_text())["required_config"])
     bad = {key: {"expected": value, "actual": values.get(key, "n")}
            for key, value in expected.items() if values.get(key, "n") != value}
+    bad.update(misplaced)
     return bad
 
 
@@ -443,8 +464,20 @@ def preflight():
          "-noout", "-fingerprint", "-sha256"], log=META / "build-certificate.txt", timeout=30)
 
 
+def bazel_args(args, env=os.environ):
+    """Add the Bazel disk cache (restored by the workflow) to build commands.
+
+    Actions whose inputs did not change (the GKI kernel, unchanged DDK modules)
+    are then taken from the cache, so a change to one module rebuilds only that
+    module and what depends on it."""
+    cache = env.get("BAZEL_DISK_CACHE")
+    if cache and args and args[0] == "build":
+        return [args[0], "--disk_cache=" + cache, *args[1:]]
+    return list(args)
+
+
 def bazel(args, log):
-    return run(["./tools/bazel"] + args, cwd=WS, log=CI / "logs" / log,
+    return run(["./tools/bazel"] + bazel_args(args), cwd=WS, log=CI / "logs" / log,
                timeout=7200)
 
 
@@ -491,6 +524,7 @@ def configuration():
     core_required["CONFIG_MODULE_SIG_KEY"] = '"mtk_signing_key.pem"'
     base_bad = {key: {"expected": expected, "actual": base_values.get(key, "n")}
                 for key, expected in core_required.items() if base_values.get(key) != expected}
+    base_bad.update(base_heap_mismatches(base_values))
     write_json(META / "config-assertions.json", {
         "config_target": target, "base_config_target": base_target,
         "mismatches": bad, "base_mismatches": base_bad, "passed": not bad and not base_bad})

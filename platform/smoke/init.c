@@ -53,6 +53,7 @@
 #include <unistd.h>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
+#include <linux/dma-heap.h>
 #include <linux/input.h>
 #include <sys/mman.h>
 
@@ -1920,6 +1921,67 @@ static void report_iio(void)
 		say("  iio: no sensor IIO device (%s)\n", d ? "none named mmc5603/mc3416/stk3337" : strerror(errno));
 }
 
+/*
+ * DMA-BUF heaps (x652-system-heap.ko, the pinned ACK system heap): list /sys/class/dma_heap,
+ * then allocate from "system" (4 MiB, so the 1 MiB-order path runs) and "system-uncached",
+ * mmap each, write a pattern and read it back. This is what Android's codec2 and gralloc
+ * do through /dev/dma_heap/<name>. Report 1.
+ */
+static void report_dma_heap(void)
+{
+	static const struct {
+		const char *name;
+		size_t len;
+	} tests[] = { { "system", 4 << 20 }, { "system-uncached", 64 << 10 } };
+	char sys[96], path[64], list[160] = "";
+	struct dirent *e;
+	DIR *d = opendir("/sys/class/dma_heap");
+	size_t i, k;
+
+	while (d && (e = readdir(d)))
+		if (e->d_name[0] != '.' && strlen(list) + strlen(e->d_name) + 2 < sizeof(list))
+			strcat(strcat(list, " "), e->d_name);
+	if (d)
+		closedir(d);
+	say("  dma_heap: heaps:%s\n", d ? (*list ? list : " none") : " (no /sys/class/dma_heap)");
+	mkdir("/dev/dma_heap", 0755);
+	for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+		struct dma_heap_allocation_data alloc = { .len = tests[i].len, .fd_flags = O_RDWR | O_CLOEXEC };
+		unsigned char *p;
+		int heap, bad = 0;
+
+		snprintf(sys, sizeof(sys), "/sys/class/dma_heap/%s/dev", tests[i].name);
+		snprintf(path, sizeof(path), "/dev/dma_heap/%s", tests[i].name);
+		heap = open_class(sys, path, O_RDONLY);
+		if (heap < 0) {
+			say("  dma_heap: %s: no device\n", tests[i].name);
+			continue;
+		}
+		if (ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc)) {
+			say("  dma_heap: %s: alloc %zu failed: %s\n", tests[i].name, tests[i].len, strerror(errno));
+			close(heap);
+			continue;
+		}
+		close(heap);
+		p = mmap(NULL, tests[i].len, PROT_READ | PROT_WRITE, MAP_SHARED, alloc.fd, 0);
+		if (p == MAP_FAILED) {
+			say("  dma_heap: %s: mmap failed: %s\n", tests[i].name, strerror(errno));
+			close(alloc.fd);
+			continue;
+		}
+		for (k = 0; k < tests[i].len; k++)
+			bad += p[k] != 0;	/* the heap hands out zeroed pages (__GFP_ZERO) */
+		for (k = 0; k < tests[i].len; k++)
+			p[k] = (unsigned char)(k * 7 + 1);
+		for (k = 0; k < tests[i].len; k++)
+			bad += p[k] != (unsigned char)(k * 7 + 1);
+		munmap(p, tests[i].len);
+		close(alloc.fd);
+		say("  dma_heap: %s: %zu bytes alloc+mmap %s (%d bad bytes)\n", tests[i].name, tests[i].len,
+		    bad ? "FAILED" : "ok", bad);
+	}
+}
+
 /* Stage 1b: once per boot; 4.9 CONN power-on to the chip-ID read, CPU reset held, all off again. */
 static void report_consys_chipid(void)
 {
@@ -2124,6 +2186,7 @@ static void report(void)
 			report_consys();
 			report_modem();
 			report_gpu(0);
+			report_dma_heap();
 			/* Raise-only: VSRAM then VPROC to the 4.9 voltage for LK's clocks. */
 			say("  cpu dvfs: raise to the 4.9 voltage: %d\n",
 			    put("/sys/bus/platform/devices/cpu-dvfs-monitor/raise", "1"));
