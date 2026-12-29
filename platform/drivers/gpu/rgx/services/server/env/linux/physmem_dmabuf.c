@@ -82,6 +82,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "kernel_compatibility.h"
 
 /*
+ * X652 6.12 dma-buf notes (pinned ACK f9211ef4; same as the 1.10 port):
+ *  - the importer API is exported in the DMA_BUF symbol namespace
+ *    (EXPORT_SYMBOL_NS_GPL(..., DMA_BUF), drivers/dma-buf/dma-buf.c), so the
+ *    module must import it (MODULE_IMPORT_NS, include/linux/module.h:302);
+ *    modpost refused pvrsrvkm without it (CI 52556521060).
+ *  - dma_buf_map_attachment/unmap_attachment/vmap/vunmap assert that the
+ *    caller holds dmabuf->resv; this file never takes it, so 6.2+ uses the
+ *    *_unlocked variants, which take it.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0))
+MODULE_IMPORT_NS(DMA_BUF);
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+#define PVR_DMABUF_MAP_ATTACHMENT(a, d)		dma_buf_map_attachment_unlocked(a, d)
+#define PVR_DMABUF_UNMAP_ATTACHMENT(a, t, d)	dma_buf_unmap_attachment_unlocked(a, t, d)
+#define PVR_DMABUF_VMAP(b, m)			dma_buf_vmap_unlocked(b, m)
+#define PVR_DMABUF_VUNMAP(b, m)			dma_buf_vunmap_unlocked(b, m)
+#else
+#define PVR_DMABUF_MAP_ATTACHMENT(a, d)		dma_buf_map_attachment(a, d)
+#define PVR_DMABUF_UNMAP_ATTACHMENT(a, t, d)	dma_buf_unmap_attachment(a, t, d)
+#define PVR_DMABUF_VMAP(b, m)			dma_buf_vmap(b, m)
+#define PVR_DMABUF_VUNMAP(b, m)			dma_buf_vunmap(b, m)
+#endif
+
+/*
  * dma_buf_ops
  *
  * These are all returning errors if used.
@@ -245,7 +270,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 	if (!psSgTable)
 		goto exit;
 
-	dma_buf_unmap_attachment(psAttachment, psSgTable, DMA_BIDIRECTIONAL);
+	PVR_DMABUF_UNMAP_ATTACHMENT(psAttachment, psSgTable, DMA_BIDIRECTIONAL);
 
 
 	if (psPrivData->bPoisonOnFree)
@@ -272,7 +297,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 		{
 			struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
 
-			err = dma_buf_vmap(psDmaBuf, &map);
+			err = PVR_DMABUF_VMAP(psDmaBuf, &map);
 			if (err || iosys_map_is_null(&map))
 			{
 				PVR_DPF((PVR_DBG_ERROR,
@@ -283,7 +308,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 			}
 
 			iosys_map_memset(&map, 0, PVRSRV_POISON_ON_FREE_VALUE, psDmaBuf->size);
-			dma_buf_vunmap(psDmaBuf, &map);
+			PVR_DMABUF_VUNMAP(psDmaBuf, &map);
 		}
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
 		pvKernAddr = dma_buf_vmap(psDmaBuf);
@@ -435,7 +460,7 @@ PMRAcquireKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 			goto fail_kmap;
 		}
 
-		err = dma_buf_vmap(psDmaBuf, psMap);
+		err = PVR_DMABUF_VMAP(psDmaBuf, psMap);
 		if (err || iosys_map_is_null(psMap))
 		{
 			OSFreeMem(psMap);
@@ -482,7 +507,7 @@ static void PMRReleaseKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 	{
 		struct iosys_map *psMap = hHandle;
 
-		dma_buf_vunmap(psDmaBuf, psMap);
+		PVR_DMABUF_VUNMAP(psDmaBuf, psMap);
 		OSFreeMem(psMap);
 	}
 #else
@@ -632,7 +657,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 		{
 			struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
 
-			err = dma_buf_vmap(psDmaBuf, &map);
+			err = PVR_DMABUF_VMAP(psDmaBuf, &map);
 			if (err || iosys_map_is_null(&map))
 			{
 				PVR_DPF((PVR_DBG_ERROR,
@@ -652,7 +677,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			else
 				iosys_map_memset(&map, 0, PVRSRV_POISON_ON_ALLOC_VALUE, psDmaBuf->size);
 
-			dma_buf_vunmap(psDmaBuf, &map);
+			PVR_DMABUF_VUNMAP(psDmaBuf, &map);
 		}
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
 		pvKernAddr = dma_buf_vmap(psDmaBuf);
@@ -717,7 +742,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 		} while (err == -EAGAIN || err == -EINTR);
 	}
 
-	table = dma_buf_map_attachment(psAttachment, DMA_BIDIRECTIONAL);
+	table = PVR_DMABUF_MAP_ATTACHMENT(psAttachment, DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(table))
 	{
 		eError = PVRSRV_ERROR_INVALID_PARAMS;
@@ -853,7 +878,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 	return PVRSRV_OK;
 
 errUnmap:
-	dma_buf_unmap_attachment(psAttachment, table, DMA_BIDIRECTIONAL);
+	PVR_DMABUF_UNMAP_ATTACHMENT(psAttachment, table, DMA_BIDIRECTIONAL);
 errFreePhysAddr:
 	OSFreeMem(psPrivData->pasDevPhysAddr);
 errFreePrivData:
