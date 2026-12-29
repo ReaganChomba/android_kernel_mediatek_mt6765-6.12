@@ -40,6 +40,7 @@ jobs:
       SUPPORT_PLATFORM: mt6765
       DEFCONFIG_OVERLAYS: mt6765_overlay.config x652.config
       OPLUS_USE_PREBUILT_BOOTIMAGE: 'no'
+      BAZEL_DISK_CACHE: ${{ github.workspace }}/ci/bazel-disk-cache
     steps:
     - name: Install bootstrap dependencies
       run: |
@@ -104,12 +105,40 @@ jobs:
       if: inputs.build_mode == 'platform'
       continue-on-error: true
       run: python3 "$INTEGRATION/tools/ci.py" x652_board_dt
+    - name: Restore the Bazel disk cache (unchanged kernel and modules are not rebuilt)
+      id: bazel_cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: ci/bazel-disk-cache
+        key: x652-bazel-${{ inputs.build_mode }}-${{ github.ref_name }}-${{ github.run_id }}
+        restore-keys: |
+          x652-bazel-${{ inputs.build_mode }}-${{ github.ref_name }}-
+          x652-bazel-${{ inputs.build_mode }}-
     - name: Load and analyze the intended dependency graph
       run: python3 "$INTEGRATION/tools/ci.py" analyze
     - name: Generate and assert resolved configuration
       run: python3 "$INTEGRATION/tools/ci.py" configuration
     - name: Compile selected kernel target
       run: python3 "$INTEGRATION/tools/ci.py" compile_kernel
+    - name: Keep the Bazel disk cache under 6 GiB (GitHub's limit is 10 GiB per repository)
+      if: always()
+      run: |
+        set -euo pipefail
+        mkdir -p "$BAZEL_DISK_CACHE"
+        used=$(du -sm "$BAZEL_DISK_CACHE" | cut -f1)
+        echo "Bazel disk cache: ${used} MiB" | tee "$CI_ROOT/metadata/bazel-disk-cache.txt"
+        if [ "$used" -gt 6144 ]; then
+          # Drop the least recently used entries until 4 GiB remain.
+          find "$BAZEL_DISK_CACHE" -type f -printf '%A@ %s %p\n' | sort -n | \
+            awk -v keep=$((4096*1024*1024)) -v total=$((used*1024*1024)) '{ if (total > keep) { print $3; total -= $2 } }' | xargs -r rm -f
+          du -sm "$BAZEL_DISK_CACHE" | tee -a "$CI_ROOT/metadata/bazel-disk-cache.txt"
+        fi
+    - name: Save the Bazel disk cache
+      if: always()
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: ci/bazel-disk-cache
+        key: x652-bazel-${{ inputs.build_mode }}-${{ github.ref_name }}-${{ github.run_id }}
     - name: Resolve X652 provider module dependencies and load order (static, not deployable)
       if: always() && inputs.build_mode == 'platform'
       continue-on-error: true

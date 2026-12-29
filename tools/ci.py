@@ -464,8 +464,20 @@ def preflight():
          "-noout", "-fingerprint", "-sha256"], log=META / "build-certificate.txt", timeout=30)
 
 
+def bazel_args(args, env=os.environ):
+    """Add the Bazel disk cache (restored by the workflow) to build commands.
+
+    Actions whose inputs did not change (the GKI kernel, unchanged DDK modules)
+    are then taken from the cache, so a change to one module rebuilds only that
+    module and what depends on it."""
+    cache = env.get("BAZEL_DISK_CACHE")
+    if cache and args and args[0] == "build":
+        return [args[0], "--disk_cache=" + cache, *args[1:]]
+    return list(args)
+
+
 def bazel(args, log):
-    return run(["./tools/bazel"] + args, cwd=WS, log=CI / "logs" / log,
+    return run(["./tools/bazel"] + bazel_args(args), cwd=WS, log=CI / "logs" / log,
                timeout=7200)
 
 
