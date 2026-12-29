@@ -52,7 +52,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  *       by the compiler to stdlib functions, and it must only use the below
  *       headers. Do not include any IMG or services headers in this file.
  */
-#include <stddef.h>
+#include <linux/types.h>	/* X652 6.12: size_t (no <stddef.h> for kernel code) */
 
 /* Prototypes to suppress warnings in -ffreestanding mode */
 void DeviceMemCopy(void *pvDst, const void *pvSrc, size_t uSize);
