@@ -905,5 +905,29 @@ class CpufreqPlanTests(unittest.TestCase):
             out = subprocess.run([exe], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stdout)
 
+
+class DmaHeapTests(unittest.TestCase):
+    """DMA-BUF heap options belong to the base (GKI vmlinux) config, not x652.config."""
+
+    def test_device_config_does_not_claim_base_kernel_heaps(self):
+        values = ci.config_values((ci.SOURCE / "configs/x652.config").read_text())
+        self.assertFalse(set(values) & set(ci.BASE_ONLY_CONFIG))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "configs").mkdir()
+            (root / "manifests").mkdir()
+            (root / "configs/x652.config").write_text("CONFIG_DMABUF_HEAPS_SYSTEM=y\n")
+            (root / "manifests/platform.json").write_text(json.dumps({"required_config": {}}))
+            with patch.object(ci, "SOURCE", root):
+                bad = ci.assert_config("CONFIG_DMABUF_HEAPS_SYSTEM=y\n")
+        self.assertIn("CONFIG_DMABUF_HEAPS_SYSTEM", bad)
+
+    def test_base_kernel_has_heaps_core_but_no_system_heap(self):
+        good = {"CONFIG_DMA_SHARED_BUFFER": "y", "CONFIG_DMABUF_HEAPS": "y"}
+        self.assertEqual(ci.base_heap_mismatches(good), {})
+        self.assertIn("CONFIG_DMABUF_HEAPS_SYSTEM",
+                      ci.base_heap_mismatches({**good, "CONFIG_DMABUF_HEAPS_SYSTEM": "y"}))
+        self.assertIn("CONFIG_DMABUF_HEAPS", ci.base_heap_mismatches({"CONFIG_DMA_SHARED_BUFFER": "y"}))
+
 if __name__ == "__main__":
     unittest.main()
