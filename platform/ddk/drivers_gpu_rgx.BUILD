@@ -213,6 +213,13 @@ define_mgk_ddk_ko(
         "-Wno-sign-compare",
         "-Wno-type-limits",
         "-Wno-error",
+        # The DDK ends structs with one-element arrays used as flexible arrays
+        # (DEBUG_REQUEST_TABLE.asEntry[1], MMU_Levelx_INFO.apsNextLevel[1],
+        # PMR_MAPPING_TABLE.aui32Translation[1]) and sizes them with (n - 1).
+        # The kernel builds with -fstrict-flex-arrays=3, so UBSAN trapped on
+        # asEntry[1] (device run 32, PVRSRVRegisterDbgTable). Level 1 treats
+        # trailing [1], [0] and [] as flexible, for this module only.
+        "-fstrict-flex-arrays=1",
     ],
     local_defines = [
         "__linux__",
