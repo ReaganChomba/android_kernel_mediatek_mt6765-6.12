@@ -48,8 +48,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <asm/api-l4env/api.h>
 #endif
 #include <linux/version.h>
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 #include <linux/pfn_t.h>
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
 #include <linux/pfn.h>
 #endif
 
@@ -212,7 +215,8 @@ static INLINE int _OSMMapPMR(PVRSRV_DEVICE_NODE *psDevNode,
 							IMG_BOOL bUseMixedMap)
 {
 	IMG_INT32 iStatus;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 	pfn_t sPFN;
 #else
 	unsigned long uiPFN;
@@ -254,7 +258,8 @@ static INLINE int _OSMMapPMR(PVRSRV_DEVICE_NODE *psDevNode,
 #endif
 	PVR_ASSERT(bUseVMInsertPage == IMG_FALSE);
 #else /* defined(CONFIG_L4) */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 	sPFN = phys_to_pfn_t(psCpuPAddr->uiAddr, 0);
 #else
 	uiPFN = psCpuPAddr->uiAddr >> PAGE_SHIFT;
@@ -274,7 +279,21 @@ static INLINE int _OSMMapPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			 * This path is just for debugging. It should be
 			 * equivalent to the remap_pfn_range() path.
 			 */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
+			vm_fault_t vmf;
+
+			vmf = vmf_insert_mixed(ps_vma,
+									ps_vma->vm_start + uiOffset,
+									uiPFN);
+			if (vmf & VM_FAULT_ERROR)
+			{
+				iStatus = vm_fault_to_errno(vmf, 0);
+			}
+			else
+			{
+				iStatus = 0;
+			}
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
 			vm_fault_t vmf;
 
 			vmf = vmf_insert_mixed(ps_vma,
@@ -303,7 +322,8 @@ static INLINE int _OSMMapPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			/* Since kernel 3.7 this sets VM_MIXEDMAP internally */
 			iStatus = vm_insert_page(ps_vma,
 									 ps_vma->vm_start + uiOffset,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 									 pfn_t_to_page(sPFN));
 #else
 									 pfn_to_page(uiPFN));
@@ -352,7 +372,8 @@ static INLINE int _OSMMapPMR(PVRSRV_DEVICE_NODE *psDevNode,
 
 		iStatus = remap_pfn_range(ps_vma,
 								  ps_vma->vm_start + uiOffset,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 								  pfn_t_to_pfn(sPFN),
 #else
 								  uiPFN,
@@ -436,19 +457,7 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 	}
 	ps_vma->vm_page_prot = sPageProt;
 
-	ps_vma->vm_flags |= VM_IO;
-
-	/* Don't include the mapping in core dumps */
-	ps_vma->vm_flags |= VM_DONTDUMP;
-
-	/*
-	 * Disable mremap because our nopage handler assumes all
-	 * page requests have already been validated.
-	 */
-	ps_vma->vm_flags |= VM_DONTEXPAND;
-
-	/* Don't allow mapping to be inherited across a process fork */
-	ps_vma->vm_flags |= VM_DONTCOPY;
+	vm_flags_set(ps_vma, VM_IO | VM_DONTDUMP | VM_DONTEXPAND | VM_DONTCOPY);
 
 	uiLength = ps_vma->vm_end - ps_vma->vm_start;
 
@@ -510,7 +519,8 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 	 */
 	if (bUseVMInsertPage)
 	{
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 		pfn_t sPFN;
 #else
 		unsigned long uiPFN;
@@ -520,7 +530,8 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 		{
 			if (pbValid[uiOffsetIdx])
 			{
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 				sPFN = phys_to_pfn_t(psCpuPAddr[uiOffsetIdx].uiAddr, 0);
 
 				if (!pfn_t_valid(sPFN) || page_count(pfn_t_to_page(sPFN)) == 0)
@@ -529,7 +540,7 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 				PVR_ASSERT(((IMG_UINT64)uiPFN << PAGE_SHIFT) == psCpuPAddr[uiOffsetIdx].uiAddr);
 
 				if (!pfn_valid(uiPFN) || page_count(pfn_to_page(uiPFN)) == 0)
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
+#endif
 				{
 					bUseMixedMap = IMG_TRUE;
 					break;
@@ -539,12 +550,12 @@ OSMMapPMRGeneric(PMR *psPMR, PMR_MMAP_DATA pOSMMapData)
 
 		if (bUseMixedMap)
 		{
-			ps_vma->vm_flags |= VM_MIXEDMAP;
+			vm_flags_set(ps_vma, VM_MIXEDMAP);
 		}
 	}
 	else
 	{
-		ps_vma->vm_flags |= VM_PFNMAP;
+		vm_flags_set(ps_vma, VM_PFNMAP);
 	}
 
 	/* For each PMR page-size contiguous bytes, map page(s) into user VMA */

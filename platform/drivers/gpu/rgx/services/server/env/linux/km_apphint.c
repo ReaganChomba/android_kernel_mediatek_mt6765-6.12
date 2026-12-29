@@ -46,7 +46,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/moduleparam.h>
 #include <linux/workqueue.h>
 #include <linux/string.h>
-#include <stdbool.h>
+#include <linux/types.h>
 
 /* Common and SO layer */
 #include "img_defs.h"
@@ -73,7 +73,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "km_apphint.h"
 
 #if defined(PDUMP)
-#include <stdarg.h>
+#include <linux/stdarg.h>
 #include "pdump_km.h"
 #endif
 
@@ -761,7 +761,7 @@ static int apphint_kparam_set(const char *val, const struct kernel_param *kp)
 	int result;
 
 	/* need to discard const in case of string comparison */
-	result = strlcpy(val_copy, val, APPHINT_BUFFER_SIZE);
+	result = pvr_strlcpy(val_copy, val, APPHINT_BUFFER_SIZE);
 
 	get_apphint_id_from_action_addr(kp->arg, &id);
 	if (result < APPHINT_BUFFER_SIZE) {
@@ -923,7 +923,7 @@ static int apphint_debugfs_init(const char *sub_dir,
 	const DI_ITERATOR_CB iterator = {
 		.pfnStart = apphint_di_start, .pfnStop = apphint_di_stop,
 		.pfnNext  = apphint_di_next,  .pfnShow = apphint_di_show,
-		.pfnWrite = apphint_set,      .ui32WriteLenMax = APPHINT_BUFFER_SIZE
+		.pfnWrite = apphint_set
 	};
 
 	if (*rootdir) {
@@ -1407,7 +1407,7 @@ int pvr_apphint_set_string(APPHINT_ID ue, IMG_CHAR *pBuffer, size_t size)
 		if (apphint.val[ue].set.STRING) {
 			error = apphint.val[ue].set.STRING(apphint.val[ue].device, apphint.val[ue].private_data, pBuffer);
 		} else {
-			if (strlcpy(apphint.val[ue].stored.STRING, pBuffer, size) < size) {
+			if (pvr_strlcpy(apphint.val[ue].stored.STRING, pBuffer, size) < size) {
 				error = 0;
 			}
 		}

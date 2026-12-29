@@ -70,12 +70,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeRGXFWDebugSetFWLog(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_RGXFWDEBUGSETFWLOG *
-			       psRGXFWDebugSetFWLogIN,
-			       PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETFWLOG *
-			       psRGXFWDebugSetFWLogOUT,
+			       void *_pv_psRGXFWDebugSetFWLogIN,
+			       void *_pv_psRGXFWDebugSetFWLogOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFWDEBUGSETFWLOG * psRGXFWDebugSetFWLogIN = (PVRSRV_BRIDGE_IN_RGXFWDEBUGSETFWLOG *)_pv_psRGXFWDebugSetFWLogIN;
+	PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETFWLOG * psRGXFWDebugSetFWLogOUT = (PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETFWLOG *)_pv_psRGXFWDebugSetFWLogOUT;
 
 	psRGXFWDebugSetFWLogOUT->eError =
 	    PVRSRVRGXFWDebugSetFWLogKM(psConnection, OSGetDevNode(psConnection),
@@ -87,13 +87,16 @@ PVRSRVBridgeRGXFWDebugSetFWLog(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXFWDebugDumpFreelistPageList(IMG_UINT32 ui32DispatchTableEntry,
-					   PVRSRV_BRIDGE_IN_RGXFWDEBUGDUMPFREELISTPAGELIST
-					   * psRGXFWDebugDumpFreelistPageListIN,
-					   PVRSRV_BRIDGE_OUT_RGXFWDEBUGDUMPFREELISTPAGELIST
-					   *
-					   psRGXFWDebugDumpFreelistPageListOUT,
+					   void *_pv_psRGXFWDebugDumpFreelistPageListIN,
+					   void *_pv_psRGXFWDebugDumpFreelistPageListOUT,
 					   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFWDEBUGDUMPFREELISTPAGELIST
+					   * psRGXFWDebugDumpFreelistPageListIN = (PVRSRV_BRIDGE_IN_RGXFWDEBUGDUMPFREELISTPAGELIST
+					   *)_pv_psRGXFWDebugDumpFreelistPageListIN;
+	PVRSRV_BRIDGE_OUT_RGXFWDEBUGDUMPFREELISTPAGELIST
+					   * psRGXFWDebugDumpFreelistPageListOUT = (PVRSRV_BRIDGE_OUT_RGXFWDEBUGDUMPFREELISTPAGELIST
+					   *)_pv_psRGXFWDebugDumpFreelistPageListOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psRGXFWDebugDumpFreelistPageListIN);
 
@@ -106,12 +109,14 @@ PVRSRVBridgeRGXFWDebugDumpFreelistPageList(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXFWDebugSetHCSDeadline(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_RGXFWDEBUGSETHCSDEADLINE *
-				     psRGXFWDebugSetHCSDeadlineIN,
-				     PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETHCSDEADLINE
-				     * psRGXFWDebugSetHCSDeadlineOUT,
+				     void *_pv_psRGXFWDebugSetHCSDeadlineIN,
+				     void *_pv_psRGXFWDebugSetHCSDeadlineOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFWDEBUGSETHCSDEADLINE * psRGXFWDebugSetHCSDeadlineIN = (PVRSRV_BRIDGE_IN_RGXFWDEBUGSETHCSDEADLINE *)_pv_psRGXFWDebugSetHCSDeadlineIN;
+	PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETHCSDEADLINE
+				     * psRGXFWDebugSetHCSDeadlineOUT = (PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETHCSDEADLINE
+				     *)_pv_psRGXFWDebugSetHCSDeadlineOUT;
 
 	psRGXFWDebugSetHCSDeadlineOUT->eError =
 	    PVRSRVRGXFWDebugSetHCSDeadlineKM(psConnection,
@@ -124,12 +129,16 @@ PVRSRVBridgeRGXFWDebugSetHCSDeadline(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXFWDebugSetOSidPriority(IMG_UINT32 ui32DispatchTableEntry,
-				      PVRSRV_BRIDGE_IN_RGXFWDEBUGSETOSIDPRIORITY
-				      * psRGXFWDebugSetOSidPriorityIN,
-				      PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETOSIDPRIORITY
-				      * psRGXFWDebugSetOSidPriorityOUT,
+				      void *_pv_psRGXFWDebugSetOSidPriorityIN,
+				      void *_pv_psRGXFWDebugSetOSidPriorityOUT,
 				      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFWDEBUGSETOSIDPRIORITY
+				      * psRGXFWDebugSetOSidPriorityIN = (PVRSRV_BRIDGE_IN_RGXFWDEBUGSETOSIDPRIORITY
+				      *)_pv_psRGXFWDebugSetOSidPriorityIN;
+	PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETOSIDPRIORITY
+				      * psRGXFWDebugSetOSidPriorityOUT = (PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETOSIDPRIORITY
+				      *)_pv_psRGXFWDebugSetOSidPriorityOUT;
 
 	psRGXFWDebugSetOSidPriorityOUT->eError =
 	    PVRSRVRGXFWDebugSetOSidPriorityKM(psConnection,
@@ -144,12 +153,16 @@ PVRSRVBridgeRGXFWDebugSetOSidPriority(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXFWDebugSetOSNewOnlineState(IMG_UINT32 ui32DispatchTableEntry,
-					  PVRSRV_BRIDGE_IN_RGXFWDEBUGSETOSNEWONLINESTATE
-					  * psRGXFWDebugSetOSNewOnlineStateIN,
-					  PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETOSNEWONLINESTATE
-					  * psRGXFWDebugSetOSNewOnlineStateOUT,
+					  void *_pv_psRGXFWDebugSetOSNewOnlineStateIN,
+					  void *_pv_psRGXFWDebugSetOSNewOnlineStateOUT,
 					  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFWDEBUGSETOSNEWONLINESTATE
+					  * psRGXFWDebugSetOSNewOnlineStateIN = (PVRSRV_BRIDGE_IN_RGXFWDEBUGSETOSNEWONLINESTATE
+					  *)_pv_psRGXFWDebugSetOSNewOnlineStateIN;
+	PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETOSNEWONLINESTATE
+					  * psRGXFWDebugSetOSNewOnlineStateOUT = (PVRSRV_BRIDGE_OUT_RGXFWDEBUGSETOSNEWONLINESTATE
+					  *)_pv_psRGXFWDebugSetOSNewOnlineStateOUT;
 
 	psRGXFWDebugSetOSNewOnlineStateOUT->eError =
 	    PVRSRVRGXFWDebugSetOSNewOnlineStateKM(psConnection,
@@ -164,12 +177,12 @@ PVRSRVBridgeRGXFWDebugSetOSNewOnlineState(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXFWDebugPHRConfigure(IMG_UINT32 ui32DispatchTableEntry,
-				   PVRSRV_BRIDGE_IN_RGXFWDEBUGPHRCONFIGURE *
-				   psRGXFWDebugPHRConfigureIN,
-				   PVRSRV_BRIDGE_OUT_RGXFWDEBUGPHRCONFIGURE *
-				   psRGXFWDebugPHRConfigureOUT,
+				   void *_pv_psRGXFWDebugPHRConfigureIN,
+				   void *_pv_psRGXFWDebugPHRConfigureOUT,
 				   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFWDEBUGPHRCONFIGURE * psRGXFWDebugPHRConfigureIN = (PVRSRV_BRIDGE_IN_RGXFWDEBUGPHRCONFIGURE *)_pv_psRGXFWDebugPHRConfigureIN;
+	PVRSRV_BRIDGE_OUT_RGXFWDEBUGPHRCONFIGURE * psRGXFWDebugPHRConfigureOUT = (PVRSRV_BRIDGE_OUT_RGXFWDEBUGPHRCONFIGURE *)_pv_psRGXFWDebugPHRConfigureOUT;
 
 	psRGXFWDebugPHRConfigureOUT->eError =
 	    PVRSRVRGXFWDebugPHRConfigureKM(psConnection,
@@ -182,10 +195,11 @@ PVRSRVBridgeRGXFWDebugPHRConfigure(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXCurrentTime(IMG_UINT32 ui32DispatchTableEntry,
-			   PVRSRV_BRIDGE_IN_RGXCURRENTTIME * psRGXCurrentTimeIN,
-			   PVRSRV_BRIDGE_OUT_RGXCURRENTTIME *
-			   psRGXCurrentTimeOUT, CONNECTION_DATA * psConnection)
+			   void *_pv_psRGXCurrentTimeIN,
+			   void *_pv_psRGXCurrentTimeOUT, CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCURRENTTIME * psRGXCurrentTimeIN = (PVRSRV_BRIDGE_IN_RGXCURRENTTIME *)_pv_psRGXCurrentTimeIN;
+	PVRSRV_BRIDGE_OUT_RGXCURRENTTIME * psRGXCurrentTimeOUT = (PVRSRV_BRIDGE_OUT_RGXCURRENTTIME *)_pv_psRGXCurrentTimeOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psRGXCurrentTimeIN);
 

@@ -69,12 +69,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeRGXSetBreakpoint(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_RGXSETBREAKPOINT *
-			     psRGXSetBreakpointIN,
-			     PVRSRV_BRIDGE_OUT_RGXSETBREAKPOINT *
-			     psRGXSetBreakpointOUT,
+			     void *_pv_psRGXSetBreakpointIN,
+			     void *_pv_psRGXSetBreakpointOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETBREAKPOINT * psRGXSetBreakpointIN = (PVRSRV_BRIDGE_IN_RGXSETBREAKPOINT *)_pv_psRGXSetBreakpointIN;
+	PVRSRV_BRIDGE_OUT_RGXSETBREAKPOINT * psRGXSetBreakpointOUT = (PVRSRV_BRIDGE_OUT_RGXSETBREAKPOINT *)_pv_psRGXSetBreakpointOUT;
 	IMG_HANDLE hPrivData = psRGXSetBreakpointIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
 
@@ -124,12 +124,12 @@ RGXSetBreakpoint_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXClearBreakpoint(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_RGXCLEARBREAKPOINT *
-			       psRGXClearBreakpointIN,
-			       PVRSRV_BRIDGE_OUT_RGXCLEARBREAKPOINT *
-			       psRGXClearBreakpointOUT,
+			       void *_pv_psRGXClearBreakpointIN,
+			       void *_pv_psRGXClearBreakpointOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCLEARBREAKPOINT * psRGXClearBreakpointIN = (PVRSRV_BRIDGE_IN_RGXCLEARBREAKPOINT *)_pv_psRGXClearBreakpointIN;
+	PVRSRV_BRIDGE_OUT_RGXCLEARBREAKPOINT * psRGXClearBreakpointOUT = (PVRSRV_BRIDGE_OUT_RGXCLEARBREAKPOINT *)_pv_psRGXClearBreakpointOUT;
 	IMG_HANDLE hPrivData = psRGXClearBreakpointIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
 
@@ -175,12 +175,12 @@ RGXClearBreakpoint_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXEnableBreakpoint(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RGXENABLEBREAKPOINT *
-				psRGXEnableBreakpointIN,
-				PVRSRV_BRIDGE_OUT_RGXENABLEBREAKPOINT *
-				psRGXEnableBreakpointOUT,
+				void *_pv_psRGXEnableBreakpointIN,
+				void *_pv_psRGXEnableBreakpointOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXENABLEBREAKPOINT * psRGXEnableBreakpointIN = (PVRSRV_BRIDGE_IN_RGXENABLEBREAKPOINT *)_pv_psRGXEnableBreakpointIN;
+	PVRSRV_BRIDGE_OUT_RGXENABLEBREAKPOINT * psRGXEnableBreakpointOUT = (PVRSRV_BRIDGE_OUT_RGXENABLEBREAKPOINT *)_pv_psRGXEnableBreakpointOUT;
 	IMG_HANDLE hPrivData = psRGXEnableBreakpointIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
 
@@ -227,12 +227,12 @@ RGXEnableBreakpoint_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDisableBreakpoint(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_RGXDISABLEBREAKPOINT *
-				 psRGXDisableBreakpointIN,
-				 PVRSRV_BRIDGE_OUT_RGXDISABLEBREAKPOINT *
-				 psRGXDisableBreakpointOUT,
+				 void *_pv_psRGXDisableBreakpointIN,
+				 void *_pv_psRGXDisableBreakpointOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDISABLEBREAKPOINT * psRGXDisableBreakpointIN = (PVRSRV_BRIDGE_IN_RGXDISABLEBREAKPOINT *)_pv_psRGXDisableBreakpointIN;
+	PVRSRV_BRIDGE_OUT_RGXDISABLEBREAKPOINT * psRGXDisableBreakpointOUT = (PVRSRV_BRIDGE_OUT_RGXDISABLEBREAKPOINT *)_pv_psRGXDisableBreakpointOUT;
 	IMG_HANDLE hPrivData = psRGXDisableBreakpointIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
 
@@ -279,12 +279,16 @@ RGXDisableBreakpoint_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXOverallocateBPRegisters(IMG_UINT32 ui32DispatchTableEntry,
-				       PVRSRV_BRIDGE_IN_RGXOVERALLOCATEBPREGISTERS
-				       * psRGXOverallocateBPRegistersIN,
-				       PVRSRV_BRIDGE_OUT_RGXOVERALLOCATEBPREGISTERS
-				       * psRGXOverallocateBPRegistersOUT,
+				       void *_pv_psRGXOverallocateBPRegistersIN,
+				       void *_pv_psRGXOverallocateBPRegistersOUT,
 				       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXOVERALLOCATEBPREGISTERS
+				       * psRGXOverallocateBPRegistersIN = (PVRSRV_BRIDGE_IN_RGXOVERALLOCATEBPREGISTERS
+				       *)_pv_psRGXOverallocateBPRegistersIN;
+	PVRSRV_BRIDGE_OUT_RGXOVERALLOCATEBPREGISTERS
+				       * psRGXOverallocateBPRegistersOUT = (PVRSRV_BRIDGE_OUT_RGXOVERALLOCATEBPREGISTERS
+				       *)_pv_psRGXOverallocateBPRegistersOUT;
 
 	psRGXOverallocateBPRegistersOUT->eError =
 	    PVRSRVRGXOverallocateBPRegistersKM(psConnection,

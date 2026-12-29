@@ -54,6 +54,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/dma-buf.h>
+#include <linux/iosys-map.h>
 #include <linux/scatterlist.h>
 
 #include "img_types.h"
@@ -249,7 +250,9 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 
 	if (psPrivData->bPoisonOnFree)
 	{
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 18, 0))
 		void *pvKernAddr;
+#endif
 		int err;
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0))
 		int i;
@@ -265,7 +268,24 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 			goto exit;
 		}
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+		{
+			struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
+
+			err = dma_buf_vmap(psDmaBuf, &map);
+			if (err || iosys_map_is_null(&map))
+			{
+				PVR_DPF((PVR_DBG_ERROR,
+						 "%s: Failed to poison allocation before free",
+						 __func__));
+				PVR_ASSERT(IMG_FALSE);
+				goto exit_end_access;
+			}
+
+			iosys_map_memset(&map, 0, PVRSRV_POISON_ON_FREE_VALUE, psDmaBuf->size);
+			dma_buf_vunmap(psDmaBuf, &map);
+		}
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
 		pvKernAddr = dma_buf_vmap(psDmaBuf);
 		if (!pvKernAddr)
 		{
@@ -405,6 +425,29 @@ PMRAcquireKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 		goto fail;
 	}
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+	{
+		struct iosys_map *psMap = OSAllocZMem(sizeof(*psMap));
+
+		if (!psMap)
+		{
+			eError = PVRSRV_ERROR_OUT_OF_MEMORY;
+			goto fail_kmap;
+		}
+
+		err = dma_buf_vmap(psDmaBuf, psMap);
+		if (err || iosys_map_is_null(psMap))
+		{
+			OSFreeMem(psMap);
+			eError = PVRSRV_ERROR_PMR_NO_KERNEL_MAPPING;
+			goto fail_kmap;
+		}
+
+		pvKernAddr = psMap->is_iomem ? (void __force *)psMap->vaddr_iomem : psMap->vaddr;
+		*ppvKernelAddressOut = pvKernAddr + uiOffset;
+		*phHandleOut = psMap;
+	}
+#else
 	pvKernAddr = dma_buf_vmap(psDmaBuf);
 	if (IS_ERR_OR_NULL(pvKernAddr))
 	{
@@ -414,6 +457,7 @@ PMRAcquireKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 
 	*ppvKernelAddressOut = pvKernAddr + uiOffset;
 	*phHandleOut = pvKernAddr;
+#endif
 
 	return PVRSRV_OK;
 
@@ -432,10 +476,22 @@ static void PMRReleaseKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 {
 	PMR_DMA_BUF_DATA *psPrivData = pvPriv;
 	struct dma_buf *psDmaBuf = psPrivData->psAttachment->dmabuf;
-	void *pvKernAddr = hHandle;
 	int err;
 
-	dma_buf_vunmap(psDmaBuf, pvKernAddr);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+	{
+		struct iosys_map *psMap = hHandle;
+
+		dma_buf_vunmap(psDmaBuf, psMap);
+		OSFreeMem(psMap);
+	}
+#else
+	{
+		void *pvKernAddr = hHandle;
+
+		dma_buf_vunmap(psDmaBuf, pvKernAddr);
+	}
+#endif
 
 	do {
 		err = dma_buf_end_cpu_access(psDmaBuf, DMA_BIDIRECTIONAL);
@@ -557,7 +613,9 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 
 	if (bZeroOnAlloc || bPoisonOnAlloc)
 	{
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 18, 0))
 		void *pvKernAddr;
+#endif
 		int err;
 #if (LINUX_VERSION_CODE <KERNEL_VERSION(5, 6, 0))
 		int i;
@@ -570,7 +628,33 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			goto errFreePhysAddr;
 		}
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0))
+		{
+			struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
+
+			err = dma_buf_vmap(psDmaBuf, &map);
+			if (err || iosys_map_is_null(&map))
+			{
+				PVR_DPF((PVR_DBG_ERROR,
+						 "%s: Failed to map buffer for %s)",
+						 __func__, bZeroOnAlloc ? "zeroing" : "poisoning"));
+				eError = PVRSRV_ERROR_PMR_NO_KERNEL_MAPPING;
+
+				do {
+					err = dma_buf_end_cpu_access(psDmaBuf, DMA_TO_DEVICE);
+				} while (err == -EAGAIN || err == -EINTR);
+
+				goto errFreePhysAddr;
+			}
+
+			if (bZeroOnAlloc)
+				iosys_map_memset(&map, 0, 0, psDmaBuf->size);
+			else
+				iosys_map_memset(&map, 0, PVRSRV_POISON_ON_ALLOC_VALUE, psDmaBuf->size);
+
+			dma_buf_vunmap(psDmaBuf, &map);
+		}
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
 		pvKernAddr = dma_buf_vmap(psDmaBuf);
 		if (!pvKernAddr)
 		{

@@ -69,12 +69,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeRGXSetRegConfigType(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RGXSETREGCONFIGTYPE *
-				psRGXSetRegConfigTypeIN,
-				PVRSRV_BRIDGE_OUT_RGXSETREGCONFIGTYPE *
-				psRGXSetRegConfigTypeOUT,
+				void *_pv_psRGXSetRegConfigTypeIN,
+				void *_pv_psRGXSetRegConfigTypeOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETREGCONFIGTYPE * psRGXSetRegConfigTypeIN = (PVRSRV_BRIDGE_IN_RGXSETREGCONFIGTYPE *)_pv_psRGXSetRegConfigTypeIN;
+	PVRSRV_BRIDGE_OUT_RGXSETREGCONFIGTYPE * psRGXSetRegConfigTypeOUT = (PVRSRV_BRIDGE_OUT_RGXSETREGCONFIGTYPE *)_pv_psRGXSetRegConfigTypeOUT;
 
 	psRGXSetRegConfigTypeOUT->eError =
 	    PVRSRVRGXSetRegConfigTypeKM(psConnection,
@@ -87,12 +87,12 @@ PVRSRVBridgeRGXSetRegConfigType(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXAddRegconfig(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_RGXADDREGCONFIG *
-			    psRGXAddRegconfigIN,
-			    PVRSRV_BRIDGE_OUT_RGXADDREGCONFIG *
-			    psRGXAddRegconfigOUT,
+			    void *_pv_psRGXAddRegconfigIN,
+			    void *_pv_psRGXAddRegconfigOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXADDREGCONFIG * psRGXAddRegconfigIN = (PVRSRV_BRIDGE_IN_RGXADDREGCONFIG *)_pv_psRGXAddRegconfigIN;
+	PVRSRV_BRIDGE_OUT_RGXADDREGCONFIG * psRGXAddRegconfigOUT = (PVRSRV_BRIDGE_OUT_RGXADDREGCONFIG *)_pv_psRGXAddRegconfigOUT;
 
 	psRGXAddRegconfigOUT->eError =
 	    PVRSRVRGXAddRegConfigKM(psConnection, OSGetDevNode(psConnection),
@@ -105,12 +105,12 @@ PVRSRVBridgeRGXAddRegconfig(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXClearRegConfig(IMG_UINT32 ui32DispatchTableEntry,
-			      PVRSRV_BRIDGE_IN_RGXCLEARREGCONFIG *
-			      psRGXClearRegConfigIN,
-			      PVRSRV_BRIDGE_OUT_RGXCLEARREGCONFIG *
-			      psRGXClearRegConfigOUT,
+			      void *_pv_psRGXClearRegConfigIN,
+			      void *_pv_psRGXClearRegConfigOUT,
 			      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCLEARREGCONFIG * psRGXClearRegConfigIN = (PVRSRV_BRIDGE_IN_RGXCLEARREGCONFIG *)_pv_psRGXClearRegConfigIN;
+	PVRSRV_BRIDGE_OUT_RGXCLEARREGCONFIG * psRGXClearRegConfigOUT = (PVRSRV_BRIDGE_OUT_RGXCLEARREGCONFIG *)_pv_psRGXClearRegConfigOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psRGXClearRegConfigIN);
 
@@ -122,12 +122,12 @@ PVRSRVBridgeRGXClearRegConfig(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXEnableRegConfig(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_RGXENABLEREGCONFIG *
-			       psRGXEnableRegConfigIN,
-			       PVRSRV_BRIDGE_OUT_RGXENABLEREGCONFIG *
-			       psRGXEnableRegConfigOUT,
+			       void *_pv_psRGXEnableRegConfigIN,
+			       void *_pv_psRGXEnableRegConfigOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXENABLEREGCONFIG * psRGXEnableRegConfigIN = (PVRSRV_BRIDGE_IN_RGXENABLEREGCONFIG *)_pv_psRGXEnableRegConfigIN;
+	PVRSRV_BRIDGE_OUT_RGXENABLEREGCONFIG * psRGXEnableRegConfigOUT = (PVRSRV_BRIDGE_OUT_RGXENABLEREGCONFIG *)_pv_psRGXEnableRegConfigOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psRGXEnableRegConfigIN);
 
@@ -140,12 +140,12 @@ PVRSRVBridgeRGXEnableRegConfig(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXDisableRegConfig(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RGXDISABLEREGCONFIG *
-				psRGXDisableRegConfigIN,
-				PVRSRV_BRIDGE_OUT_RGXDISABLEREGCONFIG *
-				psRGXDisableRegConfigOUT,
+				void *_pv_psRGXDisableRegConfigIN,
+				void *_pv_psRGXDisableRegConfigOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDISABLEREGCONFIG * psRGXDisableRegConfigIN = (PVRSRV_BRIDGE_IN_RGXDISABLEREGCONFIG *)_pv_psRGXDisableRegConfigIN;
+	PVRSRV_BRIDGE_OUT_RGXDISABLEREGCONFIG * psRGXDisableRegConfigOUT = (PVRSRV_BRIDGE_OUT_RGXDISABLEREGCONFIG *)_pv_psRGXDisableRegConfigOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psRGXDisableRegConfigIN);
 

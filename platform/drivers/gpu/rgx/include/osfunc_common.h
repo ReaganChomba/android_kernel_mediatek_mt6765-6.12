@@ -212,8 +212,26 @@ size_t StringLCopy(IMG_CHAR *pszDest, const IMG_CHAR *pszSrc, size_t uDataSize);
 @Input          c     the maximum number of bytes to be copied
 @Return         Size of the source string
  */ /**************************************************************************/
-#if defined(__QNXNTO__) || (defined(LINUX) && defined(__KERNEL__) && !defined(DEBUG))
+#if defined(LINUX) && defined(__KERNEL__)
+#include <linux/string.h>
+static inline size_t pvr_strlcpy(char *dst, const char *src, size_t size)
+{
+	size_t ret = strlen(src);
+
+	if (size) {
+		size_t len = (ret >= size) ? size - 1 : ret;
+
+		memcpy(dst, src, len);
+		dst[len] = '\0';
+	}
+	return ret;
+}
+#endif
+
+#if defined(__QNXNTO__)
 #define OSStringLCopy(a,b,c) strlcpy((a), (b), (c))
+#elif defined(LINUX) && defined(__KERNEL__) && !defined(DEBUG)
+#define OSStringLCopy(a,b,c) pvr_strlcpy((a), (b), (c))
 #else /* defined(__QNXNTO__) ... */
 #define OSStringLCopy(a,b,c) StringLCopy((a), (b), (c))
 #endif /* defined(__QNXNTO__) ... */

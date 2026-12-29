@@ -569,6 +569,8 @@ static struct shrinker g_sShrinker =
 	.shrink = _ShrinkPagePool,
 	.seeks = DEFAULT_SEEKS
 };
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0))
+static struct shrinker *g_psShrinker;
 #else
 static struct shrinker g_sShrinker =
 {
@@ -587,7 +589,18 @@ void LinuxInitPhysmem(void)
 	if (g_psLinuxPagePoolCache)
 	{
 		/* Only create the shrinker if we created the cache OK */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0))
+		g_psShrinker = shrinker_alloc(0, "pvr-page-pool");
+		if (g_psShrinker)
+		{
+			g_psShrinker->count_objects = _CountObjectsInPagePool;
+			g_psShrinker->scan_objects = _ScanObjectsInPagePool;
+			g_psShrinker->seeks = DEFAULT_SEEKS;
+			shrinker_register(g_psShrinker);
+		}
+#else
 		register_shrinker(&g_sShrinker);
+#endif
 	}
 
 	OSAtomicWrite(&g_iPoolCleanTasks, 0);
@@ -617,7 +630,15 @@ void LinuxDeinitPhysmem(void)
 	/* Free the page cache */
 	kmem_cache_destroy(g_psLinuxPagePoolCache);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0))
+	if (g_psShrinker)
+	{
+		shrinker_free(g_psShrinker);
+		g_psShrinker = NULL;
+	}
+#else
 	unregister_shrinker(&g_sShrinker);
+#endif
 	_PagePoolUnlock();
 
 	kmem_cache_destroy(g_psLinuxPageArray);
@@ -948,7 +969,8 @@ _ZeroPageArray(IMG_UINT32 uiNumToClean,
 		                        uiMaxPagesToMap :
 		                        uiNumToClean;
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 		pvAddr = vmap(ppsCleanArray, uiToClean, VM_WRITE, pgprot);
 #else
 		pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1, pgprot);
@@ -973,7 +995,8 @@ _ZeroPageArray(IMG_UINT32 uiNumToClean,
 
 		OSDeviceMemSet(pvAddr, 0, PAGE_SIZE * uiToClean);
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 		vunmap(pvAddr);
 #else
 		vm_unmap_ram(pvAddr, uiToClean);
@@ -1503,7 +1526,11 @@ _ApplyCacheMaintenance(PVRSRV_DEVICE_NODE *psDevNode,
 			IMG_CPU_PHYADDR sUnused =
 				{ IMG_CAST_TO_CPUPHYADDR_UINT(0xCAFEF00DDEADBEEFULL) };
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+			pvAddr = vmap(ppsCleanArray, uiToClean, VM_WRITE, pgprot);
+#else
 			pvAddr = vm_map_ram(ppsCleanArray, uiToClean, -1, pgprot);
+#endif
 			if (!pvAddr)
 			{
 				PVR_DPF((PVR_DBG_ERROR,
@@ -1518,7 +1545,11 @@ _ApplyCacheMaintenance(PVRSRV_DEVICE_NODE *psDevNode,
 						sUnused,
 						PVRSRV_CACHE_OP_FLUSH);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+			vunmap(pvAddr);
+#else
 			vm_unmap_ram(pvAddr, uiToClean);
+#endif
 
 			ppsCleanArray = &(ppsCleanArray[uiToClean]);
 			uiNumToClean -= uiToClean;
@@ -3177,7 +3208,8 @@ PMRAcquireKernelMappingDataOSMem(PMR_IMPL_PRIVDATA pvPriv,
 		goto e1;
 	}
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 	pvAddress = vmap(pagearray, ui32PageCount, VM_READ | VM_WRITE, prot);
 #else
 	pvAddress = vm_map_ram(pagearray, ui32PageCount, -1, prot);
@@ -3221,7 +3253,8 @@ static void PMRReleaseKernelMappingDataOSMem(PMR_IMPL_PRIVDATA pvPriv,
 	PMR_OSPAGEARRAY_KERNMAP_DATA *psData = hHandle;
 	PVR_UNREFERENCED_PARAMETER(pvPriv);
 
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 	vunmap(psData->pvBase);
 #else
 	vm_unmap_ram(psData->pvBase, psData->ui32PageCount);

@@ -246,7 +246,7 @@ static void pvr_drm_release(struct drm_device *ddev, struct drm_file *dfile)
  * The DRM global lock is taken for ioctls unless the DRM_UNLOCKED flag is set.
  */
 static struct drm_ioctl_desc pvr_drm_ioctls[] = {
-	DRM_IOCTL_DEF_DRV(PVR_SRVKM_CMD, PVRSRV_BridgeDispatchKM, DRM_RENDER_ALLOW | DRM_UNLOCKED)
+	DRM_IOCTL_DEF_DRV(PVR_SRVKM_CMD, PVRSRV_BridgeDispatchKM, DRM_RENDER_ALLOW)
 };
 
 #if defined(CONFIG_COMPAT)
@@ -276,12 +276,12 @@ static const struct file_operations pvr_drm_fops = {
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0))
 	.fasync			= drm_fasync,
 #endif
+	.fop_flags		= FOP_UNSIGNED_OFFSET,
 };
 
 const struct drm_driver pvr_drm_generic_driver = {
 	.driver_features	= DRIVER_MODESET | DRIVER_RENDER,
 
-	.dev_priv_size		= 0,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0))
 	.load			= NULL,
 	.unload			= NULL,
@@ -298,7 +298,6 @@ const struct drm_driver pvr_drm_generic_driver = {
 
 	.name			= PVR_DRM_DRIVER_NAME,
 	.desc			= PVR_DRM_DRIVER_DESC,
-	.date			= PVR_DRM_DRIVER_DATE,
 	.major			= PVRVERSION_MAJ,
 	.minor			= PVRVERSION_MIN,
 	.patchlevel		= PVRVERSION_BUILD,

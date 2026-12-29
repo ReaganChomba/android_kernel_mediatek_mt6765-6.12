@@ -44,7 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #if defined(LINUX)
 #include <linux/stddef.h>
 #else
-#include <stddef.h>
+#include <linux/stddef.h>
 #endif
 
 #include "img_defs.h"
@@ -3854,12 +3854,10 @@ PVRSRV_ERROR RGXSendCommandWithPowLockAndGetKCCBSlot(PVRSRV_RGXDEV_INFO	*psDevIn
 		PVR_DPF((PVR_DBG_ERROR, "%s: failed to schedule command (%s)",
 				__func__,
 				PVRSRVGetErrorString(eError)));
-#if defined(DEBUG)
 		/* PVRSRVDebugRequest must be called without powerlock */
 		PVRSRVPowerUnlock(psDeviceNode);
 		PVRSRVDebugRequest(psDeviceNode, DEBUG_REQUEST_VERBOSITY_MAX, NULL, NULL);
 		goto _PVRSRVPowerLock_Exit;
-#endif
 	}
 
 _PVRSRVSetDevicePowerStateKM_Exit:
@@ -4604,16 +4602,19 @@ PVRSRV_ERROR RGXScheduleCleanupCommand(PVRSRV_RGXDEV_INFO	*psDevInfo,
 											  0,
 											  ui32PDumpFlags,
 											  &ui32kCCBCommandSlot);
-	if (eError != PVRSRV_OK) {
-		/* If we hit a temporary KCCB exhaustion,
-		 * return a RETRY to caller
-		 */
-		if (eError == PVRSRV_ERROR_KERNEL_CCB_FULL) {
+	if (eError != PVRSRV_OK)
+	{
+		/* If we hit a temporary KCCB exhaustion, return a RETRY to caller */
+		if (eError == PVRSRV_ERROR_KERNEL_CCB_FULL)
+		{
 			eError = PVRSRV_ERROR_RETRY;
-		} else {
+		}
+		else
+		{
 			PVR_DPF((PVR_DBG_ERROR,
-					"In %s() failed to schedule cleanup command %d for %d",
-					__func__, eCleanupType, eDM)); }
+			        "In %s() failed to schedule cleanup command %d for %d",
+			        __func__, eCleanupType, eDM));
+		}
 
 		goto fail_command;
 	}
@@ -4633,10 +4634,8 @@ PVRSRV_ERROR RGXScheduleCleanupCommand(PVRSRV_RGXDEV_INFO	*psDevInfo,
 		         __func__));
 
 		eError = PVRSRV_ERROR_RETRY;
-#if defined(DEBUG)
 		PVRSRVDebugRequest(psDevInfo->psDeviceNode,
 				DEBUG_REQUEST_VERBOSITY_MAX, NULL, NULL);
-#endif
 		goto fail_poll;
 	}
 	else if (eError != PVRSRV_OK)

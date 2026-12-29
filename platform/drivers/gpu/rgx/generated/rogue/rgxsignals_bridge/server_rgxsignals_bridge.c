@@ -69,12 +69,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeRGXNotifySignalUpdate(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_RGXNOTIFYSIGNALUPDATE *
-				  psRGXNotifySignalUpdateIN,
-				  PVRSRV_BRIDGE_OUT_RGXNOTIFYSIGNALUPDATE *
-				  psRGXNotifySignalUpdateOUT,
+				  void *_pv_psRGXNotifySignalUpdateIN,
+				  void *_pv_psRGXNotifySignalUpdateOUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXNOTIFYSIGNALUPDATE * psRGXNotifySignalUpdateIN = (PVRSRV_BRIDGE_IN_RGXNOTIFYSIGNALUPDATE *)_pv_psRGXNotifySignalUpdateIN;
+	PVRSRV_BRIDGE_OUT_RGXNOTIFYSIGNALUPDATE * psRGXNotifySignalUpdateOUT = (PVRSRV_BRIDGE_OUT_RGXNOTIFYSIGNALUPDATE *)_pv_psRGXNotifySignalUpdateOUT;
 	IMG_HANDLE hPrivData = psRGXNotifySignalUpdateIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
 

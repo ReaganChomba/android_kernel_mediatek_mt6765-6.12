@@ -257,10 +257,7 @@ PVRSRV_ERROR OSPlatformBridgeInit(void)
 			.pfnStop = BridgeStatsDIStop,
 			.pfnNext = BridgeStatsDINext,
 			.pfnShow = BridgeStatsDIShow,
-			.pfnWrite = BridgeStatsWrite,
-
-			//Expects '0' + Null terminator
-			.ui32WriteLenMax = ((1U)+1U)
+			.pfnWrite = BridgeStatsWrite
 		};
 
 		eError = DICreateEntry("bridge_stats", NULL, &sIter,

@@ -68,12 +68,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_OSEventObjectClose(void *pvData)
+{
+	return OSEventObjectClose(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVReleaseGlobalEventObjectKM(void *pvData)
+{
+	return PVRSRVReleaseGlobalEventObjectKM(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVReleaseInfoPageKM(void *pvData)
+{
+	return PVRSRVReleaseInfoPageKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeConnect(IMG_UINT32 ui32DispatchTableEntry,
-		    PVRSRV_BRIDGE_IN_CONNECT * psConnectIN,
-		    PVRSRV_BRIDGE_OUT_CONNECT * psConnectOUT,
+		    void *_pv_psConnectIN,
+		    void *_pv_psConnectOUT,
 		    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_CONNECT * psConnectIN = (PVRSRV_BRIDGE_IN_CONNECT *)_pv_psConnectIN;
+	PVRSRV_BRIDGE_OUT_CONNECT * psConnectOUT = (PVRSRV_BRIDGE_OUT_CONNECT *)_pv_psConnectOUT;
 
 	psConnectOUT->eError =
 	    PVRSRVConnectKM(psConnection, OSGetDevNode(psConnection),
@@ -90,10 +107,12 @@ PVRSRVBridgeConnect(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeDisconnect(IMG_UINT32 ui32DispatchTableEntry,
-		       PVRSRV_BRIDGE_IN_DISCONNECT * psDisconnectIN,
-		       PVRSRV_BRIDGE_OUT_DISCONNECT * psDisconnectOUT,
+		       void *_pv_psDisconnectIN,
+		       void *_pv_psDisconnectOUT,
 		       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DISCONNECT * psDisconnectIN = (PVRSRV_BRIDGE_IN_DISCONNECT *)_pv_psDisconnectIN;
+	PVRSRV_BRIDGE_OUT_DISCONNECT * psDisconnectOUT = (PVRSRV_BRIDGE_OUT_DISCONNECT *)_pv_psDisconnectOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psConnection);
 	PVR_UNREFERENCED_PARAMETER(psDisconnectIN);
@@ -105,12 +124,14 @@ PVRSRVBridgeDisconnect(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeAcquireGlobalEventObject(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_ACQUIREGLOBALEVENTOBJECT *
-				     psAcquireGlobalEventObjectIN,
-				     PVRSRV_BRIDGE_OUT_ACQUIREGLOBALEVENTOBJECT
-				     * psAcquireGlobalEventObjectOUT,
+				     void *_pv_psAcquireGlobalEventObjectIN,
+				     void *_pv_psAcquireGlobalEventObjectOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_ACQUIREGLOBALEVENTOBJECT * psAcquireGlobalEventObjectIN = (PVRSRV_BRIDGE_IN_ACQUIREGLOBALEVENTOBJECT *)_pv_psAcquireGlobalEventObjectIN;
+	PVRSRV_BRIDGE_OUT_ACQUIREGLOBALEVENTOBJECT
+				     * psAcquireGlobalEventObjectOUT = (PVRSRV_BRIDGE_OUT_ACQUIREGLOBALEVENTOBJECT
+				     *)_pv_psAcquireGlobalEventObjectOUT;
 	IMG_HANDLE hGlobalEventObjectInt = NULL;
 
 	PVR_UNREFERENCED_PARAMETER(psAcquireGlobalEventObjectIN);
@@ -133,8 +154,7 @@ PVRSRVBridgeAcquireGlobalEventObject(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)hGlobalEventObjectInt,
 				      PVRSRV_HANDLE_TYPE_SHARED_EVENT_OBJECT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVReleaseGlobalEventObjectKM);
+				      _pvr_cfi_release_PVRSRVReleaseGlobalEventObjectKM);
 	if (unlikely(psAcquireGlobalEventObjectOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -159,12 +179,14 @@ AcquireGlobalEventObject_exit:
 
 static IMG_INT
 PVRSRVBridgeReleaseGlobalEventObject(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_RELEASEGLOBALEVENTOBJECT *
-				     psReleaseGlobalEventObjectIN,
-				     PVRSRV_BRIDGE_OUT_RELEASEGLOBALEVENTOBJECT
-				     * psReleaseGlobalEventObjectOUT,
+				     void *_pv_psReleaseGlobalEventObjectIN,
+				     void *_pv_psReleaseGlobalEventObjectOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RELEASEGLOBALEVENTOBJECT * psReleaseGlobalEventObjectIN = (PVRSRV_BRIDGE_IN_RELEASEGLOBALEVENTOBJECT *)_pv_psReleaseGlobalEventObjectIN;
+	PVRSRV_BRIDGE_OUT_RELEASEGLOBALEVENTOBJECT
+				     * psReleaseGlobalEventObjectOUT = (PVRSRV_BRIDGE_OUT_RELEASEGLOBALEVENTOBJECT
+				     *)_pv_psReleaseGlobalEventObjectOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -198,12 +220,12 @@ ReleaseGlobalEventObject_exit:
 
 static IMG_INT
 PVRSRVBridgeEventObjectOpen(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_EVENTOBJECTOPEN *
-			    psEventObjectOpenIN,
-			    PVRSRV_BRIDGE_OUT_EVENTOBJECTOPEN *
-			    psEventObjectOpenOUT,
+			    void *_pv_psEventObjectOpenIN,
+			    void *_pv_psEventObjectOpenOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_EVENTOBJECTOPEN * psEventObjectOpenIN = (PVRSRV_BRIDGE_IN_EVENTOBJECTOPEN *)_pv_psEventObjectOpenIN;
+	PVRSRV_BRIDGE_OUT_EVENTOBJECTOPEN * psEventObjectOpenOUT = (PVRSRV_BRIDGE_OUT_EVENTOBJECTOPEN *)_pv_psEventObjectOpenOUT;
 	IMG_HANDLE hEventObject = psEventObjectOpenIN->hEventObject;
 	IMG_HANDLE hEventObjectInt = NULL;
 	IMG_HANDLE hOSEventInt = NULL;
@@ -243,8 +265,7 @@ PVRSRVBridgeEventObjectOpen(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)hOSEventInt,
 				      PVRSRV_HANDLE_TYPE_EVENT_OBJECT_CONNECT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      OSEventObjectClose);
+				      _pvr_cfi_release_OSEventObjectClose);
 	if (unlikely(psEventObjectOpenOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -282,12 +303,12 @@ EventObjectOpen_exit:
 
 static IMG_INT
 PVRSRVBridgeEventObjectWait(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_EVENTOBJECTWAIT *
-			    psEventObjectWaitIN,
-			    PVRSRV_BRIDGE_OUT_EVENTOBJECTWAIT *
-			    psEventObjectWaitOUT,
+			    void *_pv_psEventObjectWaitIN,
+			    void *_pv_psEventObjectWaitOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_EVENTOBJECTWAIT * psEventObjectWaitIN = (PVRSRV_BRIDGE_IN_EVENTOBJECTWAIT *)_pv_psEventObjectWaitIN;
+	PVRSRV_BRIDGE_OUT_EVENTOBJECTWAIT * psEventObjectWaitOUT = (PVRSRV_BRIDGE_OUT_EVENTOBJECTWAIT *)_pv_psEventObjectWaitOUT;
 	IMG_HANDLE hOSEventKM = psEventObjectWaitIN->hOSEventKM;
 	IMG_HANDLE hOSEventKMInt = NULL;
 
@@ -331,12 +352,12 @@ EventObjectWait_exit:
 
 static IMG_INT
 PVRSRVBridgeEventObjectClose(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_EVENTOBJECTCLOSE *
-			     psEventObjectCloseIN,
-			     PVRSRV_BRIDGE_OUT_EVENTOBJECTCLOSE *
-			     psEventObjectCloseOUT,
+			     void *_pv_psEventObjectCloseIN,
+			     void *_pv_psEventObjectCloseOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_EVENTOBJECTCLOSE * psEventObjectCloseIN = (PVRSRV_BRIDGE_IN_EVENTOBJECTCLOSE *)_pv_psEventObjectCloseIN;
+	PVRSRV_BRIDGE_OUT_EVENTOBJECTCLOSE * psEventObjectCloseOUT = (PVRSRV_BRIDGE_OUT_EVENTOBJECTCLOSE *)_pv_psEventObjectCloseOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -368,10 +389,12 @@ EventObjectClose_exit:
 
 static IMG_INT
 PVRSRVBridgeDumpDebugInfo(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_DUMPDEBUGINFO * psDumpDebugInfoIN,
-			  PVRSRV_BRIDGE_OUT_DUMPDEBUGINFO * psDumpDebugInfoOUT,
+			  void *_pv_psDumpDebugInfoIN,
+			  void *_pv_psDumpDebugInfoOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DUMPDEBUGINFO * psDumpDebugInfoIN = (PVRSRV_BRIDGE_IN_DUMPDEBUGINFO *)_pv_psDumpDebugInfoIN;
+	PVRSRV_BRIDGE_OUT_DUMPDEBUGINFO * psDumpDebugInfoOUT = (PVRSRV_BRIDGE_OUT_DUMPDEBUGINFO *)_pv_psDumpDebugInfoOUT;
 
 	psDumpDebugInfoOUT->eError =
 	    PVRSRVDumpDebugInfoKM(psConnection, OSGetDevNode(psConnection),
@@ -382,12 +405,12 @@ PVRSRVBridgeDumpDebugInfo(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeGetDevClockSpeed(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_GETDEVCLOCKSPEED *
-			     psGetDevClockSpeedIN,
-			     PVRSRV_BRIDGE_OUT_GETDEVCLOCKSPEED *
-			     psGetDevClockSpeedOUT,
+			     void *_pv_psGetDevClockSpeedIN,
+			     void *_pv_psGetDevClockSpeedOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_GETDEVCLOCKSPEED * psGetDevClockSpeedIN = (PVRSRV_BRIDGE_IN_GETDEVCLOCKSPEED *)_pv_psGetDevClockSpeedIN;
+	PVRSRV_BRIDGE_OUT_GETDEVCLOCKSPEED * psGetDevClockSpeedOUT = (PVRSRV_BRIDGE_OUT_GETDEVCLOCKSPEED *)_pv_psGetDevClockSpeedOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psGetDevClockSpeedIN);
 
@@ -400,10 +423,12 @@ PVRSRVBridgeGetDevClockSpeed(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeHWOpTimeout(IMG_UINT32 ui32DispatchTableEntry,
-			PVRSRV_BRIDGE_IN_HWOPTIMEOUT * psHWOpTimeoutIN,
-			PVRSRV_BRIDGE_OUT_HWOPTIMEOUT * psHWOpTimeoutOUT,
+			void *_pv_psHWOpTimeoutIN,
+			void *_pv_psHWOpTimeoutOUT,
 			CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_HWOPTIMEOUT * psHWOpTimeoutIN = (PVRSRV_BRIDGE_IN_HWOPTIMEOUT *)_pv_psHWOpTimeoutIN;
+	PVRSRV_BRIDGE_OUT_HWOPTIMEOUT * psHWOpTimeoutOUT = (PVRSRV_BRIDGE_OUT_HWOPTIMEOUT *)_pv_psHWOpTimeoutOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psHWOpTimeoutIN);
 
@@ -415,10 +440,11 @@ PVRSRVBridgeHWOpTimeout(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeAlignmentCheck(IMG_UINT32 ui32DispatchTableEntry,
-			   PVRSRV_BRIDGE_IN_ALIGNMENTCHECK * psAlignmentCheckIN,
-			   PVRSRV_BRIDGE_OUT_ALIGNMENTCHECK *
-			   psAlignmentCheckOUT, CONNECTION_DATA * psConnection)
+			   void *_pv_psAlignmentCheckIN,
+			   void *_pv_psAlignmentCheckOUT, CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_ALIGNMENTCHECK * psAlignmentCheckIN = (PVRSRV_BRIDGE_IN_ALIGNMENTCHECK *)_pv_psAlignmentCheckIN;
+	PVRSRV_BRIDGE_OUT_ALIGNMENTCHECK * psAlignmentCheckOUT = (PVRSRV_BRIDGE_OUT_ALIGNMENTCHECK *)_pv_psAlignmentCheckOUT;
 	IMG_UINT32 *ui32AlignChecksInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -521,12 +547,12 @@ AlignmentCheck_exit:
 
 static IMG_INT
 PVRSRVBridgeGetDeviceStatus(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_GETDEVICESTATUS *
-			    psGetDeviceStatusIN,
-			    PVRSRV_BRIDGE_OUT_GETDEVICESTATUS *
-			    psGetDeviceStatusOUT,
+			    void *_pv_psGetDeviceStatusIN,
+			    void *_pv_psGetDeviceStatusOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_GETDEVICESTATUS * psGetDeviceStatusIN = (PVRSRV_BRIDGE_IN_GETDEVICESTATUS *)_pv_psGetDeviceStatusIN;
+	PVRSRV_BRIDGE_OUT_GETDEVICESTATUS * psGetDeviceStatusOUT = (PVRSRV_BRIDGE_OUT_GETDEVICESTATUS *)_pv_psGetDeviceStatusOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psGetDeviceStatusIN);
 
@@ -539,12 +565,12 @@ PVRSRVBridgeGetDeviceStatus(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeGetMultiCoreInfo(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_GETMULTICOREINFO *
-			     psGetMultiCoreInfoIN,
-			     PVRSRV_BRIDGE_OUT_GETMULTICOREINFO *
-			     psGetMultiCoreInfoOUT,
+			     void *_pv_psGetMultiCoreInfoIN,
+			     void *_pv_psGetMultiCoreInfoOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_GETMULTICOREINFO * psGetMultiCoreInfoIN = (PVRSRV_BRIDGE_IN_GETMULTICOREINFO *)_pv_psGetMultiCoreInfoIN;
+	PVRSRV_BRIDGE_OUT_GETMULTICOREINFO * psGetMultiCoreInfoOUT = (PVRSRV_BRIDGE_OUT_GETMULTICOREINFO *)_pv_psGetMultiCoreInfoOUT;
 	IMG_UINT64 *pui64CapsInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -649,12 +675,12 @@ GetMultiCoreInfo_exit:
 
 static IMG_INT
 PVRSRVBridgeEventObjectWaitTimeout(IMG_UINT32 ui32DispatchTableEntry,
-				   PVRSRV_BRIDGE_IN_EVENTOBJECTWAITTIMEOUT *
-				   psEventObjectWaitTimeoutIN,
-				   PVRSRV_BRIDGE_OUT_EVENTOBJECTWAITTIMEOUT *
-				   psEventObjectWaitTimeoutOUT,
+				   void *_pv_psEventObjectWaitTimeoutIN,
+				   void *_pv_psEventObjectWaitTimeoutOUT,
 				   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_EVENTOBJECTWAITTIMEOUT * psEventObjectWaitTimeoutIN = (PVRSRV_BRIDGE_IN_EVENTOBJECTWAITTIMEOUT *)_pv_psEventObjectWaitTimeoutIN;
+	PVRSRV_BRIDGE_OUT_EVENTOBJECTWAITTIMEOUT * psEventObjectWaitTimeoutOUT = (PVRSRV_BRIDGE_OUT_EVENTOBJECTWAITTIMEOUT *)_pv_psEventObjectWaitTimeoutOUT;
 	IMG_HANDLE hOSEventKM = psEventObjectWaitTimeoutIN->hOSEventKM;
 	IMG_HANDLE hOSEventKMInt = NULL;
 
@@ -701,12 +727,12 @@ EventObjectWaitTimeout_exit:
 
 static IMG_INT
 PVRSRVBridgeFindProcessMemStats(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_FINDPROCESSMEMSTATS *
-				psFindProcessMemStatsIN,
-				PVRSRV_BRIDGE_OUT_FINDPROCESSMEMSTATS *
-				psFindProcessMemStatsOUT,
+				void *_pv_psFindProcessMemStatsIN,
+				void *_pv_psFindProcessMemStatsOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_FINDPROCESSMEMSTATS * psFindProcessMemStatsIN = (PVRSRV_BRIDGE_IN_FINDPROCESSMEMSTATS *)_pv_psFindProcessMemStatsIN;
+	PVRSRV_BRIDGE_OUT_FINDPROCESSMEMSTATS * psFindProcessMemStatsOUT = (PVRSRV_BRIDGE_OUT_FINDPROCESSMEMSTATS *)_pv_psFindProcessMemStatsOUT;
 	IMG_UINT32 *pui32MemStatsArrayInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -817,12 +843,12 @@ FindProcessMemStats_exit:
 
 static IMG_INT
 PVRSRVBridgeAcquireInfoPage(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_ACQUIREINFOPAGE *
-			    psAcquireInfoPageIN,
-			    PVRSRV_BRIDGE_OUT_ACQUIREINFOPAGE *
-			    psAcquireInfoPageOUT,
+			    void *_pv_psAcquireInfoPageIN,
+			    void *_pv_psAcquireInfoPageOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_ACQUIREINFOPAGE * psAcquireInfoPageIN = (PVRSRV_BRIDGE_IN_ACQUIREINFOPAGE *)_pv_psAcquireInfoPageIN;
+	PVRSRV_BRIDGE_OUT_ACQUIREINFOPAGE * psAcquireInfoPageOUT = (PVRSRV_BRIDGE_OUT_ACQUIREINFOPAGE *)_pv_psAcquireInfoPageOUT;
 	PMR *psPMRInt = NULL;
 
 	PVR_UNREFERENCED_PARAMETER(psAcquireInfoPageIN);
@@ -843,8 +869,7 @@ PVRSRVBridgeAcquireInfoPage(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psPMRInt,
 				      PVRSRV_HANDLE_TYPE_DEVMEM_MEM_IMPORT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVReleaseInfoPageKM);
+				      _pvr_cfi_release_PVRSRVReleaseInfoPageKM);
 	if (unlikely(psAcquireInfoPageOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psProcessHandleBase->psHandleBase);
@@ -869,12 +894,12 @@ AcquireInfoPage_exit:
 
 static IMG_INT
 PVRSRVBridgeReleaseInfoPage(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_RELEASEINFOPAGE *
-			    psReleaseInfoPageIN,
-			    PVRSRV_BRIDGE_OUT_RELEASEINFOPAGE *
-			    psReleaseInfoPageOUT,
+			    void *_pv_psReleaseInfoPageIN,
+			    void *_pv_psReleaseInfoPageOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RELEASEINFOPAGE * psReleaseInfoPageIN = (PVRSRV_BRIDGE_IN_RELEASEINFOPAGE *)_pv_psReleaseInfoPageIN;
+	PVRSRV_BRIDGE_OUT_RELEASEINFOPAGE * psReleaseInfoPageOUT = (PVRSRV_BRIDGE_OUT_RELEASEINFOPAGE *)_pv_psReleaseInfoPageOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psProcessHandleBase->psHandleBase);

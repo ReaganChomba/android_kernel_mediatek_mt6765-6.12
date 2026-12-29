@@ -44,7 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #if defined(LINUX)
 #include <linux/stddef.h>
 #else
-#include <stddef.h>
+#include <linux/stddef.h>
 #endif
 
 #include "pdump_km.h"
@@ -1116,11 +1116,13 @@ void RGXProcessRequestFreelistsReconstruction(PVRSRV_RGXDEV_INFO *psDevInfo,
 	sTACCBCmd.eCmdType = RGXFWIF_KCCB_CMD_FREELISTS_RECONSTRUCTION_UPDATE;
 	sTACCBCmd.uCmdData.sFreeListsReconstructionData.ui32FreelistsCount = ui32FreelistsCount;
 
+	OSDeviceMemCopy(aui32FinalFreelists, paui32Freelists,
+			ui32FreelistsCount * sizeof(IMG_UINT32));
+
 	for (ui32Loop = 0; ui32Loop < ui32FreelistsCount; ui32Loop++)
 	{
-		sTACCBCmd.uCmdData.sFreeListsReconstructionData.aui32FreelistIDs[ui32Loop] = paui32Freelists[ui32Loop] |
-				RGXFWIF_FREELISTS_RECONSTRUCTION_FAILED_FLAG;
-		aui32FinalFreelists[ui32Loop] = paui32Freelists[ui32Loop];
+		sTACCBCmd.uCmdData.sFreeListsReconstructionData.aui32FreelistIDs[ui32Loop] =
+			aui32FinalFreelists[ui32Loop] | RGXFWIF_FREELISTS_RECONSTRUCTION_FAILED_FLAG;
 	}
 
 	ui32FinalFreelistsCount = ui32FreelistsCount;
@@ -1519,34 +1521,34 @@ AllocError:
 static void RGXDestroyHWRTData_aux(RGX_KM_HW_RT_DATASET *psKMHWRTDataSet)
 {
 	PVRSRV_RGXDEV_INFO *psDevInfo = psKMHWRTDataSet->psDeviceNode->pvDevice;
-	IMG_UINT32 ui32Loop;
+    IMG_UINT32 ui32Loop;
 
-	if (psKMHWRTDataSet->psRTArrayFwMemDesc) {
+	if (psKMHWRTDataSet->psRTArrayFwMemDesc)
+	{
 		RGXUnsetFirmwareAddress(psKMHWRTDataSet->psRTArrayFwMemDesc);
-		DevmemFwUnmapAndFree(psDevInfo,
-		psKMHWRTDataSet->psRTArrayFwMemDesc);
+		DevmemFwUnmapAndFree(psDevInfo, psKMHWRTDataSet->psRTArrayFwMemDesc);
 	}
 
-if (psKMHWRTDataSet->psRendersAccArrayFwMemDesc) {
-	RGXUnsetFirmwareAddress(psKMHWRTDataSet->psRendersAccArrayFwMemDesc);
-DevmemFwUnmapAndFree(psDevInfo, psKMHWRTDataSet->psRendersAccArrayFwMemDesc);
+	if (psKMHWRTDataSet->psRendersAccArrayFwMemDesc)
+	{
+		RGXUnsetFirmwareAddress(psKMHWRTDataSet->psRendersAccArrayFwMemDesc);
+		DevmemFwUnmapAndFree(psDevInfo, psKMHWRTDataSet->psRendersAccArrayFwMemDesc);
 	}
 
 	/* Decrease freelist refcount */
 	OSLockAcquire(psDevInfo->hLockFreeList);
-for (ui32Loop = 0; ui32Loop < RGXFW_MAX_FREELISTS; ui32Loop++) {
-	PVR_ASSERT(psKMHWRTDataSet->apsFreeLists[ui32Loop]->ui32RefCount > 0);
-	psKMHWRTDataSet->apsFreeLists[ui32Loop]->ui32RefCount--;
+	for (ui32Loop = 0; ui32Loop < RGXFW_MAX_FREELISTS; ui32Loop++)
+	{
+		PVR_ASSERT(psKMHWRTDataSet->apsFreeLists[ui32Loop]->ui32RefCount > 0);
+		psKMHWRTDataSet->apsFreeLists[ui32Loop]->ui32RefCount--;
 	}
 #if !defined(SUPPORT_SHADOW_FREELISTS)
 	dllist_remove_node(&psKMHWRTDataSet->sNodeHWRTData);
 #endif
 	OSLockRelease(psDevInfo->hLockFreeList);
 
-/* Freeing the memory has to happen _after_ removing the HWRTData from
- * the freelist ,otherwise we risk traversing the freelist to find a pointer
- * from a freed data structure
- */
+	/* Freeing the memory has to happen _after_ removing the HWRTData from the freelist
+	 * otherwise we risk traversing the freelist to find a pointer from a freed data structure */
 	RGXUnsetFirmwareAddress(psKMHWRTDataSet->psHWRTDataFwMemDesc);
 	DevmemFwUnmapAndFree(psDevInfo, psKMHWRTDataSet->psHWRTDataFwMemDesc);
 
@@ -1759,7 +1761,7 @@ err_HWRTDataCommonCookieAlloc:
 */
 PVRSRV_ERROR RGXDestroyHWRTDataSet(RGX_KM_HW_RT_DATASET *psKMHWRTDataSet)
 {
-	PVRSRV_RGXDEV_INFO *psDevInfo;
+	PVRSRV_RGXDEV_INFO *psDevInfo __maybe_unused;
 	PVRSRV_DEVICE_NODE *psDevNode;
 	PVRSRV_ERROR eError;
 	PRGXFWIF_HWRTDATA psHWRTData;
@@ -1771,8 +1773,8 @@ PVRSRV_ERROR RGXDestroyHWRTDataSet(RGX_KM_HW_RT_DATASET *psKMHWRTDataSet)
 	psDevInfo = psDevNode->pvDevice;
 
 	eError = RGXSetFirmwareAddress(&psHWRTData,
-				psKMHWRTDataSet->psHWRTDataFwMemDesc, 0,
-				RFW_FWADDR_NOREF_FLAG);
+	                               psKMHWRTDataSet->psHWRTDataFwMemDesc, 0,
+	                               RFW_FWADDR_NOREF_FLAG);
 	PVR_RETURN_IF_ERROR(eError);
 
 	/* Cleanup HWRTData */
@@ -1802,20 +1804,18 @@ PVRSRV_ERROR RGXDestroyHWRTDataSet(RGX_KM_HW_RT_DATASET *psKMHWRTDataSet)
 	psCommonCookie->ui32RefCount--;
 
 	/* When ref count for HWRTDataCommonCookie hits ZERO
-	 * we have to destroy the HWRTDataCommon [FW object]
-	 * and the cookie [KM object] afterwards.
-	 */
-if (psCommonCookie->ui32RefCount == 0)
+	 * we have to destroy the HWRTDataCommon [FW object] and the cookie
+	 * [KM object] afterwards. */
+	if (psCommonCookie->ui32RefCount == 0)
 	{
-	RGXUnsetFirmwareAddress(psCommonCookie->psHWRTDataCommonFwMemDesc);
+		RGXUnsetFirmwareAddress(psCommonCookie->psHWRTDataCommonFwMemDesc);
 
 		/* We don't need to flush the SLC before freeing.
-		 * FW RequestCleanUp has already done that for HWRTData,
-		 * so we're fine now.
-		 */
+		 * FW RequestCleanUp has already done that for HWRTData, so we're fine
+		 * now. */
 
 		DevmemFwUnmapAndFree(psDevNode->pvDevice,
-		psCommonCookie->psHWRTDataCommonFwMemDesc);
+		                     psCommonCookie->psHWRTDataCommonFwMemDesc);
 		OSFreeMem(psCommonCookie);
 	}
 
@@ -4140,8 +4140,8 @@ PVRSRV_ERROR PVRSRVRGXKickTA3DKM(RGX_SERVER_RENDER_CONTEXT	*psRenderContext,
 	if (iCheckTAFence >= 0 || iUpdateTATimeline >= 0 ||
 	    iCheck3DFence >= 0 || iUpdate3DTimeline >= 0)
 	{
-		PRGXFWIF_UFO_ADDR	*pauiClientTAIntUpdateUFOAddress = NULL;
-		PRGXFWIF_UFO_ADDR	*pauiClient3DIntUpdateUFOAddress = NULL;
+		PRGXFWIF_UFO_ADDR	*pauiClientTAIntUpdateUFOAddress __maybe_unused = NULL;
+		PRGXFWIF_UFO_ADDR	*pauiClient3DIntUpdateUFOAddress __maybe_unused = NULL;
 
 		CHKPT_DBG((PVR_DBG_ERROR,
 				   "%s: [TA] iCheckFence = %d, iUpdateTimeline = %d",

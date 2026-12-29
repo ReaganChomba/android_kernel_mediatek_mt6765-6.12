@@ -75,10 +75,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #define ION_DMA_BUF_EXP_NAME "ion"
 #endif
 
-/* Android kernel common 5.4 support ion_query_heaps_kernel in ION. */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)) && defined(ANDROID)
+/* Android kernel common 5.4 supported ion_query_heaps_kernel in ION;
+ * Linux 7.3 uses DMA-BUF heaps (system / system-uncached) via ion-compat.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)) && defined(ANDROID)
 #define ION_HAS_QUERY_HEAPS_KERNEL
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)) && defined(ANDROID) */
+#endif
 
 typedef struct _pvr_ion_stats_heap_ {
 	/* Name of Heap */
@@ -143,7 +146,12 @@ static PVR_ION_STATS_STATE gPvrIonStatsState = {
 
 static IMG_BOOL isIonBuf(struct dma_buf *psDmaBuf)
 {
-	if (!strcmp(psDmaBuf->exp_name, ION_DMA_BUF_EXP_NAME))
+	if (!psDmaBuf || !psDmaBuf->exp_name)
+		return IMG_FALSE;
+
+	if (!strcmp(psDmaBuf->exp_name, ION_DMA_BUF_EXP_NAME) ||
+	    !strcmp(psDmaBuf->exp_name, "system") ||
+	    !strcmp(psDmaBuf->exp_name, "system-uncached"))
 		return IMG_TRUE;
 
 	return IMG_FALSE;
@@ -170,6 +178,14 @@ static IMG_UINT32 pvr_ion_stats_query_heaps(PVR_ION_STATS_HEAP *heaps,
 			.ui32HashKey = pfnHashKey((uintptr_t)ION_DEFAULT_HEAP_NAME),
 		},
 #endif /* defined(ION_DEFAULT_HEAP_NAME) */
+		{
+			.szName      = "system",
+			.ui32HashKey = pfnHashKey((uintptr_t)"system"),
+		},
+		{
+			.szName      = "system-uncached",
+			.ui32HashKey = pfnHashKey((uintptr_t)"system-uncached"),
+		},
 #if defined(ION_FALLBACK_HEAP_NAME)
 		{
 			.szName      = ION_FALLBACK_HEAP_NAME,
@@ -450,15 +466,9 @@ void PVRSRVIonAddMemAllocRecord(struct dma_buf *psDmaBuf)
 		return;
 	}
 
-	/* We're only interested in ION buffers */
+	/* We're only interested in ION / DMA-BUF heap buffers */
 	if (isIonBuf(psDmaBuf) == IMG_FALSE)
 		return;
-
-	psIonBuf = (struct ion_buffer *)psDmaBuf->priv;
-	if (!psIonBuf) {
-		PVR_DPF((PVR_DBG_ERROR, "Invalid ION buffer"));
-		return;
-	}
 
 	psBuf = OSAllocZMemNoStats(sizeof(PVR_ION_STATS_BUF));
 	if (!psBuf) {
@@ -466,12 +476,9 @@ void PVRSRVIonAddMemAllocRecord(struct dma_buf *psDmaBuf)
 		return;
 	}
 
-	if (pfnHashKey == StringHashFunc) {
-		psBuf->ui32HeapKey = pfnHashKey((uintptr_t)psIonBuf->heap->name);
-		PVR_UNREFERENCED_PARAMETER(DefaultHashFunc);
-	}
-	else
-		psBuf->ui32HeapKey = pfnHashKey((uintptr_t)psIonBuf->heap->id);
+	psBuf->ui32HeapKey = pfnHashKey((uintptr_t)psDmaBuf->exp_name);
+	PVR_UNREFERENCED_PARAMETER(DefaultHashFunc);
+	PVR_UNREFERENCED_PARAMETER(psIonBuf);
 
 	psBuf->addr = (uintptr_t)psDmaBuf;
 	psBuf->uiBytes = psDmaBuf->size;

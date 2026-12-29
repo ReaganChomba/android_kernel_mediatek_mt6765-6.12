@@ -65,12 +65,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_TLServerCloseStreamKM(void *pvData)
+{
+	return TLServerCloseStreamKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeTLOpenStream(IMG_UINT32 ui32DispatchTableEntry,
-			 PVRSRV_BRIDGE_IN_TLOPENSTREAM * psTLOpenStreamIN,
-			 PVRSRV_BRIDGE_OUT_TLOPENSTREAM * psTLOpenStreamOUT,
+			 void *_pv_psTLOpenStreamIN,
+			 void *_pv_psTLOpenStreamOUT,
 			 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLOPENSTREAM * psTLOpenStreamIN = (PVRSRV_BRIDGE_IN_TLOPENSTREAM *)_pv_psTLOpenStreamIN;
+	PVRSRV_BRIDGE_OUT_TLOPENSTREAM * psTLOpenStreamOUT = (PVRSRV_BRIDGE_OUT_TLOPENSTREAM *)_pv_psTLOpenStreamOUT;
 	IMG_CHAR *uiNameInt = NULL;
 	TL_STREAM_DESC *psSDInt = NULL;
 	PMR *psTLPMRInt = NULL;
@@ -163,8 +172,7 @@ PVRSRVBridgeTLOpenStream(IMG_UINT32 ui32DispatchTableEntry,
 				      &psTLOpenStreamOUT->hSD, (void *)psSDInt,
 				      PVRSRV_HANDLE_TYPE_PVR_TL_SD,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      TLServerCloseStreamKM);
+				      _pvr_cfi_release_TLServerCloseStreamKM);
 	if (unlikely(psTLOpenStreamOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -246,10 +254,12 @@ TLOpenStream_exit:
 
 static IMG_INT
 PVRSRVBridgeTLCloseStream(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_TLCLOSESTREAM * psTLCloseStreamIN,
-			  PVRSRV_BRIDGE_OUT_TLCLOSESTREAM * psTLCloseStreamOUT,
+			  void *_pv_psTLCloseStreamIN,
+			  void *_pv_psTLCloseStreamOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLCLOSESTREAM * psTLCloseStreamIN = (PVRSRV_BRIDGE_IN_TLCLOSESTREAM *)_pv_psTLCloseStreamIN;
+	PVRSRV_BRIDGE_OUT_TLCLOSESTREAM * psTLCloseStreamOUT = (PVRSRV_BRIDGE_OUT_TLCLOSESTREAM *)_pv_psTLCloseStreamOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -279,10 +289,12 @@ TLCloseStream_exit:
 
 static IMG_INT
 PVRSRVBridgeTLAcquireData(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_TLACQUIREDATA * psTLAcquireDataIN,
-			  PVRSRV_BRIDGE_OUT_TLACQUIREDATA * psTLAcquireDataOUT,
+			  void *_pv_psTLAcquireDataIN,
+			  void *_pv_psTLAcquireDataOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLACQUIREDATA * psTLAcquireDataIN = (PVRSRV_BRIDGE_IN_TLACQUIREDATA *)_pv_psTLAcquireDataIN;
+	PVRSRV_BRIDGE_OUT_TLACQUIREDATA * psTLAcquireDataOUT = (PVRSRV_BRIDGE_OUT_TLACQUIREDATA *)_pv_psTLAcquireDataOUT;
 	IMG_HANDLE hSD = psTLAcquireDataIN->hSD;
 	TL_STREAM_DESC *psSDInt = NULL;
 
@@ -327,10 +339,12 @@ TLAcquireData_exit:
 
 static IMG_INT
 PVRSRVBridgeTLReleaseData(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_TLRELEASEDATA * psTLReleaseDataIN,
-			  PVRSRV_BRIDGE_OUT_TLRELEASEDATA * psTLReleaseDataOUT,
+			  void *_pv_psTLReleaseDataIN,
+			  void *_pv_psTLReleaseDataOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLRELEASEDATA * psTLReleaseDataIN = (PVRSRV_BRIDGE_IN_TLRELEASEDATA *)_pv_psTLReleaseDataIN;
+	PVRSRV_BRIDGE_OUT_TLRELEASEDATA * psTLReleaseDataOUT = (PVRSRV_BRIDGE_OUT_TLRELEASEDATA *)_pv_psTLReleaseDataOUT;
 	IMG_HANDLE hSD = psTLReleaseDataIN->hSD;
 	TL_STREAM_DESC *psSDInt = NULL;
 
@@ -375,12 +389,12 @@ TLReleaseData_exit:
 
 static IMG_INT
 PVRSRVBridgeTLDiscoverStreams(IMG_UINT32 ui32DispatchTableEntry,
-			      PVRSRV_BRIDGE_IN_TLDISCOVERSTREAMS *
-			      psTLDiscoverStreamsIN,
-			      PVRSRV_BRIDGE_OUT_TLDISCOVERSTREAMS *
-			      psTLDiscoverStreamsOUT,
+			      void *_pv_psTLDiscoverStreamsIN,
+			      void *_pv_psTLDiscoverStreamsOUT,
 			      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLDISCOVERSTREAMS * psTLDiscoverStreamsIN = (PVRSRV_BRIDGE_IN_TLDISCOVERSTREAMS *)_pv_psTLDiscoverStreamsIN;
+	PVRSRV_BRIDGE_OUT_TLDISCOVERSTREAMS * psTLDiscoverStreamsOUT = (PVRSRV_BRIDGE_OUT_TLDISCOVERSTREAMS *)_pv_psTLDiscoverStreamsOUT;
 	IMG_CHAR *uiNamePatternInt = NULL;
 	IMG_CHAR *puiStreamsInt = NULL;
 
@@ -516,12 +530,12 @@ TLDiscoverStreams_exit:
 
 static IMG_INT
 PVRSRVBridgeTLReserveStream(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_TLRESERVESTREAM *
-			    psTLReserveStreamIN,
-			    PVRSRV_BRIDGE_OUT_TLRESERVESTREAM *
-			    psTLReserveStreamOUT,
+			    void *_pv_psTLReserveStreamIN,
+			    void *_pv_psTLReserveStreamOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLRESERVESTREAM * psTLReserveStreamIN = (PVRSRV_BRIDGE_IN_TLRESERVESTREAM *)_pv_psTLReserveStreamIN;
+	PVRSRV_BRIDGE_OUT_TLRESERVESTREAM * psTLReserveStreamOUT = (PVRSRV_BRIDGE_OUT_TLRESERVESTREAM *)_pv_psTLReserveStreamOUT;
 	IMG_HANDLE hSD = psTLReserveStreamIN->hSD;
 	TL_STREAM_DESC *psSDInt = NULL;
 
@@ -568,10 +582,11 @@ TLReserveStream_exit:
 
 static IMG_INT
 PVRSRVBridgeTLCommitStream(IMG_UINT32 ui32DispatchTableEntry,
-			   PVRSRV_BRIDGE_IN_TLCOMMITSTREAM * psTLCommitStreamIN,
-			   PVRSRV_BRIDGE_OUT_TLCOMMITSTREAM *
-			   psTLCommitStreamOUT, CONNECTION_DATA * psConnection)
+			   void *_pv_psTLCommitStreamIN,
+			   void *_pv_psTLCommitStreamOUT, CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLCOMMITSTREAM * psTLCommitStreamIN = (PVRSRV_BRIDGE_IN_TLCOMMITSTREAM *)_pv_psTLCommitStreamIN;
+	PVRSRV_BRIDGE_OUT_TLCOMMITSTREAM * psTLCommitStreamOUT = (PVRSRV_BRIDGE_OUT_TLCOMMITSTREAM *)_pv_psTLCommitStreamOUT;
 	IMG_HANDLE hSD = psTLCommitStreamIN->hSD;
 	TL_STREAM_DESC *psSDInt = NULL;
 
@@ -614,10 +629,12 @@ TLCommitStream_exit:
 
 static IMG_INT
 PVRSRVBridgeTLWriteData(IMG_UINT32 ui32DispatchTableEntry,
-			PVRSRV_BRIDGE_IN_TLWRITEDATA * psTLWriteDataIN,
-			PVRSRV_BRIDGE_OUT_TLWRITEDATA * psTLWriteDataOUT,
+			void *_pv_psTLWriteDataIN,
+			void *_pv_psTLWriteDataOUT,
 			CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_TLWRITEDATA * psTLWriteDataIN = (PVRSRV_BRIDGE_IN_TLWRITEDATA *)_pv_psTLWriteDataIN;
+	PVRSRV_BRIDGE_OUT_TLWRITEDATA * psTLWriteDataOUT = (PVRSRV_BRIDGE_OUT_TLWRITEDATA *)_pv_psTLWriteDataOUT;
 	IMG_HANDLE hSD = psTLWriteDataIN->hSD;
 	TL_STREAM_DESC *psSDInt = NULL;
 	IMG_BYTE *psDataInt = NULL;

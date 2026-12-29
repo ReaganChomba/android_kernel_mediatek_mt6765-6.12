@@ -70,14 +70,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVFreeSyncPrimitiveBlockKM(void *pvData)
+{
+	return PVRSRVFreeSyncPrimitiveBlockKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeAllocSyncPrimitiveBlock(IMG_UINT32 ui32DispatchTableEntry,
-				    PVRSRV_BRIDGE_IN_ALLOCSYNCPRIMITIVEBLOCK *
-				    psAllocSyncPrimitiveBlockIN,
-				    PVRSRV_BRIDGE_OUT_ALLOCSYNCPRIMITIVEBLOCK *
-				    psAllocSyncPrimitiveBlockOUT,
+				    void *_pv_psAllocSyncPrimitiveBlockIN,
+				    void *_pv_psAllocSyncPrimitiveBlockOUT,
 				    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_ALLOCSYNCPRIMITIVEBLOCK * psAllocSyncPrimitiveBlockIN = (PVRSRV_BRIDGE_IN_ALLOCSYNCPRIMITIVEBLOCK *)_pv_psAllocSyncPrimitiveBlockIN;
+	PVRSRV_BRIDGE_OUT_ALLOCSYNCPRIMITIVEBLOCK * psAllocSyncPrimitiveBlockOUT = (PVRSRV_BRIDGE_OUT_ALLOCSYNCPRIMITIVEBLOCK *)_pv_psAllocSyncPrimitiveBlockOUT;
 	SYNC_PRIMITIVE_BLOCK *psSyncHandleInt = NULL;
 	PMR *pshSyncPMRInt = NULL;
 
@@ -109,8 +116,7 @@ PVRSRVBridgeAllocSyncPrimitiveBlock(IMG_UINT32 ui32DispatchTableEntry,
 				      hSyncHandle, (void *)psSyncHandleInt,
 				      PVRSRV_HANDLE_TYPE_SYNC_PRIMITIVE_BLOCK,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVFreeSyncPrimitiveBlockKM);
+				      _pvr_cfi_release_PVRSRVFreeSyncPrimitiveBlockKM);
 	if (unlikely(psAllocSyncPrimitiveBlockOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -184,12 +190,12 @@ AllocSyncPrimitiveBlock_exit:
 
 static IMG_INT
 PVRSRVBridgeFreeSyncPrimitiveBlock(IMG_UINT32 ui32DispatchTableEntry,
-				   PVRSRV_BRIDGE_IN_FREESYNCPRIMITIVEBLOCK *
-				   psFreeSyncPrimitiveBlockIN,
-				   PVRSRV_BRIDGE_OUT_FREESYNCPRIMITIVEBLOCK *
-				   psFreeSyncPrimitiveBlockOUT,
+				   void *_pv_psFreeSyncPrimitiveBlockIN,
+				   void *_pv_psFreeSyncPrimitiveBlockOUT,
 				   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_FREESYNCPRIMITIVEBLOCK * psFreeSyncPrimitiveBlockIN = (PVRSRV_BRIDGE_IN_FREESYNCPRIMITIVEBLOCK *)_pv_psFreeSyncPrimitiveBlockIN;
+	PVRSRV_BRIDGE_OUT_FREESYNCPRIMITIVEBLOCK * psFreeSyncPrimitiveBlockOUT = (PVRSRV_BRIDGE_OUT_FREESYNCPRIMITIVEBLOCK *)_pv_psFreeSyncPrimitiveBlockOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -223,10 +229,12 @@ FreeSyncPrimitiveBlock_exit:
 
 static IMG_INT
 PVRSRVBridgeSyncPrimSet(IMG_UINT32 ui32DispatchTableEntry,
-			PVRSRV_BRIDGE_IN_SYNCPRIMSET * psSyncPrimSetIN,
-			PVRSRV_BRIDGE_OUT_SYNCPRIMSET * psSyncPrimSetOUT,
+			void *_pv_psSyncPrimSetIN,
+			void *_pv_psSyncPrimSetOUT,
 			CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCPRIMSET * psSyncPrimSetIN = (PVRSRV_BRIDGE_IN_SYNCPRIMSET *)_pv_psSyncPrimSetIN;
+	PVRSRV_BRIDGE_OUT_SYNCPRIMSET * psSyncPrimSetOUT = (PVRSRV_BRIDGE_OUT_SYNCPRIMSET *)_pv_psSyncPrimSetOUT;
 	IMG_HANDLE hSyncHandle = psSyncPrimSetIN->hSyncHandle;
 	SYNC_PRIMITIVE_BLOCK *psSyncHandleInt = NULL;
 
@@ -274,10 +282,12 @@ SyncPrimSet_exit:
 #if defined(PDUMP)
 static IMG_INT
 PVRSRVBridgeSyncPrimPDump(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_SYNCPRIMPDUMP * psSyncPrimPDumpIN,
-			  PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMP * psSyncPrimPDumpOUT,
+			  void *_pv_psSyncPrimPDumpIN,
+			  void *_pv_psSyncPrimPDumpOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCPRIMPDUMP * psSyncPrimPDumpIN = (PVRSRV_BRIDGE_IN_SYNCPRIMPDUMP *)_pv_psSyncPrimPDumpIN;
+	PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMP * psSyncPrimPDumpOUT = (PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMP *)_pv_psSyncPrimPDumpOUT;
 	IMG_HANDLE hSyncHandle = psSyncPrimPDumpIN->hSyncHandle;
 	SYNC_PRIMITIVE_BLOCK *psSyncHandleInt = NULL;
 
@@ -328,12 +338,12 @@ SyncPrimPDump_exit:
 #if defined(PDUMP)
 static IMG_INT
 PVRSRVBridgeSyncPrimPDumpValue(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPVALUE *
-			       psSyncPrimPDumpValueIN,
-			       PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPVALUE *
-			       psSyncPrimPDumpValueOUT,
+			       void *_pv_psSyncPrimPDumpValueIN,
+			       void *_pv_psSyncPrimPDumpValueOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPVALUE * psSyncPrimPDumpValueIN = (PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPVALUE *)_pv_psSyncPrimPDumpValueIN;
+	PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPVALUE * psSyncPrimPDumpValueOUT = (PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPVALUE *)_pv_psSyncPrimPDumpValueOUT;
 	IMG_HANDLE hSyncHandle = psSyncPrimPDumpValueIN->hSyncHandle;
 	SYNC_PRIMITIVE_BLOCK *psSyncHandleInt = NULL;
 
@@ -385,12 +395,12 @@ SyncPrimPDumpValue_exit:
 #if defined(PDUMP)
 static IMG_INT
 PVRSRVBridgeSyncPrimPDumpPol(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPPOL *
-			     psSyncPrimPDumpPolIN,
-			     PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPPOL *
-			     psSyncPrimPDumpPolOUT,
+			     void *_pv_psSyncPrimPDumpPolIN,
+			     void *_pv_psSyncPrimPDumpPolOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPPOL * psSyncPrimPDumpPolIN = (PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPPOL *)_pv_psSyncPrimPDumpPolIN;
+	PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPPOL * psSyncPrimPDumpPolOUT = (PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPPOL *)_pv_psSyncPrimPDumpPolOUT;
 	IMG_HANDLE hSyncHandle = psSyncPrimPDumpPolIN->hSyncHandle;
 	SYNC_PRIMITIVE_BLOCK *psSyncHandleInt = NULL;
 
@@ -445,12 +455,12 @@ SyncPrimPDumpPol_exit:
 #if defined(PDUMP)
 static IMG_INT
 PVRSRVBridgeSyncPrimPDumpCBP(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPCBP *
-			     psSyncPrimPDumpCBPIN,
-			     PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPCBP *
-			     psSyncPrimPDumpCBPOUT,
+			     void *_pv_psSyncPrimPDumpCBPIN,
+			     void *_pv_psSyncPrimPDumpCBPOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPCBP * psSyncPrimPDumpCBPIN = (PVRSRV_BRIDGE_IN_SYNCPRIMPDUMPCBP *)_pv_psSyncPrimPDumpCBPIN;
+	PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPCBP * psSyncPrimPDumpCBPOUT = (PVRSRV_BRIDGE_OUT_SYNCPRIMPDUMPCBP *)_pv_psSyncPrimPDumpCBPOUT;
 	IMG_HANDLE hSyncHandle = psSyncPrimPDumpCBPIN->hSyncHandle;
 	SYNC_PRIMITIVE_BLOCK *psSyncHandleInt = NULL;
 
@@ -503,10 +513,11 @@ SyncPrimPDumpCBP_exit:
 
 static IMG_INT
 PVRSRVBridgeSyncAllocEvent(IMG_UINT32 ui32DispatchTableEntry,
-			   PVRSRV_BRIDGE_IN_SYNCALLOCEVENT * psSyncAllocEventIN,
-			   PVRSRV_BRIDGE_OUT_SYNCALLOCEVENT *
-			   psSyncAllocEventOUT, CONNECTION_DATA * psConnection)
+			   void *_pv_psSyncAllocEventIN,
+			   void *_pv_psSyncAllocEventOUT, CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCALLOCEVENT * psSyncAllocEventIN = (PVRSRV_BRIDGE_IN_SYNCALLOCEVENT *)_pv_psSyncAllocEventIN;
+	PVRSRV_BRIDGE_OUT_SYNCALLOCEVENT * psSyncAllocEventOUT = (PVRSRV_BRIDGE_OUT_SYNCALLOCEVENT *)_pv_psSyncAllocEventOUT;
 	IMG_CHAR *uiClassNameInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -612,10 +623,12 @@ SyncAllocEvent_exit:
 
 static IMG_INT
 PVRSRVBridgeSyncFreeEvent(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_SYNCFREEEVENT * psSyncFreeEventIN,
-			  PVRSRV_BRIDGE_OUT_SYNCFREEEVENT * psSyncFreeEventOUT,
+			  void *_pv_psSyncFreeEventIN,
+			  void *_pv_psSyncFreeEventOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCFREEEVENT * psSyncFreeEventIN = (PVRSRV_BRIDGE_IN_SYNCFREEEVENT *)_pv_psSyncFreeEventIN;
+	PVRSRV_BRIDGE_OUT_SYNCFREEEVENT * psSyncFreeEventOUT = (PVRSRV_BRIDGE_OUT_SYNCFREEEVENT *)_pv_psSyncFreeEventOUT;
 
 	psSyncFreeEventOUT->eError =
 	    PVRSRVSyncFreeEventKM(psConnection, OSGetDevNode(psConnection),
@@ -627,14 +640,16 @@ PVRSRVBridgeSyncFreeEvent(IMG_UINT32 ui32DispatchTableEntry,
 #if defined(PDUMP)
 static IMG_INT
 PVRSRVBridgeSyncCheckpointSignalledPDumpPol(IMG_UINT32 ui32DispatchTableEntry,
-					    PVRSRV_BRIDGE_IN_SYNCCHECKPOINTSIGNALLEDPDUMPPOL
-					    *
-					    psSyncCheckpointSignalledPDumpPolIN,
-					    PVRSRV_BRIDGE_OUT_SYNCCHECKPOINTSIGNALLEDPDUMPPOL
-					    *
-					    psSyncCheckpointSignalledPDumpPolOUT,
+					    void *_pv_psSyncCheckpointSignalledPDumpPolIN,
+					    void *_pv_psSyncCheckpointSignalledPDumpPolOUT,
 					    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCCHECKPOINTSIGNALLEDPDUMPPOL
+					    * psSyncCheckpointSignalledPDumpPolIN = (PVRSRV_BRIDGE_IN_SYNCCHECKPOINTSIGNALLEDPDUMPPOL
+					    *)_pv_psSyncCheckpointSignalledPDumpPolIN;
+	PVRSRV_BRIDGE_OUT_SYNCCHECKPOINTSIGNALLEDPDUMPPOL
+					    * psSyncCheckpointSignalledPDumpPolOUT = (PVRSRV_BRIDGE_OUT_SYNCCHECKPOINTSIGNALLEDPDUMPPOL
+					    *)_pv_psSyncCheckpointSignalledPDumpPolOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psConnection);
 

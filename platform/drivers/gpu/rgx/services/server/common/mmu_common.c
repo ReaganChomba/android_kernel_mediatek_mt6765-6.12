@@ -255,7 +255,7 @@ typedef struct _MMU_Levelx_INFO_
 	MMU_MEMORY_DESC sMemDesc;
 
 	/*! Array of infos for the next level. Must be last member in structure */
-	struct _MMU_Levelx_INFO_ *apsNextLevel[1];
+	struct _MMU_Levelx_INFO_ *apsNextLevel[];
 } MMU_Levelx_INFO;
 
 /*!
@@ -1679,7 +1679,7 @@ static PVRSRV_ERROR _MMU_AllocLevel(MMU_CONTEXT *psMMUContext,
 				ui32AllocSize = sizeof(MMU_Levelx_INFO);
 				if (aeMMULevel[uiThisLevel + 1] != MMU_LEVEL_1)
 				{
-					ui32AllocSize += sizeof(MMU_Levelx_INFO *) * (uiNextEntries - 1);
+					ui32AllocSize += sizeof(MMU_Levelx_INFO *) * uiNextEntries;
 				}
 				psNextLevel = OSAllocZMem(ui32AllocSize);
 				if (psNextLevel == NULL)
@@ -1867,7 +1867,7 @@ e0:
 					PVR_ASSERT(psLevel->ui32RefCount <= psLevel->ui32NumOfEntries);
 				}
 
-				__fallthrough;
+				fallthrough;
 			case 2:
 				if (psLevel->apsNextLevel[i] != NULL  &&
 						psLevel->apsNextLevel[i]->ui32RefCount == 0)
@@ -1876,7 +1876,7 @@ e0:
 					           aeMMULevel[uiThisLevel]);
 				}
 
-				__fallthrough;
+				fallthrough;
 			case 1:
 				if (psLevel->apsNextLevel[i] != NULL  &&
 						psLevel->apsNextLevel[i]->ui32RefCount == 0)
@@ -1885,7 +1885,7 @@ e0:
 					psLevel->apsNextLevel[i] = NULL;
 				}
 
-				__fallthrough;
+				fallthrough;
 			case 0:
 				uiAllocState = 3;
 				break;
@@ -2360,7 +2360,7 @@ MMU_ContextCreate(CONNECTION_DATA *psConnection,
 
 	/* Allocate the MMU context with the Level 1 Px info's */
 	ui32Size = sizeof(MMU_CONTEXT) +
-			((ui32BaseObjects - 1) * sizeof(MMU_Levelx_INFO *));
+			(ui32BaseObjects * sizeof(MMU_Levelx_INFO *));
 
 	psMMUContext = OSAllocZMem(ui32Size);
 	PVR_LOG_GOTO_IF_NOMEM(psMMUContext, eError, e0);
@@ -2703,12 +2703,12 @@ MMU_MapPages(MMU_CONTEXT *psMMUContext,
 	IMG_UINT32 uiPTEIndex = 0;
 	IMG_UINT32 uiPageSize = (1 << uiLog2HeapPageSize);
 	IMG_UINT32 uiLoop = 0;
-	IMG_UINT32 ui32MappedCount = 0;
+	IMG_UINT32 ui32MappedCount __maybe_unused = 0;
 	IMG_DEVMEM_OFFSET_T uiPgOffset = 0;
 	IMG_UINT32 uiFlushEnd = 0, uiFlushStart = 0;
 
 	IMG_UINT64 uiProtFlags = 0, uiProtFlagsReadOnly = 0, uiDefProtFlags=0;
-	IMG_UINT64 uiDummyProtFlags = 0;
+	IMG_UINT64 uiDummyProtFlags __maybe_unused = 0;
 	MMU_PROTFLAGS_T uiMMUProtFlags = 0;
 
 	const MMU_PxE_CONFIG *psConfig;
@@ -3109,7 +3109,7 @@ MMU_UnmapPages(MMU_CONTEXT *psMMUContext,
 	IMG_DEV_VIRTADDR sDevVAddr = sDevVAddrBase;
 	IMG_DEV_PHYADDR sBackingPgDevPhysAddr;
 	IMG_BOOL bUnmap = IMG_TRUE, bDummyBacking = IMG_FALSE, bZeroBacking = IMG_FALSE;
-	IMG_CHAR *pcBackingPageName = NULL;
+	IMG_CHAR *pcBackingPageName __maybe_unused = NULL;
 	PVRSRV_DEVICE_NODE *psDevNode = psMMUContext->psPhysMemCtx->psDevNode;
 
 #if defined(PDUMP)
@@ -3903,10 +3903,6 @@ void MMU_CheckFaultAddress(MMU_CONTEXT *psMMUContext,
                            MMU_FAULT_DATA *psOutFaultData)
 {
 	/* Ideally the RGX defs should be via callbacks, but the function is only called from RGX. */
-#if defined(SUPPORT_RGX)
-# define MMU_MASK_VALID_FOR_32BITS(level) \
-		((RGX_MMUCTRL_##level##_DATA_ENTRY_PENDING_EN | \
-		  RGX_MMUCTRL_##level##_DATA_VALID_EN) <= 0xFFFFFFFF)
 #define MMU_VALID_STR(entry,level) \
 		(apszMMUValidStr[((((entry)&(RGX_MMUCTRL_##level##_DATA_ENTRY_PENDING_EN))!=0) << 1)| \
 		                 ((((entry)&(RGX_MMUCTRL_##level##_DATA_VALID_EN))!=0) << 0)])
@@ -3914,10 +3910,6 @@ void MMU_CheckFaultAddress(MMU_CONTEXT *psMMUContext,
 	                                                 /*-V*/ "valid",
 	                                                 /*P-*/ "pending",
 	                                                 /*PV*/ "inconsistent (pending and valid)"};
-#else
-# define MMU_MASK_VALID_FOR_32BITS 0
-# define MMU_VALID_STR(entry, level) ("??")
-#endif
 	MMU_DEVICEATTRIBS *psDevAttrs = psMMUContext->psDevAttrs;
 	MMU_LEVEL	eMMULevel = psDevAttrs->eTopLevel;
 	const MMU_PxE_CONFIG *psConfig;
@@ -3984,15 +3976,8 @@ void MMU_CheckFaultAddress(MMU_CONTEXT *psMMUContext,
 				IMG_UINT32 *pui32Ptr = psLevel->sMemDesc.pvCpuVAddr;
 
 				psMMULevelData->ui64Address = pui32Ptr[ui32PCIndex];
-				if (MMU_MASK_VALID_FOR_32BITS(PC)) {
-					psMMULevelData->psDebugStr  =
-							MMU_VALID_STR(pui32Ptr[ui32PCIndex]
-							& psConfig->uiProtMask, PC);
-				} else {
-					psMMULevelData->psDebugStr = "";
-					PVR_LOG(("Invalid RGX_MMUCTRL_PC_DATA_ENTRY mask for 32-bit\
-						entry"));
-				}
+				psMMULevelData->psDebugStr  = MMU_VALID_STR(pui32Ptr[ui32PCIndex] & psConfig->uiProtMask, PC);
+
 			}
 			else
 			{
@@ -4036,15 +4021,8 @@ void MMU_CheckFaultAddress(MMU_CONTEXT *psMMUContext,
 				IMG_UINT32 *pui32Ptr = psLevel->sMemDesc.pvCpuVAddr;
 
 				psMMULevelData->ui64Address = pui32Ptr[ui32PDIndex];
-				if (MMU_MASK_VALID_FOR_32BITS(PD)) {
-					psMMULevelData->psDebugStr  =
-								MMU_VALID_STR(pui32Ptr[ui32PDIndex]
-								& psMMUPDEConfig->uiProtMask, PD);
-				} else {
-					psMMULevelData->psDebugStr = "";
-					PVR_LOG(("Invalid RGX_MMUCTRL_PD_DATA_ENTRY mask for 32-bit\
-						entry"));
-				}
+				psMMULevelData->psDebugStr  = MMU_VALID_STR(pui32Ptr[ui32PDIndex] & psMMUPDEConfig->uiProtMask, PD);
+
 
 				if (psDevAttrs->pfnGetPageSizeFromPDE4(pui32Ptr[ui32PDIndex], &ui32Log2PageSize) != PVRSRV_OK)
 				{
@@ -4128,15 +4106,8 @@ void MMU_CheckFaultAddress(MMU_CONTEXT *psMMUContext,
 				IMG_UINT32 *pui32Ptr = psLevel->sMemDesc.pvCpuVAddr;
 
 				psMMULevelData->ui64Address = pui32Ptr[ui32PTIndex];
-				if (MMU_MASK_VALID_FOR_32BITS(PT)) {
-					psMMULevelData->psDebugStr  =
-								MMU_VALID_STR(pui32Ptr[ui32PTIndex]
-								& psMMUPTEConfig->uiProtMask, PT);
-				} else {
-					psMMULevelData->psDebugStr = "";
-					PVR_LOG(("Invalid RGX_MMUCTRL_PT_DATA_ENTRY mask for 32-bit\
-						entry"));
-				}
+				psMMULevelData->psDebugStr  = MMU_VALID_STR(pui32Ptr[ui32PTIndex] & psMMUPTEConfig->uiProtMask, PT);
+
 			}
 			else
 			{

@@ -66,14 +66,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PMRUnrefPMR(void *pvData)
+{
+	return PMRUnrefPMR(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgePhysmemImportDmaBuf(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_PHYSMEMIMPORTDMABUF *
-				psPhysmemImportDmaBufIN,
-				PVRSRV_BRIDGE_OUT_PHYSMEMIMPORTDMABUF *
-				psPhysmemImportDmaBufOUT,
+				void *_pv_psPhysmemImportDmaBufIN,
+				void *_pv_psPhysmemImportDmaBufOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PHYSMEMIMPORTDMABUF * psPhysmemImportDmaBufIN = (PVRSRV_BRIDGE_IN_PHYSMEMIMPORTDMABUF *)_pv_psPhysmemImportDmaBufIN;
+	PVRSRV_BRIDGE_OUT_PHYSMEMIMPORTDMABUF * psPhysmemImportDmaBufOUT = (PVRSRV_BRIDGE_OUT_PHYSMEMIMPORTDMABUF *)_pv_psPhysmemImportDmaBufOUT;
 	IMG_CHAR *uiNameInt = NULL;
 	PMR *psPMRPtrInt = NULL;
 
@@ -180,7 +187,7 @@ PVRSRVBridgePhysmemImportDmaBuf(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psPMRPtrInt,
 				      PVRSRV_HANDLE_TYPE_PHYSMEM_PMR,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) & PMRUnrefPMR);
+				      _pvr_cfi_release_PMRUnrefPMR);
 	if (unlikely(psPhysmemImportDmaBufOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -217,12 +224,12 @@ PhysmemImportDmaBuf_exit:
 
 static IMG_INT
 PVRSRVBridgePhysmemExportDmaBuf(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_PHYSMEMEXPORTDMABUF *
-				psPhysmemExportDmaBufIN,
-				PVRSRV_BRIDGE_OUT_PHYSMEMEXPORTDMABUF *
-				psPhysmemExportDmaBufOUT,
+				void *_pv_psPhysmemExportDmaBufIN,
+				void *_pv_psPhysmemExportDmaBufOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PHYSMEMEXPORTDMABUF * psPhysmemExportDmaBufIN = (PVRSRV_BRIDGE_IN_PHYSMEMEXPORTDMABUF *)_pv_psPhysmemExportDmaBufIN;
+	PVRSRV_BRIDGE_OUT_PHYSMEMEXPORTDMABUF * psPhysmemExportDmaBufOUT = (PVRSRV_BRIDGE_OUT_PHYSMEMEXPORTDMABUF *)_pv_psPhysmemExportDmaBufOUT;
 	IMG_HANDLE hPMR = psPhysmemExportDmaBufIN->hPMR;
 	PMR *psPMRInt = NULL;
 
@@ -268,12 +275,16 @@ PhysmemExportDmaBuf_exit:
 
 static IMG_INT
 PVRSRVBridgePhysmemImportSparseDmaBuf(IMG_UINT32 ui32DispatchTableEntry,
-				      PVRSRV_BRIDGE_IN_PHYSMEMIMPORTSPARSEDMABUF
-				      * psPhysmemImportSparseDmaBufIN,
-				      PVRSRV_BRIDGE_OUT_PHYSMEMIMPORTSPARSEDMABUF
-				      * psPhysmemImportSparseDmaBufOUT,
+				      void *_pv_psPhysmemImportSparseDmaBufIN,
+				      void *_pv_psPhysmemImportSparseDmaBufOUT,
 				      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PHYSMEMIMPORTSPARSEDMABUF
+				      * psPhysmemImportSparseDmaBufIN = (PVRSRV_BRIDGE_IN_PHYSMEMIMPORTSPARSEDMABUF
+				      *)_pv_psPhysmemImportSparseDmaBufIN;
+	PVRSRV_BRIDGE_OUT_PHYSMEMIMPORTSPARSEDMABUF
+				      * psPhysmemImportSparseDmaBufOUT = (PVRSRV_BRIDGE_OUT_PHYSMEMIMPORTSPARSEDMABUF
+				      *)_pv_psPhysmemImportSparseDmaBufOUT;
 	IMG_UINT32 *ui32MappingTableInt = NULL;
 	IMG_CHAR *uiNameInt = NULL;
 	PMR *psPMRPtrInt = NULL;
@@ -428,7 +439,7 @@ PVRSRVBridgePhysmemImportSparseDmaBuf(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psPMRPtrInt,
 				      PVRSRV_HANDLE_TYPE_PHYSMEM_PMR,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) & PMRUnrefPMR);
+				      _pvr_cfi_release_PMRUnrefPMR);
 	if (unlikely(psPhysmemImportSparseDmaBufOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);

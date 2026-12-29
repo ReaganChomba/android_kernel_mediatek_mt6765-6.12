@@ -68,12 +68,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeDevmemPDumpBitmap(IMG_UINT32 ui32DispatchTableEntry,
-			      PVRSRV_BRIDGE_IN_DEVMEMPDUMPBITMAP *
-			      psDevmemPDumpBitmapIN,
-			      PVRSRV_BRIDGE_OUT_DEVMEMPDUMPBITMAP *
-			      psDevmemPDumpBitmapOUT,
+			      void *_pv_psDevmemPDumpBitmapIN,
+			      void *_pv_psDevmemPDumpBitmapOUT,
 			      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVMEMPDUMPBITMAP * psDevmemPDumpBitmapIN = (PVRSRV_BRIDGE_IN_DEVMEMPDUMPBITMAP *)_pv_psDevmemPDumpBitmapIN;
+	PVRSRV_BRIDGE_OUT_DEVMEMPDUMPBITMAP * psDevmemPDumpBitmapOUT = (PVRSRV_BRIDGE_OUT_DEVMEMPDUMPBITMAP *)_pv_psDevmemPDumpBitmapOUT;
 	IMG_CHAR *uiFileNameInt = NULL;
 	IMG_HANDLE hDevmemCtx = psDevmemPDumpBitmapIN->hDevmemCtx;
 	DEVMEMINT_CTX *psDevmemCtxInt = NULL;
@@ -210,12 +210,12 @@ DevmemPDumpBitmap_exit:
 
 static IMG_INT
 PVRSRVBridgePDumpImageDescriptor(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_PDUMPIMAGEDESCRIPTOR *
-				 psPDumpImageDescriptorIN,
-				 PVRSRV_BRIDGE_OUT_PDUMPIMAGEDESCRIPTOR *
-				 psPDumpImageDescriptorOUT,
+				 void *_pv_psPDumpImageDescriptorIN,
+				 void *_pv_psPDumpImageDescriptorOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PDUMPIMAGEDESCRIPTOR * psPDumpImageDescriptorIN = (PVRSRV_BRIDGE_IN_PDUMPIMAGEDESCRIPTOR *)_pv_psPDumpImageDescriptorIN;
+	PVRSRV_BRIDGE_OUT_PDUMPIMAGEDESCRIPTOR * psPDumpImageDescriptorOUT = (PVRSRV_BRIDGE_OUT_PDUMPIMAGEDESCRIPTOR *)_pv_psPDumpImageDescriptorOUT;
 	IMG_HANDLE hDevmemCtx = psPDumpImageDescriptorIN->hDevmemCtx;
 	DEVMEMINT_CTX *psDevmemCtxInt = NULL;
 	IMG_CHAR *uiFileNameInt = NULL;
@@ -404,12 +404,12 @@ PDumpImageDescriptor_exit:
 
 static IMG_INT
 PVRSRVBridgePVRSRVPDumpComment(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_PVRSRVPDUMPCOMMENT *
-			       psPVRSRVPDumpCommentIN,
-			       PVRSRV_BRIDGE_OUT_PVRSRVPDUMPCOMMENT *
-			       psPVRSRVPDumpCommentOUT,
+			       void *_pv_psPVRSRVPDumpCommentIN,
+			       void *_pv_psPVRSRVPDumpCommentOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PVRSRVPDUMPCOMMENT * psPVRSRVPDumpCommentIN = (PVRSRV_BRIDGE_IN_PVRSRVPDUMPCOMMENT *)_pv_psPVRSRVPDumpCommentIN;
+	PVRSRV_BRIDGE_OUT_PVRSRVPDUMPCOMMENT * psPVRSRVPDumpCommentOUT = (PVRSRV_BRIDGE_OUT_PVRSRVPDUMPCOMMENT *)_pv_psPVRSRVPDumpCommentOUT;
 	IMG_CHAR *uiCommentInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -504,12 +504,12 @@ PVRSRVPDumpComment_exit:
 
 static IMG_INT
 PVRSRVBridgePVRSRVPDumpSetFrame(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_PVRSRVPDUMPSETFRAME *
-				psPVRSRVPDumpSetFrameIN,
-				PVRSRV_BRIDGE_OUT_PVRSRVPDUMPSETFRAME *
-				psPVRSRVPDumpSetFrameOUT,
+				void *_pv_psPVRSRVPDumpSetFrameIN,
+				void *_pv_psPVRSRVPDumpSetFrameOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PVRSRVPDUMPSETFRAME * psPVRSRVPDumpSetFrameIN = (PVRSRV_BRIDGE_IN_PVRSRVPDUMPSETFRAME *)_pv_psPVRSRVPDumpSetFrameIN;
+	PVRSRV_BRIDGE_OUT_PVRSRVPDUMPSETFRAME * psPVRSRVPDumpSetFrameOUT = (PVRSRV_BRIDGE_OUT_PVRSRVPDUMPSETFRAME *)_pv_psPVRSRVPDumpSetFrameOUT;
 
 	psPVRSRVPDumpSetFrameOUT->eError =
 	    PDumpSetFrameKM(psConnection, OSGetDevNode(psConnection),
@@ -520,12 +520,12 @@ PVRSRVBridgePVRSRVPDumpSetFrame(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgePDumpDataDescriptor(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_PDUMPDATADESCRIPTOR *
-				psPDumpDataDescriptorIN,
-				PVRSRV_BRIDGE_OUT_PDUMPDATADESCRIPTOR *
-				psPDumpDataDescriptorOUT,
+				void *_pv_psPDumpDataDescriptorIN,
+				void *_pv_psPDumpDataDescriptorOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PDUMPDATADESCRIPTOR * psPDumpDataDescriptorIN = (PVRSRV_BRIDGE_IN_PDUMPDATADESCRIPTOR *)_pv_psPDumpDataDescriptorIN;
+	PVRSRV_BRIDGE_OUT_PDUMPDATADESCRIPTOR * psPDumpDataDescriptorOUT = (PVRSRV_BRIDGE_OUT_PDUMPDATADESCRIPTOR *)_pv_psPDumpDataDescriptorOUT;
 	IMG_HANDLE hDevmemCtx = psPDumpDataDescriptorIN->hDevmemCtx;
 	DEVMEMINT_CTX *psDevmemCtxInt = NULL;
 	IMG_CHAR *uiFileNameInt = NULL;

@@ -52,6 +52,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "syscommon.h"
 #include "sysconfig.h"
 #include "physheap.h"
+#include <linux/dma-mapping.h>
 #if defined(SUPPORT_ION)
 #include "ion_support.h"
 #endif
@@ -232,6 +233,8 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 
 #if defined(CONFIG_MACH_MT6761)
 	dma_set_mask(pvOSDevice, DMA_BIT_MASK(32));
+#else
+	dma_set_mask_and_coherent(pvOSDevice, DMA_BIT_MASK(40));
 #endif
 
 	/* Setup RGX specific data */
@@ -245,20 +248,29 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 #if defined(MTK_CONFIG_OF) && defined(CONFIG_OF)
 	/* MTK: using device tree */
 	{
-		struct resource *irq_res;
 		struct resource *reg_res;
+		int rgx_irq;
 
 		gpsPVRCfgDev = to_platform_device((struct device *)pvOSDevice);
-		irq_res = platform_get_resource(gpsPVRCfgDev,
-						IORESOURCE_IRQ, 0);
 
-		if (irq_res) {
-			gsDevices[0].ui32IRQ = irq_res->start;
-			g32SysIrq = irq_res->start;
+		/*
+		 * Modern kernels do not materialise DT interrupts as
+		 * IORESOURCE_IRQ entries on OF platform devices, so
+		 * platform_get_resource(IORESOURCE_IRQ) always fails here.
+		 * Fetch the Linux virq through the platform IRQ API instead.
+		 */
+		rgx_irq = platform_get_irq_byname(gpsPVRCfgDev, "RGX");
+		if (rgx_irq < 0)
+			rgx_irq = platform_get_irq(gpsPVRCfgDev, 0);
 
-			PVR_LOG(("irq_res = 0x%x", (int)irq_res->start));
+		if (rgx_irq >= 0) {
+			gsDevices[0].ui32IRQ = (IMG_UINT32) rgx_irq;
+			g32SysIrq = rgx_irq;
+
+			PVR_LOG(("rgx irq = %d", rgx_irq));
 		} else {
-			PVR_DPF((PVR_DBG_ERROR, "irq_res = NULL!"));
+			PVR_DPF((PVR_DBG_ERROR,
+				 "rgx irq not available (%d)", rgx_irq));
 			return PVRSRV_ERROR_INIT_FAILURE;
 		}
 

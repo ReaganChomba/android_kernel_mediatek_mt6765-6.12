@@ -67,14 +67,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVRGXTDMDestroyTransferContextKM(void *pvData)
+{
+	return PVRSRVRGXTDMDestroyTransferContextKM(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVRGXTDMReleaseSharedMemoryKM(void *pvData)
+{
+	return PVRSRVRGXTDMReleaseSharedMemoryKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeRGXTDMCreateTransferContext(IMG_UINT32 ui32DispatchTableEntry,
-					PVRSRV_BRIDGE_IN_RGXTDMCREATETRANSFERCONTEXT
-					* psRGXTDMCreateTransferContextIN,
-					PVRSRV_BRIDGE_OUT_RGXTDMCREATETRANSFERCONTEXT
-					* psRGXTDMCreateTransferContextOUT,
+					void *_pv_psRGXTDMCreateTransferContextIN,
+					void *_pv_psRGXTDMCreateTransferContextOUT,
 					CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMCREATETRANSFERCONTEXT
+					* psRGXTDMCreateTransferContextIN = (PVRSRV_BRIDGE_IN_RGXTDMCREATETRANSFERCONTEXT
+					*)_pv_psRGXTDMCreateTransferContextIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMCREATETRANSFERCONTEXT
+					* psRGXTDMCreateTransferContextOUT = (PVRSRV_BRIDGE_OUT_RGXTDMCREATETRANSFERCONTEXT
+					*)_pv_psRGXTDMCreateTransferContextOUT;
 	IMG_BYTE *psFrameworkCmdInt = NULL;
 	IMG_HANDLE hPrivData = psRGXTDMCreateTransferContextIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
@@ -224,8 +239,7 @@ PVRSRVBridgeRGXTDMCreateTransferContext(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psTransferContextInt,
 				      PVRSRV_HANDLE_TYPE_RGX_SERVER_TQ_TDM_CONTEXT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVRGXTDMDestroyTransferContextKM);
+				      _pvr_cfi_release_PVRSRVRGXTDMDestroyTransferContextKM);
 	if (unlikely(psRGXTDMCreateTransferContextOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -274,12 +288,16 @@ RGXTDMCreateTransferContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMDestroyTransferContext(IMG_UINT32 ui32DispatchTableEntry,
-					 PVRSRV_BRIDGE_IN_RGXTDMDESTROYTRANSFERCONTEXT
-					 * psRGXTDMDestroyTransferContextIN,
-					 PVRSRV_BRIDGE_OUT_RGXTDMDESTROYTRANSFERCONTEXT
-					 * psRGXTDMDestroyTransferContextOUT,
+					 void *_pv_psRGXTDMDestroyTransferContextIN,
+					 void *_pv_psRGXTDMDestroyTransferContextOUT,
 					 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMDESTROYTRANSFERCONTEXT
+					 * psRGXTDMDestroyTransferContextIN = (PVRSRV_BRIDGE_IN_RGXTDMDESTROYTRANSFERCONTEXT
+					 *)_pv_psRGXTDMDestroyTransferContextIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMDESTROYTRANSFERCONTEXT
+					 * psRGXTDMDestroyTransferContextOUT = (PVRSRV_BRIDGE_OUT_RGXTDMDESTROYTRANSFERCONTEXT
+					 *)_pv_psRGXTDMDestroyTransferContextOUT;
 
 	{
 		PVRSRV_DEVICE_NODE *psDeviceNode = OSGetDevNode(psConnection);
@@ -329,14 +347,16 @@ RGXTDMDestroyTransferContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMSetTransferContextPriority(IMG_UINT32 ui32DispatchTableEntry,
-					     PVRSRV_BRIDGE_IN_RGXTDMSETTRANSFERCONTEXTPRIORITY
-					     *
-					     psRGXTDMSetTransferContextPriorityIN,
-					     PVRSRV_BRIDGE_OUT_RGXTDMSETTRANSFERCONTEXTPRIORITY
-					     *
-					     psRGXTDMSetTransferContextPriorityOUT,
+					     void *_pv_psRGXTDMSetTransferContextPriorityIN,
+					     void *_pv_psRGXTDMSetTransferContextPriorityOUT,
 					     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMSETTRANSFERCONTEXTPRIORITY
+					     * psRGXTDMSetTransferContextPriorityIN = (PVRSRV_BRIDGE_IN_RGXTDMSETTRANSFERCONTEXTPRIORITY
+					     *)_pv_psRGXTDMSetTransferContextPriorityIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMSETTRANSFERCONTEXTPRIORITY
+					     * psRGXTDMSetTransferContextPriorityOUT = (PVRSRV_BRIDGE_OUT_RGXTDMSETTRANSFERCONTEXTPRIORITY
+					     *)_pv_psRGXTDMSetTransferContextPriorityOUT;
 	IMG_HANDLE hTransferContext =
 	    psRGXTDMSetTransferContextPriorityIN->hTransferContext;
 	RGX_SERVER_TQ_TDM_CONTEXT *psTransferContextInt = NULL;
@@ -402,12 +422,16 @@ RGXTDMSetTransferContextPriority_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMNotifyWriteOffsetUpdate(IMG_UINT32 ui32DispatchTableEntry,
-					  PVRSRV_BRIDGE_IN_RGXTDMNOTIFYWRITEOFFSETUPDATE
-					  * psRGXTDMNotifyWriteOffsetUpdateIN,
-					  PVRSRV_BRIDGE_OUT_RGXTDMNOTIFYWRITEOFFSETUPDATE
-					  * psRGXTDMNotifyWriteOffsetUpdateOUT,
+					  void *_pv_psRGXTDMNotifyWriteOffsetUpdateIN,
+					  void *_pv_psRGXTDMNotifyWriteOffsetUpdateOUT,
 					  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMNOTIFYWRITEOFFSETUPDATE
+					  * psRGXTDMNotifyWriteOffsetUpdateIN = (PVRSRV_BRIDGE_IN_RGXTDMNOTIFYWRITEOFFSETUPDATE
+					  *)_pv_psRGXTDMNotifyWriteOffsetUpdateIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMNOTIFYWRITEOFFSETUPDATE
+					  * psRGXTDMNotifyWriteOffsetUpdateOUT = (PVRSRV_BRIDGE_OUT_RGXTDMNOTIFYWRITEOFFSETUPDATE
+					  *)_pv_psRGXTDMNotifyWriteOffsetUpdateOUT;
 	IMG_HANDLE hTransferContext =
 	    psRGXTDMNotifyWriteOffsetUpdateIN->hTransferContext;
 	RGX_SERVER_TQ_TDM_CONTEXT *psTransferContextInt = NULL;
@@ -470,12 +494,12 @@ RGXTDMNotifyWriteOffsetUpdate_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMSubmitTransfer2(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_RGXTDMSUBMITTRANSFER2 *
-				  psRGXTDMSubmitTransfer2IN,
-				  PVRSRV_BRIDGE_OUT_RGXTDMSUBMITTRANSFER2 *
-				  psRGXTDMSubmitTransfer2OUT,
+				  void *_pv_psRGXTDMSubmitTransfer2IN,
+				  void *_pv_psRGXTDMSubmitTransfer2OUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMSUBMITTRANSFER2 * psRGXTDMSubmitTransfer2IN = (PVRSRV_BRIDGE_IN_RGXTDMSUBMITTRANSFER2 *)_pv_psRGXTDMSubmitTransfer2IN;
+	PVRSRV_BRIDGE_OUT_RGXTDMSUBMITTRANSFER2 * psRGXTDMSubmitTransfer2OUT = (PVRSRV_BRIDGE_OUT_RGXTDMSUBMITTRANSFER2 *)_pv_psRGXTDMSubmitTransfer2OUT;
 	IMG_HANDLE hTransferContext =
 	    psRGXTDMSubmitTransfer2IN->hTransferContext;
 	RGX_SERVER_TQ_TDM_CONTEXT *psTransferContextInt = NULL;
@@ -951,12 +975,12 @@ RGXTDMSubmitTransfer2_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMGetSharedMemory(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_RGXTDMGETSHAREDMEMORY *
-				  psRGXTDMGetSharedMemoryIN,
-				  PVRSRV_BRIDGE_OUT_RGXTDMGETSHAREDMEMORY *
-				  psRGXTDMGetSharedMemoryOUT,
+				  void *_pv_psRGXTDMGetSharedMemoryIN,
+				  void *_pv_psRGXTDMGetSharedMemoryOUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMGETSHAREDMEMORY * psRGXTDMGetSharedMemoryIN = (PVRSRV_BRIDGE_IN_RGXTDMGETSHAREDMEMORY *)_pv_psRGXTDMGetSharedMemoryIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMGETSHAREDMEMORY * psRGXTDMGetSharedMemoryOUT = (PVRSRV_BRIDGE_OUT_RGXTDMGETSHAREDMEMORY *)_pv_psRGXTDMGetSharedMemoryOUT;
 	PMR *psCLIPMRMemInt = NULL;
 	PMR *psUSCPMRMemInt = NULL;
 
@@ -996,8 +1020,7 @@ PVRSRVBridgeRGXTDMGetSharedMemory(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psCLIPMRMemInt,
 				      PVRSRV_HANDLE_TYPE_PMR_LOCAL_EXPORT_HANDLE,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVRGXTDMReleaseSharedMemoryKM);
+				      _pvr_cfi_release_PVRSRVRGXTDMReleaseSharedMemoryKM);
 	if (unlikely(psRGXTDMGetSharedMemoryOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -1010,8 +1033,7 @@ PVRSRVBridgeRGXTDMGetSharedMemory(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psUSCPMRMemInt,
 				      PVRSRV_HANDLE_TYPE_PMR_LOCAL_EXPORT_HANDLE,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVRGXTDMReleaseSharedMemoryKM);
+				      _pvr_cfi_release_PVRSRVRGXTDMReleaseSharedMemoryKM);
 	if (unlikely(psRGXTDMGetSharedMemoryOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -1040,12 +1062,16 @@ RGXTDMGetSharedMemory_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMReleaseSharedMemory(IMG_UINT32 ui32DispatchTableEntry,
-				      PVRSRV_BRIDGE_IN_RGXTDMRELEASESHAREDMEMORY
-				      * psRGXTDMReleaseSharedMemoryIN,
-				      PVRSRV_BRIDGE_OUT_RGXTDMRELEASESHAREDMEMORY
-				      * psRGXTDMReleaseSharedMemoryOUT,
+				      void *_pv_psRGXTDMReleaseSharedMemoryIN,
+				      void *_pv_psRGXTDMReleaseSharedMemoryOUT,
 				      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMRELEASESHAREDMEMORY
+				      * psRGXTDMReleaseSharedMemoryIN = (PVRSRV_BRIDGE_IN_RGXTDMRELEASESHAREDMEMORY
+				      *)_pv_psRGXTDMReleaseSharedMemoryIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMRELEASESHAREDMEMORY
+				      * psRGXTDMReleaseSharedMemoryOUT = (PVRSRV_BRIDGE_OUT_RGXTDMRELEASESHAREDMEMORY
+				      *)_pv_psRGXTDMReleaseSharedMemoryOUT;
 
 	{
 		PVRSRV_DEVICE_NODE *psDeviceNode = OSGetDevNode(psConnection);
@@ -1094,14 +1120,16 @@ RGXTDMReleaseSharedMemory_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXTDMSetTransferContextProperty(IMG_UINT32 ui32DispatchTableEntry,
-					     PVRSRV_BRIDGE_IN_RGXTDMSETTRANSFERCONTEXTPROPERTY
-					     *
-					     psRGXTDMSetTransferContextPropertyIN,
-					     PVRSRV_BRIDGE_OUT_RGXTDMSETTRANSFERCONTEXTPROPERTY
-					     *
-					     psRGXTDMSetTransferContextPropertyOUT,
+					     void *_pv_psRGXTDMSetTransferContextPropertyIN,
+					     void *_pv_psRGXTDMSetTransferContextPropertyOUT,
 					     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXTDMSETTRANSFERCONTEXTPROPERTY
+					     * psRGXTDMSetTransferContextPropertyIN = (PVRSRV_BRIDGE_IN_RGXTDMSETTRANSFERCONTEXTPROPERTY
+					     *)_pv_psRGXTDMSetTransferContextPropertyIN;
+	PVRSRV_BRIDGE_OUT_RGXTDMSETTRANSFERCONTEXTPROPERTY
+					     * psRGXTDMSetTransferContextPropertyOUT = (PVRSRV_BRIDGE_OUT_RGXTDMSETTRANSFERCONTEXTPROPERTY
+					     *)_pv_psRGXTDMSetTransferContextPropertyOUT;
 	IMG_HANDLE hTransferContext =
 	    psRGXTDMSetTransferContextPropertyIN->hTransferContext;
 	RGX_SERVER_TQ_TDM_CONTEXT *psTransferContextInt = NULL;

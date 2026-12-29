@@ -48,7 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #if defined(LINUX) && defined(__KERNEL__)
 #include <linux/types.h>
 #else
-#include <stddef.h>
+#include <linux/stddef.h>
 #endif
 #if !(defined(LINUX) && defined(__KERNEL__))
 #include <assert.h>
@@ -322,7 +322,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 	#include <linux/compiler.h>
 
 	#if !defined(__fallthrough)
-		#if defined(__GNUC__) && GCC_VERSION_AT_LEAST(7, 0)
+		#if defined(__clang__) || (defined(__GNUC__) && GCC_VERSION_AT_LEAST(7, 0))
 			#define __fallthrough __attribute__((__fallthrough__))
 		#else
 			#define __fallthrough

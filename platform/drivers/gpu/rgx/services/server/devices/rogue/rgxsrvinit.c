@@ -302,7 +302,7 @@ static INLINE void GetApphints(PVRSRV_RGXDEV_INFO *psDevInfo, RGX_SRVINIT_APPHIN
 	void *pvParamState = SrvInitParamOpen();
 	IMG_UINT32 ui32ParamTemp;
 	IMG_BOOL bS7TopInfra = IMG_FALSE, bE42290 = IMG_FALSE, bTPUFiltermodeCtrl = IMG_FALSE;
-	IMG_BOOL bE42606 = IMG_FALSE, bAXIACELite = IMG_FALSE;
+	IMG_BOOL bE42606 = IMG_FALSE, bAXIACELite __maybe_unused = IMG_FALSE;
 
 	if (RGX_IS_FEATURE_SUPPORTED(psDevInfo, S7_TOP_INFRASTRUCTURE))
 	{
@@ -1275,7 +1275,7 @@ _ParseHTBAppHints(PVRSRV_DEVICE_NODE *psDeviceNode)
 {
 	void *pvParamState = NULL;
 	IMG_UINT32 ui32LogType;
-	IMG_BOOL bAnyLogGroupConfigured;
+	IMG_BOOL bAnyLogGroupConfigured __maybe_unused;
 	IMG_UINT32 ui32BufferSize;
 	IMG_UINT32 ui32OpMode;
 

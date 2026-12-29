@@ -65,14 +65,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_RIDeleteMEMDESCEntryKM(void *pvData)
+{
+	return RIDeleteMEMDESCEntryKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeRIWritePMREntry(IMG_UINT32 ui32DispatchTableEntry,
-			    PVRSRV_BRIDGE_IN_RIWRITEPMRENTRY *
-			    psRIWritePMREntryIN,
-			    PVRSRV_BRIDGE_OUT_RIWRITEPMRENTRY *
-			    psRIWritePMREntryOUT,
+			    void *_pv_psRIWritePMREntryIN,
+			    void *_pv_psRIWritePMREntryOUT,
 			    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIWRITEPMRENTRY * psRIWritePMREntryIN = (PVRSRV_BRIDGE_IN_RIWRITEPMRENTRY *)_pv_psRIWritePMREntryIN;
+	PVRSRV_BRIDGE_OUT_RIWRITEPMRENTRY * psRIWritePMREntryOUT = (PVRSRV_BRIDGE_OUT_RIWRITEPMRENTRY *)_pv_psRIWritePMREntryOUT;
 	IMG_HANDLE hPMRHandle = psRIWritePMREntryIN->hPMRHandle;
 	PMR *psPMRHandleInt = NULL;
 
@@ -116,12 +123,12 @@ RIWritePMREntry_exit:
 
 static IMG_INT
 PVRSRVBridgeRIWriteMEMDESCEntry(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RIWRITEMEMDESCENTRY *
-				psRIWriteMEMDESCEntryIN,
-				PVRSRV_BRIDGE_OUT_RIWRITEMEMDESCENTRY *
-				psRIWriteMEMDESCEntryOUT,
+				void *_pv_psRIWriteMEMDESCEntryIN,
+				void *_pv_psRIWriteMEMDESCEntryOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIWRITEMEMDESCENTRY * psRIWriteMEMDESCEntryIN = (PVRSRV_BRIDGE_IN_RIWRITEMEMDESCENTRY *)_pv_psRIWriteMEMDESCEntryIN;
+	PVRSRV_BRIDGE_OUT_RIWRITEMEMDESCENTRY * psRIWriteMEMDESCEntryOUT = (PVRSRV_BRIDGE_OUT_RIWRITEMEMDESCENTRY *)_pv_psRIWriteMEMDESCEntryOUT;
 	IMG_HANDLE hPMRHandle = psRIWriteMEMDESCEntryIN->hPMRHandle;
 	PMR *psPMRHandleInt = NULL;
 	IMG_CHAR *uiTextBInt = NULL;
@@ -249,8 +256,7 @@ PVRSRVBridgeRIWriteMEMDESCEntry(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psRIHandleInt,
 				      PVRSRV_HANDLE_TYPE_RI_HANDLE,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RIDeleteMEMDESCEntryKM);
+				      _pvr_cfi_release_RIDeleteMEMDESCEntryKM);
 	if (unlikely(psRIWriteMEMDESCEntryOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -298,12 +304,12 @@ RIWriteMEMDESCEntry_exit:
 
 static IMG_INT
 PVRSRVBridgeRIWriteProcListEntry(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_RIWRITEPROCLISTENTRY *
-				 psRIWriteProcListEntryIN,
-				 PVRSRV_BRIDGE_OUT_RIWRITEPROCLISTENTRY *
-				 psRIWriteProcListEntryOUT,
+				 void *_pv_psRIWriteProcListEntryIN,
+				 void *_pv_psRIWriteProcListEntryOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIWRITEPROCLISTENTRY * psRIWriteProcListEntryIN = (PVRSRV_BRIDGE_IN_RIWRITEPROCLISTENTRY *)_pv_psRIWriteProcListEntryIN;
+	PVRSRV_BRIDGE_OUT_RIWRITEPROCLISTENTRY * psRIWriteProcListEntryOUT = (PVRSRV_BRIDGE_OUT_RIWRITEPROCLISTENTRY *)_pv_psRIWriteProcListEntryOUT;
 	IMG_CHAR *uiTextBInt = NULL;
 	RI_HANDLE psRIHandleInt = NULL;
 
@@ -408,8 +414,7 @@ PVRSRVBridgeRIWriteProcListEntry(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psRIHandleInt,
 				      PVRSRV_HANDLE_TYPE_RI_HANDLE,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RIDeleteMEMDESCEntryKM);
+				      _pvr_cfi_release_RIDeleteMEMDESCEntryKM);
 	if (unlikely(psRIWriteProcListEntryOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -444,12 +449,12 @@ RIWriteProcListEntry_exit:
 
 static IMG_INT
 PVRSRVBridgeRIUpdateMEMDESCAddr(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RIUPDATEMEMDESCADDR *
-				psRIUpdateMEMDESCAddrIN,
-				PVRSRV_BRIDGE_OUT_RIUPDATEMEMDESCADDR *
-				psRIUpdateMEMDESCAddrOUT,
+				void *_pv_psRIUpdateMEMDESCAddrIN,
+				void *_pv_psRIUpdateMEMDESCAddrOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIUPDATEMEMDESCADDR * psRIUpdateMEMDESCAddrIN = (PVRSRV_BRIDGE_IN_RIUPDATEMEMDESCADDR *)_pv_psRIUpdateMEMDESCAddrIN;
+	PVRSRV_BRIDGE_OUT_RIUPDATEMEMDESCADDR * psRIUpdateMEMDESCAddrOUT = (PVRSRV_BRIDGE_OUT_RIUPDATEMEMDESCADDR *)_pv_psRIUpdateMEMDESCAddrOUT;
 	IMG_HANDLE hRIHandle = psRIUpdateMEMDESCAddrIN->hRIHandle;
 	RI_HANDLE psRIHandleInt = NULL;
 
@@ -494,12 +499,12 @@ RIUpdateMEMDESCAddr_exit:
 
 static IMG_INT
 PVRSRVBridgeRIDeleteMEMDESCEntry(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_RIDELETEMEMDESCENTRY *
-				 psRIDeleteMEMDESCEntryIN,
-				 PVRSRV_BRIDGE_OUT_RIDELETEMEMDESCENTRY *
-				 psRIDeleteMEMDESCEntryOUT,
+				 void *_pv_psRIDeleteMEMDESCEntryIN,
+				 void *_pv_psRIDeleteMEMDESCEntryOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIDELETEMEMDESCENTRY * psRIDeleteMEMDESCEntryIN = (PVRSRV_BRIDGE_IN_RIDELETEMEMDESCENTRY *)_pv_psRIDeleteMEMDESCEntryIN;
+	PVRSRV_BRIDGE_OUT_RIDELETEMEMDESCENTRY * psRIDeleteMEMDESCEntryOUT = (PVRSRV_BRIDGE_OUT_RIDELETEMEMDESCENTRY *)_pv_psRIDeleteMEMDESCEntryOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -532,10 +537,12 @@ RIDeleteMEMDESCEntry_exit:
 
 static IMG_INT
 PVRSRVBridgeRIDumpList(IMG_UINT32 ui32DispatchTableEntry,
-		       PVRSRV_BRIDGE_IN_RIDUMPLIST * psRIDumpListIN,
-		       PVRSRV_BRIDGE_OUT_RIDUMPLIST * psRIDumpListOUT,
+		       void *_pv_psRIDumpListIN,
+		       void *_pv_psRIDumpListOUT,
 		       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIDUMPLIST * psRIDumpListIN = (PVRSRV_BRIDGE_IN_RIDUMPLIST *)_pv_psRIDumpListIN;
+	PVRSRV_BRIDGE_OUT_RIDUMPLIST * psRIDumpListOUT = (PVRSRV_BRIDGE_OUT_RIDUMPLIST *)_pv_psRIDumpListOUT;
 	IMG_HANDLE hPMRHandle = psRIDumpListIN->hPMRHandle;
 	PMR *psPMRHandleInt = NULL;
 
@@ -579,10 +586,12 @@ RIDumpList_exit:
 
 static IMG_INT
 PVRSRVBridgeRIDumpAll(IMG_UINT32 ui32DispatchTableEntry,
-		      PVRSRV_BRIDGE_IN_RIDUMPALL * psRIDumpAllIN,
-		      PVRSRV_BRIDGE_OUT_RIDUMPALL * psRIDumpAllOUT,
+		      void *_pv_psRIDumpAllIN,
+		      void *_pv_psRIDumpAllOUT,
 		      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIDUMPALL * psRIDumpAllIN = (PVRSRV_BRIDGE_IN_RIDUMPALL *)_pv_psRIDumpAllIN;
+	PVRSRV_BRIDGE_OUT_RIDUMPALL * psRIDumpAllOUT = (PVRSRV_BRIDGE_OUT_RIDUMPALL *)_pv_psRIDumpAllOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psConnection);
 	PVR_UNREFERENCED_PARAMETER(psRIDumpAllIN);
@@ -594,10 +603,12 @@ PVRSRVBridgeRIDumpAll(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRIDumpProcess(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_RIDUMPPROCESS * psRIDumpProcessIN,
-			  PVRSRV_BRIDGE_OUT_RIDUMPPROCESS * psRIDumpProcessOUT,
+			  void *_pv_psRIDumpProcessIN,
+			  void *_pv_psRIDumpProcessOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIDUMPPROCESS * psRIDumpProcessIN = (PVRSRV_BRIDGE_IN_RIDUMPPROCESS *)_pv_psRIDumpProcessIN;
+	PVRSRV_BRIDGE_OUT_RIDUMPPROCESS * psRIDumpProcessOUT = (PVRSRV_BRIDGE_OUT_RIDUMPPROCESS *)_pv_psRIDumpProcessOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psConnection);
 
@@ -609,12 +620,14 @@ PVRSRVBridgeRIDumpProcess(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRIWritePMREntryWithOwner(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_RIWRITEPMRENTRYWITHOWNER *
-				     psRIWritePMREntryWithOwnerIN,
-				     PVRSRV_BRIDGE_OUT_RIWRITEPMRENTRYWITHOWNER
-				     * psRIWritePMREntryWithOwnerOUT,
+				     void *_pv_psRIWritePMREntryWithOwnerIN,
+				     void *_pv_psRIWritePMREntryWithOwnerOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RIWRITEPMRENTRYWITHOWNER * psRIWritePMREntryWithOwnerIN = (PVRSRV_BRIDGE_IN_RIWRITEPMRENTRYWITHOWNER *)_pv_psRIWritePMREntryWithOwnerIN;
+	PVRSRV_BRIDGE_OUT_RIWRITEPMRENTRYWITHOWNER
+				     * psRIWritePMREntryWithOwnerOUT = (PVRSRV_BRIDGE_OUT_RIWRITEPMRENTRYWITHOWNER
+				     *)_pv_psRIWritePMREntryWithOwnerOUT;
 	IMG_HANDLE hPMRHandle = psRIWritePMREntryWithOwnerIN->hPMRHandle;
 	PMR *psPMRHandleInt = NULL;
 

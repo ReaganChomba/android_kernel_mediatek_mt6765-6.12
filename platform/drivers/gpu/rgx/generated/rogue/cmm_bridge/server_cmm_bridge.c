@@ -68,14 +68,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_DevmemIntCtxDestroy(void *pvData)
+{
+	return DevmemIntCtxDestroy(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_DevmemIntUnexportCtx(void *pvData)
+{
+	return DevmemIntUnexportCtx(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeDevmemIntExportCtx(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_DEVMEMINTEXPORTCTX *
-			       psDevmemIntExportCtxIN,
-			       PVRSRV_BRIDGE_OUT_DEVMEMINTEXPORTCTX *
-			       psDevmemIntExportCtxOUT,
+			       void *_pv_psDevmemIntExportCtxIN,
+			       void *_pv_psDevmemIntExportCtxOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVMEMINTEXPORTCTX * psDevmemIntExportCtxIN = (PVRSRV_BRIDGE_IN_DEVMEMINTEXPORTCTX *)_pv_psDevmemIntExportCtxIN;
+	PVRSRV_BRIDGE_OUT_DEVMEMINTEXPORTCTX * psDevmemIntExportCtxOUT = (PVRSRV_BRIDGE_OUT_DEVMEMINTEXPORTCTX *)_pv_psDevmemIntExportCtxOUT;
 	IMG_HANDLE hContext = psDevmemIntExportCtxIN->hContext;
 	DEVMEMINT_CTX *psContextInt = NULL;
 	IMG_HANDLE hPMR = psDevmemIntExportCtxIN->hPMR;
@@ -130,8 +141,7 @@ PVRSRVBridgeDevmemIntExportCtx(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psContextExportInt,
 				      PVRSRV_HANDLE_TYPE_DEVMEMINT_CTX_EXPORT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_NONE,
-				      (PFN_HANDLE_RELEASE) &
-				      DevmemIntUnexportCtx);
+				      _pvr_cfi_release_DevmemIntUnexportCtx);
 	if (unlikely(psDevmemIntExportCtxOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -179,12 +189,12 @@ DevmemIntExportCtx_exit:
 
 static IMG_INT
 PVRSRVBridgeDevmemIntUnexportCtx(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_DEVMEMINTUNEXPORTCTX *
-				 psDevmemIntUnexportCtxIN,
-				 PVRSRV_BRIDGE_OUT_DEVMEMINTUNEXPORTCTX *
-				 psDevmemIntUnexportCtxOUT,
+				 void *_pv_psDevmemIntUnexportCtxIN,
+				 void *_pv_psDevmemIntUnexportCtxOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVMEMINTUNEXPORTCTX * psDevmemIntUnexportCtxIN = (PVRSRV_BRIDGE_IN_DEVMEMINTUNEXPORTCTX *)_pv_psDevmemIntUnexportCtxIN;
+	PVRSRV_BRIDGE_OUT_DEVMEMINTUNEXPORTCTX * psDevmemIntUnexportCtxOUT = (PVRSRV_BRIDGE_OUT_DEVMEMINTUNEXPORTCTX *)_pv_psDevmemIntUnexportCtxOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -218,12 +228,16 @@ DevmemIntUnexportCtx_exit:
 
 static IMG_INT
 PVRSRVBridgeDevmemIntAcquireRemoteCtx(IMG_UINT32 ui32DispatchTableEntry,
-				      PVRSRV_BRIDGE_IN_DEVMEMINTACQUIREREMOTECTX
-				      * psDevmemIntAcquireRemoteCtxIN,
-				      PVRSRV_BRIDGE_OUT_DEVMEMINTACQUIREREMOTECTX
-				      * psDevmemIntAcquireRemoteCtxOUT,
+				      void *_pv_psDevmemIntAcquireRemoteCtxIN,
+				      void *_pv_psDevmemIntAcquireRemoteCtxOUT,
 				      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVMEMINTACQUIREREMOTECTX
+				      * psDevmemIntAcquireRemoteCtxIN = (PVRSRV_BRIDGE_IN_DEVMEMINTACQUIREREMOTECTX
+				      *)_pv_psDevmemIntAcquireRemoteCtxIN;
+	PVRSRV_BRIDGE_OUT_DEVMEMINTACQUIREREMOTECTX
+				      * psDevmemIntAcquireRemoteCtxOUT = (PVRSRV_BRIDGE_OUT_DEVMEMINTACQUIREREMOTECTX
+				      *)_pv_psDevmemIntAcquireRemoteCtxOUT;
 	IMG_HANDLE hPMR = psDevmemIntAcquireRemoteCtxIN->hPMR;
 	PMR *psPMRInt = NULL;
 	DEVMEMINT_CTX *psContextInt = NULL;
@@ -266,8 +280,7 @@ PVRSRVBridgeDevmemIntAcquireRemoteCtx(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psContextInt,
 				      PVRSRV_HANDLE_TYPE_DEVMEMINT_CTX,
 				      PVRSRV_HANDLE_ALLOC_FLAG_NONE,
-				      (PFN_HANDLE_RELEASE) &
-				      DevmemIntCtxDestroy);
+				      _pvr_cfi_release_DevmemIntCtxDestroy);
 	if (unlikely(psDevmemIntAcquireRemoteCtxOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);

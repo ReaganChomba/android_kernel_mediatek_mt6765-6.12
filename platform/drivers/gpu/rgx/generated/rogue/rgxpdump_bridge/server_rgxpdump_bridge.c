@@ -67,12 +67,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgePDumpTraceBuffer(IMG_UINT32 ui32DispatchTableEntry,
-			     PVRSRV_BRIDGE_IN_PDUMPTRACEBUFFER *
-			     psPDumpTraceBufferIN,
-			     PVRSRV_BRIDGE_OUT_PDUMPTRACEBUFFER *
-			     psPDumpTraceBufferOUT,
+			     void *_pv_psPDumpTraceBufferIN,
+			     void *_pv_psPDumpTraceBufferOUT,
 			     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PDUMPTRACEBUFFER * psPDumpTraceBufferIN = (PVRSRV_BRIDGE_IN_PDUMPTRACEBUFFER *)_pv_psPDumpTraceBufferIN;
+	PVRSRV_BRIDGE_OUT_PDUMPTRACEBUFFER * psPDumpTraceBufferOUT = (PVRSRV_BRIDGE_OUT_PDUMPTRACEBUFFER *)_pv_psPDumpTraceBufferOUT;
 
 	psPDumpTraceBufferOUT->eError =
 	    PVRSRVPDumpTraceBufferKM(psConnection, OSGetDevNode(psConnection),
@@ -83,12 +83,12 @@ PVRSRVBridgePDumpTraceBuffer(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgePDumpSignatureBuffer(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_PDUMPSIGNATUREBUFFER *
-				 psPDumpSignatureBufferIN,
-				 PVRSRV_BRIDGE_OUT_PDUMPSIGNATUREBUFFER *
-				 psPDumpSignatureBufferOUT,
+				 void *_pv_psPDumpSignatureBufferIN,
+				 void *_pv_psPDumpSignatureBufferOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PDUMPSIGNATUREBUFFER * psPDumpSignatureBufferIN = (PVRSRV_BRIDGE_IN_PDUMPSIGNATUREBUFFER *)_pv_psPDumpSignatureBufferIN;
+	PVRSRV_BRIDGE_OUT_PDUMPSIGNATUREBUFFER * psPDumpSignatureBufferOUT = (PVRSRV_BRIDGE_OUT_PDUMPSIGNATUREBUFFER *)_pv_psPDumpSignatureBufferOUT;
 
 	psPDumpSignatureBufferOUT->eError =
 	    PVRSRVPDumpSignatureBufferKM(psConnection,
@@ -101,12 +101,12 @@ PVRSRVBridgePDumpSignatureBuffer(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgePDumpCRCSignatureCheck(IMG_UINT32 ui32DispatchTableEntry,
-				   PVRSRV_BRIDGE_IN_PDUMPCRCSIGNATURECHECK *
-				   psPDumpCRCSignatureCheckIN,
-				   PVRSRV_BRIDGE_OUT_PDUMPCRCSIGNATURECHECK *
-				   psPDumpCRCSignatureCheckOUT,
+				   void *_pv_psPDumpCRCSignatureCheckIN,
+				   void *_pv_psPDumpCRCSignatureCheckOUT,
 				   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_PDUMPCRCSIGNATURECHECK * psPDumpCRCSignatureCheckIN = (PVRSRV_BRIDGE_IN_PDUMPCRCSIGNATURECHECK *)_pv_psPDumpCRCSignatureCheckIN;
+	PVRSRV_BRIDGE_OUT_PDUMPCRCSIGNATURECHECK * psPDumpCRCSignatureCheckOUT = (PVRSRV_BRIDGE_OUT_PDUMPCRCSIGNATURECHECK *)_pv_psPDumpCRCSignatureCheckOUT;
 
 	psPDumpCRCSignatureCheckOUT->eError =
 	    PVRSRVPDumpCRCSignatureCheckKM(psConnection,

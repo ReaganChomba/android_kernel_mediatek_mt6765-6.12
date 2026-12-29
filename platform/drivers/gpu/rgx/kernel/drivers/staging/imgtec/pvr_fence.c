@@ -72,6 +72,7 @@ static DEFINE_SPINLOCK(pvr_fence_ufo_lut_spinlock);
 
 /* Global kmem_cache for pvr_fence object allocations */
 static struct kmem_cache *pvr_fence_cache;
+static struct workqueue_struct *pvr_fence_destroy_wq;
 static DEFINE_MUTEX(pvr_fence_cache_mutex);
 static u32 pvr_fence_cache_refcount;
 
@@ -142,21 +143,13 @@ pvr_fence_context_fences_dump(struct pvr_fence_context *fctx,
 	list_for_each_entry(pvr_fence, &fctx->fence_list, fence_head) {
 		struct dma_fence *fence = pvr_fence->fence;
 		const char *timeline_value_str = "unknown timeline value";
-		const char *fence_value_str = "unknown fence value";
 
-		pvr_fence->base.ops->fence_value_str(&pvr_fence->base, value,
-						     sizeof(value));
+		snprintf(value, sizeof(value), "%llu", (u64)pvr_fence->base.seqno);
 		PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile,
 				  " @%s", value);
 
 		if (is_pvr_fence(fence))
 			continue;
-
-		if (fence->ops->timeline_value_str) {
-			fence->ops->timeline_value_str(fence, value,
-						       sizeof(value));
-			timeline_value_str = value;
-		}
 
 		PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile,
 				  " | %s: %s (driver: %s)",
@@ -164,11 +157,7 @@ pvr_fence_context_fences_dump(struct pvr_fence_context *fctx,
 				  timeline_value_str,
 				  fence->ops->get_driver_name(fence));
 
-		if (fence->ops->fence_value_str) {
-			fence->ops->fence_value_str(fence, value,
-						    sizeof(value));
-			fence_value_str = value;
-		}
+		snprintf(value, sizeof(value), "%llu", (u64)fence->seqno);
 
 		PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile,
 				  " |  @%s (foreign)", value);
@@ -380,7 +369,7 @@ pvr_fence_context_create(void *dev_cookie,
 	fctx->fence_wq = fence_status_wq;
 
 	fctx->fence_context = dma_fence_context_alloc(1);
-	strlcpy(fctx->name, name, sizeof(fctx->name));
+	strscpy(fctx->name, name, sizeof(fctx->name));
 
 	srv_err = PVRSRVRegisterCmdCompleteNotify(&fctx->cmd_complete_handle,
 #if defined(PVRSRV_SYNC_CHECKPOINT_CCB)
@@ -397,6 +386,9 @@ pvr_fence_context_create(void *dev_cookie,
 
 	/* Create pvr_fence object cache, if not already created */
 	mutex_lock(&pvr_fence_cache_mutex);
+	if (!pvr_fence_destroy_wq)
+		pvr_fence_destroy_wq = alloc_workqueue("pvr_fence_destroy",
+						       WQ_UNBOUND, 0);
 	if (pvr_fence_cache_refcount == 0) {
 		pvr_fence_cache = KMEM_CACHE(pvr_fence, 0);
 		if (!pvr_fence_cache) {
@@ -448,7 +440,25 @@ static void pvr_fence_context_destroy_kref(struct kref *kref)
 
 	trace_pvr_fence_context_destroy_kref(fctx);
 
-	schedule_work(&fctx->destroy_work);
+	if (pvr_fence_destroy_wq)
+		queue_work(pvr_fence_destroy_wq, &fctx->destroy_work);
+	else
+		schedule_work(&fctx->destroy_work);
+}
+
+void pvr_fence_cleanup(void)
+{
+	struct workqueue_struct *wq;
+
+	mutex_lock(&pvr_fence_cache_mutex);
+	wq = pvr_fence_destroy_wq;
+	pvr_fence_destroy_wq = NULL;
+	mutex_unlock(&pvr_fence_cache_mutex);
+
+	if (wq) {
+		flush_workqueue(wq);
+		destroy_workqueue(wq);
+	}
 }
 
 /**
@@ -482,7 +492,7 @@ pvr_fence_get_timeline_name(struct dma_fence *fence)
 	return NULL;
 }
 
-static
+static __maybe_unused
 void pvr_fence_fence_value_str(struct dma_fence *fence, char *str, int size)
 {
 	struct pvr_fence *pvr_fence = to_pvr_fence(fence);
@@ -507,7 +517,7 @@ void pvr_fence_fence_value_str(struct dma_fence *fence, char *str, int size)
 		 "(foreign)" : "");
 }
 
-static
+static __maybe_unused
 void pvr_fence_timeline_value_str(struct dma_fence *fence, char *str, int size)
 {
 	struct pvr_fence *pvr_fence = to_pvr_fence(fence);
@@ -586,8 +596,6 @@ pvr_fence_release(struct dma_fence *fence)
 const struct dma_fence_ops pvr_fence_ops = {
 	.get_driver_name = pvr_fence_get_driver_name,
 	.get_timeline_name = pvr_fence_get_timeline_name,
-	.fence_value_str = pvr_fence_fence_value_str,
-	.timeline_value_str = pvr_fence_timeline_value_str,
 	.enable_signaling = pvr_fence_enable_signaling,
 	.signaled = pvr_fence_is_signaled,
 	.wait = dma_fence_default_wait,
@@ -681,7 +689,7 @@ pvr_fence_foreign_get_timeline_name(struct dma_fence *fence)
 	return "foreign";
 }
 
-static
+static __maybe_unused
 void pvr_fence_foreign_fence_value_str(struct dma_fence *fence, char *str,
 				       int size)
 {
@@ -713,7 +721,7 @@ void pvr_fence_foreign_fence_value_str(struct dma_fence *fence, char *str,
 		 pvr_fence->name);
 }
 
-static
+static __maybe_unused
 void pvr_fence_foreign_timeline_value_str(struct dma_fence *fence, char *str,
 					  int size)
 {
@@ -768,8 +776,6 @@ pvr_fence_foreign_release(struct dma_fence *fence)
 const struct dma_fence_ops pvr_fence_foreign_ops = {
 	.get_driver_name = pvr_fence_foreign_get_driver_name,
 	.get_timeline_name = pvr_fence_foreign_get_timeline_name,
-	.fence_value_str = pvr_fence_foreign_fence_value_str,
-	.timeline_value_str = pvr_fence_foreign_timeline_value_str,
 	.enable_signaling = pvr_fence_foreign_enable_signaling,
 	.wait = pvr_fence_foreign_wait,
 	.release = pvr_fence_foreign_release,

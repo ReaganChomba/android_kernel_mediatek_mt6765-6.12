@@ -2294,6 +2294,7 @@ PVRSRV_ERROR CheckForStalledCCB(PVRSRV_DEVICE_NODE *psDevNode, RGX_CLIENT_CCB *p
 					__func__, pszStalledAction, ui32SampledRdOff,
 					ui32SampledDpOff, ui32SampledWrOff,
 					psCurrentClientCCB->szName));
+			PVRSRVDebugRequest(psDevNode, DEBUG_REQUEST_VERBOSITY_MAX, NULL, NULL);
 			eError = PVRSRV_ERROR_CCCB_STALLED;
 
 			{
@@ -2479,7 +2480,7 @@ void DumpStalledCCBCommand(PRGXFWIF_FWCOMMONCONTEXT sFWCommonContext,
 {
 	volatile RGXFWIF_CCCB_CTL	*psClientCCBCtrl = psCurrentClientCCB->psClientCCBCtrl;
 	void					*pvClientCCBBuff = psCurrentClientCCB->pvClientCCB;
-	volatile void			*pvPtr;
+	volatile void			*pvPtr __maybe_unused;
 	IMG_UINT32					ui32SampledRdOff = psClientCCBCtrl->ui32ReadOffset;
 	IMG_UINT32					ui32SampledDepOff = psClientCCBCtrl->ui32DepOffset;
 	IMG_UINT32					ui32SampledWrOff = psCurrentClientCCB->ui32HostWriteOffset;

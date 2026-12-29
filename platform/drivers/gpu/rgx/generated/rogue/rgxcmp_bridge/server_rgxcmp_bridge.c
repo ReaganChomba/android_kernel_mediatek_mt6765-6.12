@@ -67,14 +67,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVRGXDestroyComputeContextKM(void *pvData)
+{
+	return PVRSRVRGXDestroyComputeContextKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeRGXCreateComputeContext(IMG_UINT32 ui32DispatchTableEntry,
-				    PVRSRV_BRIDGE_IN_RGXCREATECOMPUTECONTEXT *
-				    psRGXCreateComputeContextIN,
-				    PVRSRV_BRIDGE_OUT_RGXCREATECOMPUTECONTEXT *
-				    psRGXCreateComputeContextOUT,
+				    void *_pv_psRGXCreateComputeContextIN,
+				    void *_pv_psRGXCreateComputeContextOUT,
 				    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCREATECOMPUTECONTEXT * psRGXCreateComputeContextIN = (PVRSRV_BRIDGE_IN_RGXCREATECOMPUTECONTEXT *)_pv_psRGXCreateComputeContextIN;
+	PVRSRV_BRIDGE_OUT_RGXCREATECOMPUTECONTEXT * psRGXCreateComputeContextOUT = (PVRSRV_BRIDGE_OUT_RGXCREATECOMPUTECONTEXT *)_pv_psRGXCreateComputeContextOUT;
 	IMG_BYTE *psFrameworkCmdInt = NULL;
 	IMG_HANDLE hPrivData = psRGXCreateComputeContextIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
@@ -270,8 +277,7 @@ PVRSRVBridgeRGXCreateComputeContext(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psComputeContextInt,
 				      PVRSRV_HANDLE_TYPE_RGX_SERVER_COMPUTE_CONTEXT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVRGXDestroyComputeContextKM);
+				      _pvr_cfi_release_PVRSRVRGXDestroyComputeContextKM);
 	if (unlikely(psRGXCreateComputeContextOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -319,12 +325,14 @@ RGXCreateComputeContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDestroyComputeContext(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_RGXDESTROYCOMPUTECONTEXT *
-				     psRGXDestroyComputeContextIN,
-				     PVRSRV_BRIDGE_OUT_RGXDESTROYCOMPUTECONTEXT
-				     * psRGXDestroyComputeContextOUT,
+				     void *_pv_psRGXDestroyComputeContextIN,
+				     void *_pv_psRGXDestroyComputeContextOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDESTROYCOMPUTECONTEXT * psRGXDestroyComputeContextIN = (PVRSRV_BRIDGE_IN_RGXDESTROYCOMPUTECONTEXT *)_pv_psRGXDestroyComputeContextIN;
+	PVRSRV_BRIDGE_OUT_RGXDESTROYCOMPUTECONTEXT
+				     * psRGXDestroyComputeContextOUT = (PVRSRV_BRIDGE_OUT_RGXDESTROYCOMPUTECONTEXT
+				     *)_pv_psRGXDestroyComputeContextOUT;
 
 	{
 		PVRSRV_DEVICE_NODE *psDeviceNode = OSGetDevNode(psConnection);
@@ -373,12 +381,12 @@ RGXDestroyComputeContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXFlushComputeData(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RGXFLUSHCOMPUTEDATA *
-				psRGXFlushComputeDataIN,
-				PVRSRV_BRIDGE_OUT_RGXFLUSHCOMPUTEDATA *
-				psRGXFlushComputeDataOUT,
+				void *_pv_psRGXFlushComputeDataIN,
+				void *_pv_psRGXFlushComputeDataOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXFLUSHCOMPUTEDATA * psRGXFlushComputeDataIN = (PVRSRV_BRIDGE_IN_RGXFLUSHCOMPUTEDATA *)_pv_psRGXFlushComputeDataIN;
+	PVRSRV_BRIDGE_OUT_RGXFLUSHCOMPUTEDATA * psRGXFlushComputeDataOUT = (PVRSRV_BRIDGE_OUT_RGXFLUSHCOMPUTEDATA *)_pv_psRGXFlushComputeDataOUT;
 	IMG_HANDLE hComputeContext = psRGXFlushComputeDataIN->hComputeContext;
 	RGX_SERVER_COMPUTE_CONTEXT *psComputeContextInt = NULL;
 
@@ -438,12 +446,16 @@ RGXFlushComputeData_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXSetComputeContextPriority(IMG_UINT32 ui32DispatchTableEntry,
-					 PVRSRV_BRIDGE_IN_RGXSETCOMPUTECONTEXTPRIORITY
-					 * psRGXSetComputeContextPriorityIN,
-					 PVRSRV_BRIDGE_OUT_RGXSETCOMPUTECONTEXTPRIORITY
-					 * psRGXSetComputeContextPriorityOUT,
+					 void *_pv_psRGXSetComputeContextPriorityIN,
+					 void *_pv_psRGXSetComputeContextPriorityOUT,
 					 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETCOMPUTECONTEXTPRIORITY
+					 * psRGXSetComputeContextPriorityIN = (PVRSRV_BRIDGE_IN_RGXSETCOMPUTECONTEXTPRIORITY
+					 *)_pv_psRGXSetComputeContextPriorityIN;
+	PVRSRV_BRIDGE_OUT_RGXSETCOMPUTECONTEXTPRIORITY
+					 * psRGXSetComputeContextPriorityOUT = (PVRSRV_BRIDGE_OUT_RGXSETCOMPUTECONTEXTPRIORITY
+					 *)_pv_psRGXSetComputeContextPriorityOUT;
 	IMG_HANDLE hComputeContext =
 	    psRGXSetComputeContextPriorityIN->hComputeContext;
 	RGX_SERVER_COMPUTE_CONTEXT *psComputeContextInt = NULL;
@@ -509,14 +521,16 @@ RGXSetComputeContextPriority_exit:
 static IMG_INT
 PVRSRVBridgeRGXGetLastComputeContextResetReason(IMG_UINT32
 						ui32DispatchTableEntry,
-						PVRSRV_BRIDGE_IN_RGXGETLASTCOMPUTECONTEXTRESETREASON
-						*
-						psRGXGetLastComputeContextResetReasonIN,
-						PVRSRV_BRIDGE_OUT_RGXGETLASTCOMPUTECONTEXTRESETREASON
-						*
-						psRGXGetLastComputeContextResetReasonOUT,
+						void *_pv_psRGXGetLastComputeContextResetReasonIN,
+						void *_pv_psRGXGetLastComputeContextResetReasonOUT,
 						CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXGETLASTCOMPUTECONTEXTRESETREASON
+						* psRGXGetLastComputeContextResetReasonIN = (PVRSRV_BRIDGE_IN_RGXGETLASTCOMPUTECONTEXTRESETREASON
+						*)_pv_psRGXGetLastComputeContextResetReasonIN;
+	PVRSRV_BRIDGE_OUT_RGXGETLASTCOMPUTECONTEXTRESETREASON
+						* psRGXGetLastComputeContextResetReasonOUT = (PVRSRV_BRIDGE_OUT_RGXGETLASTCOMPUTECONTEXTRESETREASON
+						*)_pv_psRGXGetLastComputeContextResetReasonOUT;
 	IMG_HANDLE hComputeContext =
 	    psRGXGetLastComputeContextResetReasonIN->hComputeContext;
 	RGX_SERVER_COMPUTE_CONTEXT *psComputeContextInt = NULL;
@@ -582,14 +596,16 @@ RGXGetLastComputeContextResetReason_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXNotifyComputeWriteOffsetUpdate(IMG_UINT32 ui32DispatchTableEntry,
-					      PVRSRV_BRIDGE_IN_RGXNOTIFYCOMPUTEWRITEOFFSETUPDATE
-					      *
-					      psRGXNotifyComputeWriteOffsetUpdateIN,
-					      PVRSRV_BRIDGE_OUT_RGXNOTIFYCOMPUTEWRITEOFFSETUPDATE
-					      *
-					      psRGXNotifyComputeWriteOffsetUpdateOUT,
+					      void *_pv_psRGXNotifyComputeWriteOffsetUpdateIN,
+					      void *_pv_psRGXNotifyComputeWriteOffsetUpdateOUT,
 					      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXNOTIFYCOMPUTEWRITEOFFSETUPDATE
+					      * psRGXNotifyComputeWriteOffsetUpdateIN = (PVRSRV_BRIDGE_IN_RGXNOTIFYCOMPUTEWRITEOFFSETUPDATE
+					      *)_pv_psRGXNotifyComputeWriteOffsetUpdateIN;
+	PVRSRV_BRIDGE_OUT_RGXNOTIFYCOMPUTEWRITEOFFSETUPDATE
+					      * psRGXNotifyComputeWriteOffsetUpdateOUT = (PVRSRV_BRIDGE_OUT_RGXNOTIFYCOMPUTEWRITEOFFSETUPDATE
+					      *)_pv_psRGXNotifyComputeWriteOffsetUpdateOUT;
 	IMG_HANDLE hComputeContext =
 	    psRGXNotifyComputeWriteOffsetUpdateIN->hComputeContext;
 	RGX_SERVER_COMPUTE_CONTEXT *psComputeContextInt = NULL;
@@ -651,10 +667,12 @@ RGXNotifyComputeWriteOffsetUpdate_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXKickCDM2(IMG_UINT32 ui32DispatchTableEntry,
-			PVRSRV_BRIDGE_IN_RGXKICKCDM2 * psRGXKickCDM2IN,
-			PVRSRV_BRIDGE_OUT_RGXKICKCDM2 * psRGXKickCDM2OUT,
+			void *_pv_psRGXKickCDM2IN,
+			void *_pv_psRGXKickCDM2OUT,
 			CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXKICKCDM2 * psRGXKickCDM2IN = (PVRSRV_BRIDGE_IN_RGXKICKCDM2 *)_pv_psRGXKickCDM2IN;
+	PVRSRV_BRIDGE_OUT_RGXKICKCDM2 * psRGXKickCDM2OUT = (PVRSRV_BRIDGE_OUT_RGXKICKCDM2 *)_pv_psRGXKickCDM2OUT;
 	IMG_HANDLE hComputeContext = psRGXKickCDM2IN->hComputeContext;
 	RGX_SERVER_COMPUTE_CONTEXT *psComputeContextInt = NULL;
 	SYNC_PRIMITIVE_BLOCK **psClientUpdateUFOSyncPrimBlockInt = NULL;
@@ -978,12 +996,16 @@ RGXKickCDM2_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXSetComputeContextProperty(IMG_UINT32 ui32DispatchTableEntry,
-					 PVRSRV_BRIDGE_IN_RGXSETCOMPUTECONTEXTPROPERTY
-					 * psRGXSetComputeContextPropertyIN,
-					 PVRSRV_BRIDGE_OUT_RGXSETCOMPUTECONTEXTPROPERTY
-					 * psRGXSetComputeContextPropertyOUT,
+					 void *_pv_psRGXSetComputeContextPropertyIN,
+					 void *_pv_psRGXSetComputeContextPropertyOUT,
 					 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETCOMPUTECONTEXTPROPERTY
+					 * psRGXSetComputeContextPropertyIN = (PVRSRV_BRIDGE_IN_RGXSETCOMPUTECONTEXTPROPERTY
+					 *)_pv_psRGXSetComputeContextPropertyIN;
+	PVRSRV_BRIDGE_OUT_RGXSETCOMPUTECONTEXTPROPERTY
+					 * psRGXSetComputeContextPropertyOUT = (PVRSRV_BRIDGE_OUT_RGXSETCOMPUTECONTEXTPROPERTY
+					 *)_pv_psRGXSetComputeContextPropertyOUT;
 	IMG_HANDLE hComputeContext =
 	    psRGXSetComputeContextPropertyIN->hComputeContext;
 	RGX_SERVER_COMPUTE_CONTEXT *psComputeContextInt = NULL;

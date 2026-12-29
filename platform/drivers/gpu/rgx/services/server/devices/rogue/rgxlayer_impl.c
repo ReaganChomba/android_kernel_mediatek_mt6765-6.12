@@ -52,7 +52,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "pmr.h"
 
 #if defined(PDUMP)
-#include <stdarg.h>
+#include <linux/stdarg.h>
 #endif
 
 void RGXMemCopy(const void *hPrivate,
@@ -740,7 +740,7 @@ PVRSRV_ERROR RGXFabricCoherencyTest(const void *hPrivate)
 	IMG_UINT32 ui32OddEvenSeed = 1;
 	PVRSRV_ERROR eError = PVRSRV_OK;
 	IMG_BOOL bFullTestPassed = IMG_TRUE;
-	IMG_BOOL bSubTestPassed = IMG_FALSE;
+	IMG_BOOL bSubTestPassed __maybe_unused = IMG_FALSE;
 	IMG_BOOL bExit = IMG_FALSE;
 
 	PVR_ASSERT(hPrivate != NULL);

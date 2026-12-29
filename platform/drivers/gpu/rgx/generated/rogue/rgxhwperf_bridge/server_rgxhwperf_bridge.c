@@ -69,10 +69,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeRGXCtrlHWPerf(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_RGXCTRLHWPERF * psRGXCtrlHWPerfIN,
-			  PVRSRV_BRIDGE_OUT_RGXCTRLHWPERF * psRGXCtrlHWPerfOUT,
+			  void *_pv_psRGXCtrlHWPerfIN,
+			  void *_pv_psRGXCtrlHWPerfOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCTRLHWPERF * psRGXCtrlHWPerfIN = (PVRSRV_BRIDGE_IN_RGXCTRLHWPERF *)_pv_psRGXCtrlHWPerfIN;
+	PVRSRV_BRIDGE_OUT_RGXCTRLHWPERF * psRGXCtrlHWPerfOUT = (PVRSRV_BRIDGE_OUT_RGXCTRLHWPERF *)_pv_psRGXCtrlHWPerfOUT;
 
 	psRGXCtrlHWPerfOUT->eError =
 	    PVRSRVRGXCtrlHWPerfKM(psConnection, OSGetDevNode(psConnection),
@@ -85,12 +87,16 @@ PVRSRVBridgeRGXCtrlHWPerf(IMG_UINT32 ui32DispatchTableEntry,
 
 static IMG_INT
 PVRSRVBridgeRGXConfigEnableHWPerfCounters(IMG_UINT32 ui32DispatchTableEntry,
-					  PVRSRV_BRIDGE_IN_RGXCONFIGENABLEHWPERFCOUNTERS
-					  * psRGXConfigEnableHWPerfCountersIN,
-					  PVRSRV_BRIDGE_OUT_RGXCONFIGENABLEHWPERFCOUNTERS
-					  * psRGXConfigEnableHWPerfCountersOUT,
+					  void *_pv_psRGXConfigEnableHWPerfCountersIN,
+					  void *_pv_psRGXConfigEnableHWPerfCountersOUT,
 					  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCONFIGENABLEHWPERFCOUNTERS
+					  * psRGXConfigEnableHWPerfCountersIN = (PVRSRV_BRIDGE_IN_RGXCONFIGENABLEHWPERFCOUNTERS
+					  *)_pv_psRGXConfigEnableHWPerfCountersIN;
+	PVRSRV_BRIDGE_OUT_RGXCONFIGENABLEHWPERFCOUNTERS
+					  * psRGXConfigEnableHWPerfCountersOUT = (PVRSRV_BRIDGE_OUT_RGXCONFIGENABLEHWPERFCOUNTERS
+					  *)_pv_psRGXConfigEnableHWPerfCountersOUT;
 	RGX_HWPERF_CONFIG_CNTBLK *psBlockConfigsInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -199,12 +205,12 @@ RGXConfigEnableHWPerfCounters_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXCtrlHWPerfCounters(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_RGXCTRLHWPERFCOUNTERS *
-				  psRGXCtrlHWPerfCountersIN,
-				  PVRSRV_BRIDGE_OUT_RGXCTRLHWPERFCOUNTERS *
-				  psRGXCtrlHWPerfCountersOUT,
+				  void *_pv_psRGXCtrlHWPerfCountersIN,
+				  void *_pv_psRGXCtrlHWPerfCountersOUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCTRLHWPERFCOUNTERS * psRGXCtrlHWPerfCountersIN = (PVRSRV_BRIDGE_IN_RGXCTRLHWPERFCOUNTERS *)_pv_psRGXCtrlHWPerfCountersIN;
+	PVRSRV_BRIDGE_OUT_RGXCTRLHWPERFCOUNTERS * psRGXCtrlHWPerfCountersOUT = (PVRSRV_BRIDGE_OUT_RGXCTRLHWPERFCOUNTERS *)_pv_psRGXCtrlHWPerfCountersOUT;
 	IMG_UINT16 *ui16BlockIDsInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -310,12 +316,12 @@ RGXCtrlHWPerfCounters_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXConfigCustomCounters(IMG_UINT32 ui32DispatchTableEntry,
-				    PVRSRV_BRIDGE_IN_RGXCONFIGCUSTOMCOUNTERS *
-				    psRGXConfigCustomCountersIN,
-				    PVRSRV_BRIDGE_OUT_RGXCONFIGCUSTOMCOUNTERS *
-				    psRGXConfigCustomCountersOUT,
+				    void *_pv_psRGXConfigCustomCountersIN,
+				    void *_pv_psRGXConfigCustomCountersOUT,
 				    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCONFIGCUSTOMCOUNTERS * psRGXConfigCustomCountersIN = (PVRSRV_BRIDGE_IN_RGXCONFIGCUSTOMCOUNTERS *)_pv_psRGXConfigCustomCountersIN;
+	PVRSRV_BRIDGE_OUT_RGXCONFIGCUSTOMCOUNTERS * psRGXConfigCustomCountersOUT = (PVRSRV_BRIDGE_OUT_RGXCONFIGCUSTOMCOUNTERS *)_pv_psRGXConfigCustomCountersOUT;
 	IMG_UINT32 *ui32CustomCounterIDsInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -425,12 +431,16 @@ RGXConfigCustomCounters_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXGetHWPerfBvncFeatureFlags(IMG_UINT32 ui32DispatchTableEntry,
-					 PVRSRV_BRIDGE_IN_RGXGETHWPERFBVNCFEATUREFLAGS
-					 * psRGXGetHWPerfBvncFeatureFlagsIN,
-					 PVRSRV_BRIDGE_OUT_RGXGETHWPERFBVNCFEATUREFLAGS
-					 * psRGXGetHWPerfBvncFeatureFlagsOUT,
+					 void *_pv_psRGXGetHWPerfBvncFeatureFlagsIN,
+					 void *_pv_psRGXGetHWPerfBvncFeatureFlagsOUT,
 					 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXGETHWPERFBVNCFEATUREFLAGS
+					 * psRGXGetHWPerfBvncFeatureFlagsIN = (PVRSRV_BRIDGE_IN_RGXGETHWPERFBVNCFEATUREFLAGS
+					 *)_pv_psRGXGetHWPerfBvncFeatureFlagsIN;
+	PVRSRV_BRIDGE_OUT_RGXGETHWPERFBVNCFEATUREFLAGS
+					 * psRGXGetHWPerfBvncFeatureFlagsOUT = (PVRSRV_BRIDGE_OUT_RGXGETHWPERFBVNCFEATUREFLAGS
+					 *)_pv_psRGXGetHWPerfBvncFeatureFlagsOUT;
 
 	PVR_UNREFERENCED_PARAMETER(psRGXGetHWPerfBvncFeatureFlagsIN);
 

@@ -67,10 +67,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeCacheOpQueue(IMG_UINT32 ui32DispatchTableEntry,
-			 PVRSRV_BRIDGE_IN_CACHEOPQUEUE * psCacheOpQueueIN,
-			 PVRSRV_BRIDGE_OUT_CACHEOPQUEUE * psCacheOpQueueOUT,
+			 void *_pv_psCacheOpQueueIN,
+			 void *_pv_psCacheOpQueueOUT,
 			 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_CACHEOPQUEUE * psCacheOpQueueIN = (PVRSRV_BRIDGE_IN_CACHEOPQUEUE *)_pv_psCacheOpQueueIN;
+	PVRSRV_BRIDGE_OUT_CACHEOPQUEUE * psCacheOpQueueOUT = (PVRSRV_BRIDGE_OUT_CACHEOPQUEUE *)_pv_psCacheOpQueueOUT;
 	PMR **psPMRInt = NULL;
 	IMG_HANDLE *hPMRInt2 = NULL;
 	IMG_UINT64 *ui64AddressInt = NULL;
@@ -332,10 +334,12 @@ CacheOpQueue_exit:
 
 static IMG_INT
 PVRSRVBridgeCacheOpExec(IMG_UINT32 ui32DispatchTableEntry,
-			PVRSRV_BRIDGE_IN_CACHEOPEXEC * psCacheOpExecIN,
-			PVRSRV_BRIDGE_OUT_CACHEOPEXEC * psCacheOpExecOUT,
+			void *_pv_psCacheOpExecIN,
+			void *_pv_psCacheOpExecOUT,
 			CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_CACHEOPEXEC * psCacheOpExecIN = (PVRSRV_BRIDGE_IN_CACHEOPEXEC *)_pv_psCacheOpExecIN;
+	PVRSRV_BRIDGE_OUT_CACHEOPEXEC * psCacheOpExecOUT = (PVRSRV_BRIDGE_OUT_CACHEOPEXEC *)_pv_psCacheOpExecOUT;
 	IMG_HANDLE hPMR = psCacheOpExecIN->hPMR;
 	PMR *psPMRInt = NULL;
 
@@ -383,10 +387,12 @@ CacheOpExec_exit:
 
 static IMG_INT
 PVRSRVBridgeCacheOpLog(IMG_UINT32 ui32DispatchTableEntry,
-		       PVRSRV_BRIDGE_IN_CACHEOPLOG * psCacheOpLogIN,
-		       PVRSRV_BRIDGE_OUT_CACHEOPLOG * psCacheOpLogOUT,
+		       void *_pv_psCacheOpLogIN,
+		       void *_pv_psCacheOpLogOUT,
 		       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_CACHEOPLOG * psCacheOpLogIN = (PVRSRV_BRIDGE_IN_CACHEOPLOG *)_pv_psCacheOpLogIN;
+	PVRSRV_BRIDGE_OUT_CACHEOPLOG * psCacheOpLogOUT = (PVRSRV_BRIDGE_OUT_CACHEOPLOG *)_pv_psCacheOpLogOUT;
 	IMG_HANDLE hPMR = psCacheOpLogIN->hPMR;
 	PMR *psPMRInt = NULL;
 

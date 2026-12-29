@@ -181,7 +181,7 @@ static int pvr_sync_open(struct inode *inode, struct file *file)
 	if (!timeline)
 		goto err_out;
 
-	strlcpy(timeline->name, task_comm, sizeof(timeline->name));
+	strscpy(timeline->name, task_comm, sizeof(timeline->name));
 	timeline->file = file;
 	timeline->is_sw = false;
 
@@ -244,13 +244,9 @@ pvr_sync_finalise_fence(PVRSRV_FENCE fence_fd, void *finalise_data)
 	}
 
 	pvr_fence = to_pvr_fence(sync_file->fence);
-	if (!pvr_fence) {
-		pr_err(FILE_NAME ": %s: Fence not a pvr fence\n", __func__);
-		return PVRSRV_ERROR_INVALID_PARAMS;
-	}
 
 	/* pvr fences can be signalled any time after creation */
-	dma_fence_enable_sw_signaling(&pvr_fence->base);
+	dma_fence_enable_signaling(&pvr_fence->base);
 
 	fd_install(fence_fd, sync_file->file);
 
@@ -373,7 +369,7 @@ pvr_sync_create_fence(const char *fence_name,
 		err = PVRSRV_ERROR_OUT_OF_MEMORY;
 		goto err_destroy_fence;
 	}
-	strlcpy(sync_file_user_name(sync_file),
+	strscpy(sync_file_user_name(sync_file),
 		pvr_fence->name,
 		sizeof(sync_file_user_name(sync_file)));
 	dma_fence_put(&pvr_fence->base);
@@ -461,7 +457,7 @@ pvr_sync_resolve_fence(PSYNC_CHECKPOINT_CONTEXT psSyncCheckpointContext,
 		       PSYNC_CHECKPOINT **checkpoint_handles, u64 *fence_uid)
 {
 	PSYNC_CHECKPOINT *checkpoints = NULL;
-	unsigned int i, num_fences = 0, num_used_fences = 0;
+	unsigned int i, num_fences, num_used_fences = 0;
 	struct dma_fence **fences = NULL;
 	struct dma_fence *fence;
 	PVRSRV_ERROR err = PVRSRV_OK;
@@ -491,10 +487,8 @@ pvr_sync_resolve_fence(PSYNC_CHECKPOINT_CONTEXT psSyncCheckpointContext,
 	if (dma_fence_is_array(fence)) {
 		struct dma_fence_array *array = to_dma_fence_array(fence);
 
-		if (array) {
-			fences = array->fences;
-			num_fences = array->num_fences;
-		}
+		fences = array->fences;
+		num_fences = array->num_fences;
 	} else {
 		fences = &fence;
 		num_fences = 1;
@@ -628,10 +622,8 @@ pvr_sync_fence_get_checkpoints(PVRSRV_FENCE fence_to_pdump, u32 *nr_checkpoints,
 	if (dma_fence_is_array(fence)) {
 		struct dma_fence_array *array = to_dma_fence_array(fence);
 
-		if (array) {
-			fences = array->fences;
-			num_fences = array->num_fences;
-		}
+		fences = array->fences;
+		num_fences = array->num_fences;
 	} else {
 		fences = &fence;
 		num_fences = 1;
@@ -683,9 +675,9 @@ static long pvr_sync_ioctl_rename(struct pvr_sync_timeline *timeline,
 	}
 
 	data.szName[sizeof(data.szName) - 1] = '\0';
-	strlcpy(timeline->name, data.szName, sizeof(timeline->name));
+	strscpy(timeline->name, data.szName, sizeof(timeline->name));
 	if (timeline->hw_fence_context)
-		strlcpy(timeline->hw_fence_context->name, data.szName,
+		strscpy(timeline->hw_fence_context->name, data.szName,
 			sizeof(timeline->hw_fence_context->name));
 
 err:
@@ -912,7 +904,7 @@ enum PVRSRV_ERROR pvr_sync_init(struct device *dev)
 	pvr_sync_data.sync_checkpoint_ops.pfnCheckState = pvr_sync_check_state;
 	pvr_sync_data.sync_checkpoint_ops.pfnSignalWaiters = NULL;
 #endif /* defined(PVRSRV_SYNC_CHECKPOINT_CCB) */
-	strlcpy(pvr_sync_data.sync_checkpoint_ops.pszImplName, "pvr_sync_file", SYNC_CHECKPOINT_IMPL_MAX_STRLEN);
+	strscpy(pvr_sync_data.sync_checkpoint_ops.pszImplName, "pvr_sync_file", SYNC_CHECKPOINT_IMPL_MAX_STRLEN);
 #if defined(PDUMP)
 	pvr_sync_data.sync_checkpoint_ops.pfnSyncFenceGetCheckpoints = pvr_sync_fence_get_checkpoints;
 #endif
@@ -1081,7 +1073,7 @@ static void _dump_sync_point(struct dma_fence *fence,
 	bool signaled = dma_fence_is_signaled(fence);
 	char time[16] = { '\0' };
 
-	fence_ops->timeline_value_str(fence, time, sizeof(time));
+	snprintf(time, sizeof(time), "%llu", (u64)fence->seqno);
 
 	PVR_DUMPDEBUG_LOG(dump_debug_printf,
 					  dump_debug_file,
@@ -1101,18 +1093,15 @@ static void _dump_fence(struct dma_fence *fence,
 		struct dma_fence_array *fence_array = to_dma_fence_array(fence);
 		int i;
 
-		if (fence_array) {
-			PVR_DUMPDEBUG_LOG(dump_debug_printf,
+		PVR_DUMPDEBUG_LOG(dump_debug_printf,
 				  dump_debug_file,
 				  "Fence: [%p] Sync Points:\n",
 				  fence_array);
 
-			for (i = 0; i < fence_array->num_fences; i++) {
-				  _dump_sync_point(fence_array->fences[i],
+		for (i = 0; i < fence_array->num_fences; i++)
+			_dump_sync_point(fence_array->fences[i],
 					 dump_debug_printf,
 					 dump_debug_file);
-			}
-		}
 
 	} else {
 		_dump_sync_point(fence, dump_debug_printf, dump_debug_file);

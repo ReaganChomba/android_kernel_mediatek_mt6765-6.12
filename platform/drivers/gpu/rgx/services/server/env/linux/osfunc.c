@@ -65,8 +65,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/workqueue.h>
 #include <linux/kthread.h>
 #include <linux/utsname.h>
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 #include <linux/pfn_t.h>
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
 #include <linux/pfn.h>
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0))
@@ -245,7 +248,7 @@ PVRSRV_ERROR OSPhyContigPagesAlloc(PVRSRV_DEVICE_NODE *psDevNode, size_t uiSize,
 void OSPhyContigPagesFree(PVRSRV_DEVICE_NODE *psDevNode, PG_HANDLE *psMemHandle)
 {
 	struct page *psPage = (struct page*) psMemHandle->u.pvHandle;
-	IMG_UINT32	uiSize, uiPageCount=0, ui32Order;
+	IMG_UINT32	uiSize __maybe_unused, uiPageCount=0, ui32Order;
 
 	ui32Order = psMemHandle->uiOrder;
 	uiPageCount = (1 << ui32Order);
@@ -1133,7 +1136,7 @@ static void OSTimerCallbackBody(TIMER_CALLBACK_DATA *psTimerCBData)
 */ /**************************************************************************/
 static void OSTimerCallbackWrapper(struct timer_list *psTimer)
 {
-	TIMER_CALLBACK_DATA *psTimerCBData = from_timer(psTimerCBData, psTimer, sTimer);
+	TIMER_CALLBACK_DATA *psTimerCBData = timer_container_of(psTimerCBData, psTimer, sTimer);
 #else
 /*************************************************************************/ /*!
 @Function       OSTimerCallbackWrapper
@@ -1275,7 +1278,7 @@ PVRSRV_ERROR OSDisableTimer (IMG_HANDLE hTimer)
 	flush_workqueue(psTimerWorkQueue);
 
 	/* remove timer */
-	del_timer_sync(&psTimerCBData->sTimer);
+	timer_delete_sync(&psTimerCBData->sTimer);
 
 	/*
 	 * This second flush is to catch the case where the timer ran
@@ -1503,11 +1506,12 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
                                          IMG_UINT32 *pai32FreeIndices,
                                          IMG_BOOL bIsLMA)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 	pfn_t sPFN;
 #else
 	IMG_UINT64 uiPFN;
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
+#endif
 
 	PVRSRV_ERROR eError;
 
@@ -1539,7 +1543,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 	}
 
 	/* Acquire the memory sem */
-	down_write(&psMM->mmap_sem);
+	mmap_write_lock(psMM);
 
 	psMapping = psVMA->vm_file->f_mapping;
 
@@ -1567,7 +1571,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	if ((psVMA->vm_flags & VM_MIXEDMAP) || bIsLMA)
 	{
-		psVMA->vm_flags |= VM_MIXEDMAP;
+		vm_flags_set(psVMA, VM_MIXEDMAP);
 		bMixedMap = IMG_TRUE;
 	}
 	else
@@ -1578,7 +1582,8 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 			{
 
 				psPage = (struct page *)psPageArray[pai32AllocIndices[ui32Loop]];
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 				sPFN = page_to_pfn_t(psPage);
 
 				if (!pfn_t_valid(sPFN) || page_count(pfn_t_to_page(sPFN)) == 0)
@@ -1586,10 +1591,10 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 				uiPFN = page_to_pfn(psPage);
 
 				if (!pfn_valid(uiPFN) || (page_count(pfn_to_page(uiPFN)) == 0))
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
+#endif
 				{
 					bMixedMap = IMG_TRUE;
-					psVMA->vm_flags |= VM_MIXEDMAP;
+					vm_flags_set(psVMA, VM_MIXEDMAP);
 					break;
 				}
 			}
@@ -1610,27 +1615,41 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 			{
 				phys_addr_t uiAddr = sCpuPAHeapBase.uiAddr +
 				                     ((IMG_DEV_PHYADDR *)psPageArray)[pai32AllocIndices[ui32Loop]].uiAddr;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 				sPFN = phys_to_pfn_t(uiAddr, 0);
 				psPage = pfn_t_to_page(sPFN);
 #else
 				uiPFN = uiAddr >> PAGE_SHIFT;
 				psPage = pfn_to_page(uiPFN);
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
+#endif
 			}
 			else
 			{
 				psPage = (struct page *)psPageArray[pai32AllocIndices[ui32Loop]];
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0))
 				sPFN = page_to_pfn_t(psPage);
 #else
 				uiPFN = page_to_pfn(psPage);
-#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0)) */
+#endif
 			}
 
 			if (bMixedMap)
 			{
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
+				vm_fault_t vmf;
+
+				vmf = vmf_insert_mixed(psVMA, uiCPUVirtAddr, uiPFN);
+				if (vmf & VM_FAULT_ERROR)
+				{
+					err = vm_fault_to_errno(vmf, 0);
+				}
+				else
+				{
+					err = 0;
+				}
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
 				vm_fault_t vmf;
 
 				vmf = vmf_insert_mixed(psVMA, uiCPUVirtAddr, sPFN);
@@ -1664,7 +1683,7 @@ PVRSRV_ERROR OSChangeSparseMemCPUAddrMap(void **psPageArray,
 
 	eError = PVRSRV_OK;
 eFailed:
-	up_write(&psMM->mmap_sem);
+	mmap_write_unlock(psMM);
 
 	return eError;
 }

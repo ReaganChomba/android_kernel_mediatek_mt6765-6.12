@@ -137,7 +137,8 @@ SysDmaAcquireKernelAddress(struct page *psPage, IMG_UINT64 ui64Size, void *pvOSD
 	}
 
 	/* Remap pages into VMALLOC space */
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 	pvVirtAddr = vmap(pagearray, ui32PgCount, VM_READ | VM_WRITE, prot);
 #else
 	pvVirtAddr = vm_map_ram(pagearray, ui32PgCount, -1, prot);
@@ -154,7 +155,8 @@ e0:
 
 static void SysDmaReleaseKernelAddress(void *pvVirtAddr, IMG_UINT64 ui64Size)
 {
-#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS)
+#if !defined(CONFIG_64BIT) || defined(PVRSRV_FORCE_SLOWER_VMAP_ON_64BIT_BUILDS) || \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 	vunmap(pvVirtAddr);
 #else
 	vm_unmap_ram(pvVirtAddr, ui64Size >> OSGetPageShift());
@@ -397,7 +399,7 @@ PVRSRV_ERROR SysDmaRegisterForIoRemapping(DMA_ALLOC *psDmaAlloc)
  ******************************************************************************/
 void SysDmaDeregisterForIoRemapping(DMA_ALLOC *psDmaAlloc)
 {
-	size_t uiSize;
+	size_t uiSize __maybe_unused;
 	IMG_UINT32 ui32Idx;
 
 	if (psDmaAlloc == NULL ||

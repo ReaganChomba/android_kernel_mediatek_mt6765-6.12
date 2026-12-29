@@ -129,7 +129,7 @@ PVRSRV_ERROR OSConnectionPrivateDataInit(IMG_HANDLE *phOsPrivateData, void *pvOS
 
 PVRSRV_ERROR OSConnectionPrivateDataDeInit(IMG_HANDLE hOsPrivateData)
 {
-	ENV_CONNECTION_DATA *psEnvConnection;
+	ENV_CONNECTION_DATA *psEnvConnection __maybe_unused;
 
 	if (hOsPrivateData == NULL)
 	{

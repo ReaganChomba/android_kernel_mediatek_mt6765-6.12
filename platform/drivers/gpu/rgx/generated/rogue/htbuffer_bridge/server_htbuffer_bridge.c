@@ -71,10 +71,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeHTBControl(IMG_UINT32 ui32DispatchTableEntry,
-		       PVRSRV_BRIDGE_IN_HTBCONTROL * psHTBControlIN,
-		       PVRSRV_BRIDGE_OUT_HTBCONTROL * psHTBControlOUT,
+		       void *_pv_psHTBControlIN,
+		       void *_pv_psHTBControlOUT,
 		       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_HTBCONTROL * psHTBControlIN = (PVRSRV_BRIDGE_IN_HTBCONTROL *)_pv_psHTBControlIN;
+	PVRSRV_BRIDGE_OUT_HTBCONTROL * psHTBControlOUT = (PVRSRV_BRIDGE_OUT_HTBCONTROL *)_pv_psHTBControlOUT;
 	IMG_UINT32 *ui32GroupEnableInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -177,10 +179,12 @@ HTBControl_exit:
 
 static IMG_INT
 PVRSRVBridgeHTBLog(IMG_UINT32 ui32DispatchTableEntry,
-		   PVRSRV_BRIDGE_IN_HTBLOG * psHTBLogIN,
-		   PVRSRV_BRIDGE_OUT_HTBLOG * psHTBLogOUT,
+		   void *_pv_psHTBLogIN,
+		   void *_pv_psHTBLogOUT,
 		   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_HTBLOG * psHTBLogIN = (PVRSRV_BRIDGE_IN_HTBLOG *)_pv_psHTBLogIN;
+	PVRSRV_BRIDGE_OUT_HTBLOG * psHTBLogOUT = (PVRSRV_BRIDGE_OUT_HTBLOG *)_pv_psHTBLogOUT;
 	IMG_UINT32 *ui32ArgsInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;

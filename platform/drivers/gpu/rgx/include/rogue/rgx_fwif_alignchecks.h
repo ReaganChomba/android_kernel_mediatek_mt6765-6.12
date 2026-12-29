@@ -49,7 +49,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #if defined(__KERNEL__) && defined(LINUX)
 #include <linux/stddef.h>
 #else
-#include <stddef.h>
+#include <linux/stddef.h>
 #endif
 
 /*!

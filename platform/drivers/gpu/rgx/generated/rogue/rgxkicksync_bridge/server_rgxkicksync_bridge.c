@@ -65,14 +65,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVRGXDestroyKickSyncContextKM(void *pvData)
+{
+	return PVRSRVRGXDestroyKickSyncContextKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeRGXCreateKickSyncContext(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_RGXCREATEKICKSYNCCONTEXT *
-				     psRGXCreateKickSyncContextIN,
-				     PVRSRV_BRIDGE_OUT_RGXCREATEKICKSYNCCONTEXT
-				     * psRGXCreateKickSyncContextOUT,
+				     void *_pv_psRGXCreateKickSyncContextIN,
+				     void *_pv_psRGXCreateKickSyncContextOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCREATEKICKSYNCCONTEXT * psRGXCreateKickSyncContextIN = (PVRSRV_BRIDGE_IN_RGXCREATEKICKSYNCCONTEXT *)_pv_psRGXCreateKickSyncContextIN;
+	PVRSRV_BRIDGE_OUT_RGXCREATEKICKSYNCCONTEXT
+				     * psRGXCreateKickSyncContextOUT = (PVRSRV_BRIDGE_OUT_RGXCREATEKICKSYNCCONTEXT
+				     *)_pv_psRGXCreateKickSyncContextOUT;
 	IMG_HANDLE hPrivData = psRGXCreateKickSyncContextIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
 	RGX_SERVER_KICKSYNC_CONTEXT *psKickSyncContextInt = NULL;
@@ -120,8 +129,7 @@ PVRSRVBridgeRGXCreateKickSyncContext(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psKickSyncContextInt,
 				      PVRSRV_HANDLE_TYPE_RGX_SERVER_KICKSYNC_CONTEXT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVRGXDestroyKickSyncContextKM);
+				      _pvr_cfi_release_PVRSRVRGXDestroyKickSyncContextKM);
 	if (unlikely(psRGXCreateKickSyncContextOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -159,12 +167,16 @@ RGXCreateKickSyncContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDestroyKickSyncContext(IMG_UINT32 ui32DispatchTableEntry,
-				      PVRSRV_BRIDGE_IN_RGXDESTROYKICKSYNCCONTEXT
-				      * psRGXDestroyKickSyncContextIN,
-				      PVRSRV_BRIDGE_OUT_RGXDESTROYKICKSYNCCONTEXT
-				      * psRGXDestroyKickSyncContextOUT,
+				      void *_pv_psRGXDestroyKickSyncContextIN,
+				      void *_pv_psRGXDestroyKickSyncContextOUT,
 				      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDESTROYKICKSYNCCONTEXT
+				      * psRGXDestroyKickSyncContextIN = (PVRSRV_BRIDGE_IN_RGXDESTROYKICKSYNCCONTEXT
+				      *)_pv_psRGXDestroyKickSyncContextIN;
+	PVRSRV_BRIDGE_OUT_RGXDESTROYKICKSYNCCONTEXT
+				      * psRGXDestroyKickSyncContextOUT = (PVRSRV_BRIDGE_OUT_RGXDESTROYKICKSYNCCONTEXT
+				      *)_pv_psRGXDestroyKickSyncContextOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -198,10 +210,12 @@ RGXDestroyKickSyncContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXKickSync2(IMG_UINT32 ui32DispatchTableEntry,
-			 PVRSRV_BRIDGE_IN_RGXKICKSYNC2 * psRGXKickSync2IN,
-			 PVRSRV_BRIDGE_OUT_RGXKICKSYNC2 * psRGXKickSync2OUT,
+			 void *_pv_psRGXKickSync2IN,
+			 void *_pv_psRGXKickSync2OUT,
 			 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXKICKSYNC2 * psRGXKickSync2IN = (PVRSRV_BRIDGE_IN_RGXKICKSYNC2 *)_pv_psRGXKickSync2IN;
+	PVRSRV_BRIDGE_OUT_RGXKICKSYNC2 * psRGXKickSync2OUT = (PVRSRV_BRIDGE_OUT_RGXKICKSYNC2 *)_pv_psRGXKickSync2OUT;
 	IMG_HANDLE hKickSyncContext = psRGXKickSync2IN->hKickSyncContext;
 	RGX_SERVER_KICKSYNC_CONTEXT *psKickSyncContextInt = NULL;
 	SYNC_PRIMITIVE_BLOCK **psUpdateUFODevVarBlockInt = NULL;
@@ -474,12 +488,16 @@ RGXKickSync2_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXSetKickSyncContextProperty(IMG_UINT32 ui32DispatchTableEntry,
-					  PVRSRV_BRIDGE_IN_RGXSETKICKSYNCCONTEXTPROPERTY
-					  * psRGXSetKickSyncContextPropertyIN,
-					  PVRSRV_BRIDGE_OUT_RGXSETKICKSYNCCONTEXTPROPERTY
-					  * psRGXSetKickSyncContextPropertyOUT,
+					  void *_pv_psRGXSetKickSyncContextPropertyIN,
+					  void *_pv_psRGXSetKickSyncContextPropertyOUT,
 					  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETKICKSYNCCONTEXTPROPERTY
+					  * psRGXSetKickSyncContextPropertyIN = (PVRSRV_BRIDGE_IN_RGXSETKICKSYNCCONTEXTPROPERTY
+					  *)_pv_psRGXSetKickSyncContextPropertyIN;
+	PVRSRV_BRIDGE_OUT_RGXSETKICKSYNCCONTEXTPROPERTY
+					  * psRGXSetKickSyncContextPropertyOUT = (PVRSRV_BRIDGE_OUT_RGXSETKICKSYNCCONTEXTPROPERTY
+					  *)_pv_psRGXSetKickSyncContextPropertyOUT;
 	IMG_HANDLE hKickSyncContext =
 	    psRGXSetKickSyncContextPropertyIN->hKickSyncContext;
 	RGX_SERVER_KICKSYNC_CONTEXT *psKickSyncContextInt = NULL;

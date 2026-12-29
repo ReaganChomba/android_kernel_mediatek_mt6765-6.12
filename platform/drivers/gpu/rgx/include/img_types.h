@@ -62,22 +62,22 @@ extern "C" {
  * firmware code), we can include the standard headers.
  */
 #if defined(_MSC_VER)
-	#include <stdbool.h>		/* bool */
+	#include <linux/types.h>		/* bool */
 	#include "msvc_types.h"
 #elif defined(LINUX) && defined(__KERNEL__)
 	#include <linux/version.h>
 	#include <linux/types.h>
 	#include "kernel_types.h"
 #elif defined(LINUX) || defined(__METAG) || defined(__QNXNTO__) || defined(INTEGRITY_OS) || defined(__riscv)
-	#include <stddef.h>			/* NULL */
+	#include <linux/stddef.h>			/* NULL */
 	#include <stdint.h>
 	#include <inttypes.h>		/* intX_t/uintX_t, format specifiers */
-	#include <limits.h>			/* INT_MIN, etc */
-	#include <stdbool.h>		/* bool */
+	#include <linux/limits.h>			/* INT_MIN, etc */
+	#include <linux/types.h>		/* bool */
 #elif defined(__mips)
-	#include <stddef.h>			/* NULL */
+	#include <linux/stddef.h>			/* NULL */
 	#include <inttypes.h>		/* intX_t/uintX_t, format specifiers */
-	#include <stdbool.h>		/* bool */
+	#include <linux/types.h>		/* bool */
 #else
 	#error C99 support not set up for this build
 #endif

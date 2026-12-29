@@ -69,12 +69,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 static IMG_INT
 PVRSRVBridgeDevicememHistoryMap(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYMAP *
-				psDevicememHistoryMapIN,
-				PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYMAP *
-				psDevicememHistoryMapOUT,
+				void *_pv_psDevicememHistoryMapIN,
+				void *_pv_psDevicememHistoryMapOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYMAP * psDevicememHistoryMapIN = (PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYMAP *)_pv_psDevicememHistoryMapIN;
+	PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYMAP * psDevicememHistoryMapOUT = (PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYMAP *)_pv_psDevicememHistoryMapOUT;
 	IMG_HANDLE hPMR = psDevicememHistoryMapIN->hPMR;
 	PMR *psPMRInt = NULL;
 	IMG_CHAR *uiTextInt = NULL;
@@ -206,12 +206,12 @@ DevicememHistoryMap_exit:
 
 static IMG_INT
 PVRSRVBridgeDevicememHistoryUnmap(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYUNMAP *
-				  psDevicememHistoryUnmapIN,
-				  PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYUNMAP *
-				  psDevicememHistoryUnmapOUT,
+				  void *_pv_psDevicememHistoryUnmapIN,
+				  void *_pv_psDevicememHistoryUnmapOUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYUNMAP * psDevicememHistoryUnmapIN = (PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYUNMAP *)_pv_psDevicememHistoryUnmapIN;
+	PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYUNMAP * psDevicememHistoryUnmapOUT = (PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYUNMAP *)_pv_psDevicememHistoryUnmapOUT;
 	IMG_HANDLE hPMR = psDevicememHistoryUnmapIN->hPMR;
 	PMR *psPMRInt = NULL;
 	IMG_CHAR *uiTextInt = NULL;
@@ -344,12 +344,16 @@ DevicememHistoryUnmap_exit:
 
 static IMG_INT
 PVRSRVBridgeDevicememHistoryMapVRange(IMG_UINT32 ui32DispatchTableEntry,
-				      PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYMAPVRANGE
-				      * psDevicememHistoryMapVRangeIN,
-				      PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYMAPVRANGE
-				      * psDevicememHistoryMapVRangeOUT,
+				      void *_pv_psDevicememHistoryMapVRangeIN,
+				      void *_pv_psDevicememHistoryMapVRangeOUT,
 				      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYMAPVRANGE
+				      * psDevicememHistoryMapVRangeIN = (PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYMAPVRANGE
+				      *)_pv_psDevicememHistoryMapVRangeIN;
+	PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYMAPVRANGE
+				      * psDevicememHistoryMapVRangeOUT = (PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYMAPVRANGE
+				      *)_pv_psDevicememHistoryMapVRangeOUT;
 	IMG_CHAR *uiTextInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -456,12 +460,16 @@ DevicememHistoryMapVRange_exit:
 
 static IMG_INT
 PVRSRVBridgeDevicememHistoryUnmapVRange(IMG_UINT32 ui32DispatchTableEntry,
-					PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYUNMAPVRANGE
-					* psDevicememHistoryUnmapVRangeIN,
-					PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYUNMAPVRANGE
-					* psDevicememHistoryUnmapVRangeOUT,
+					void *_pv_psDevicememHistoryUnmapVRangeIN,
+					void *_pv_psDevicememHistoryUnmapVRangeOUT,
 					CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYUNMAPVRANGE
+					* psDevicememHistoryUnmapVRangeIN = (PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYUNMAPVRANGE
+					*)_pv_psDevicememHistoryUnmapVRangeIN;
+	PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYUNMAPVRANGE
+					* psDevicememHistoryUnmapVRangeOUT = (PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYUNMAPVRANGE
+					*)_pv_psDevicememHistoryUnmapVRangeOUT;
 	IMG_CHAR *uiTextInt = NULL;
 
 	IMG_UINT32 ui32NextOffset = 0;
@@ -569,12 +577,16 @@ DevicememHistoryUnmapVRange_exit:
 
 static IMG_INT
 PVRSRVBridgeDevicememHistorySparseChange(IMG_UINT32 ui32DispatchTableEntry,
-					 PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYSPARSECHANGE
-					 * psDevicememHistorySparseChangeIN,
-					 PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYSPARSECHANGE
-					 * psDevicememHistorySparseChangeOUT,
+					 void *_pv_psDevicememHistorySparseChangeIN,
+					 void *_pv_psDevicememHistorySparseChangeOUT,
 					 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYSPARSECHANGE
+					 * psDevicememHistorySparseChangeIN = (PVRSRV_BRIDGE_IN_DEVICEMEMHISTORYSPARSECHANGE
+					 *)_pv_psDevicememHistorySparseChangeIN;
+	PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYSPARSECHANGE
+					 * psDevicememHistorySparseChangeOUT = (PVRSRV_BRIDGE_OUT_DEVICEMEMHISTORYSPARSECHANGE
+					 *)_pv_psDevicememHistorySparseChangeOUT;
 	IMG_HANDLE hPMR = psDevicememHistorySparseChangeIN->hPMR;
 	PMR *psPMRInt = NULL;
 	IMG_CHAR *uiTextInt = NULL;

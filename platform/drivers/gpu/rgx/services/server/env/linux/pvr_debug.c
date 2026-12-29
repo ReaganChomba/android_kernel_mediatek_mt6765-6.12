@@ -51,7 +51,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/slab.h>
-#include <stdarg.h>
+#include <linux/stdarg.h>
 
 #include "allocmem.h"
 #include "pvrversion.h"
@@ -1674,9 +1674,7 @@ int PVRDebugCreateDIEntries(void)
 			.pfnStop = _DebugStatusDIStop,
 			.pfnNext = _DebugStatusDINext,
 			.pfnShow = _DebugStatusDIShow,
-			.pfnWrite = DebugStatusSet,
-			//'K' expected + Null terminator
-			.ui32WriteLenMax = ((1U)+1U)
+			.pfnWrite = DebugStatusSet
 		};
 		eError = DICreateEntry("status", NULL, &sIterator, psPVRSRVData,
 		                       DI_ENTRY_TYPE_GENERIC, &gpsStatusDIEntry);
@@ -1748,9 +1746,7 @@ int PVRDebugCreateDIEntries(void)
 			.pfnStop = _DebugPowerDataDIStop,
 			.pfnNext = _DebugPowerDataDINext,
 			.pfnShow = _DebugPowerDataDIShow,
-			.pfnWrite = PowerDataSet,
-			//Expects '0' or '1' plus Null terminator
-			.ui32WriteLenMax = ((1U)+1U)
+			.pfnWrite = PowerDataSet
 		};
 		eError = DICreateEntry("power_data", NULL, &sIterator, psPVRSRVData,
 		                       DI_ENTRY_TYPE_GENERIC, &gpsPowerDataDIEntry);
@@ -1763,9 +1759,7 @@ int PVRDebugCreateDIEntries(void)
 		DI_ITERATOR_CB sIterator = {
 			.pfnSeek = _RgxRegsSeek,
 			.pfnRead = _RgxRegsRead,
-			.pfnWrite = _RgxRegsWrite,
-			//Max size of input binary data is 4 bytes (UINT32) or 8 bytes (UINT64)
-			.ui32WriteLenMax = ((8U)+1U)
+			.pfnWrite = _RgxRegsWrite
 		};
 		eError = DICreateEntry("rgxregs", NULL, &sIterator, psPVRSRVData,
 		                       DI_ENTRY_TYPE_RANDOM_ACCESS, &gpsRGXRegsDIEntry);
@@ -1783,9 +1777,7 @@ int PVRDebugCreateDIEntries(void)
 			.pfnStop = DebugLevelDIStop,
 			.pfnNext = DebugLevelDINext,
 			.pfnShow = DebugLevelDIShow,
-			.pfnWrite = DebugLevelSet,
-			//Max value of 255(3 char) + Null Term
-			.ui32WriteLenMax = ((3U)+1U)
+			.pfnWrite = DebugLevelSet
 		};
 		eError = DICreateEntry("debug_level", NULL, &sIterator, &gPVRDebugLevel,
 		                       DI_ENTRY_TYPE_GENERIC, &gpsDebugLevelDIEntry);

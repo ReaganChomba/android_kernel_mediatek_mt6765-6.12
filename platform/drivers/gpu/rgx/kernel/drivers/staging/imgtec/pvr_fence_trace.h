@@ -62,7 +62,7 @@ DECLARE_EVENT_CLASS(pvr_fence_context,
 	),
 
 	TP_fast_assign(
-		__assign_str(name, fctx->name)
+		__assign_str(name);
 		pvr_context_value_str(fctx, __entry->val,
 			sizeof(__entry->val));
 	),
@@ -107,12 +107,10 @@ DECLARE_EVENT_CLASS(pvr_fence,
 	),
 
 	TP_fast_assign(
-		__assign_str(driver,
-			fence->base.ops->get_driver_name(&fence->base))
-		__assign_str(timeline,
-			fence->base.ops->get_timeline_name(&fence->base))
-		fence->base.ops->fence_value_str(&fence->base,
-			__entry->val, sizeof(__entry->val));
+		__assign_str(driver);
+		__assign_str(timeline);
+		snprintf(__entry->val, sizeof(__entry->val), "%llu",
+			(u64)fence->base.seqno);
 		__entry->context = fence->base.context;
 	),
 
@@ -166,27 +164,15 @@ DECLARE_EVENT_CLASS(pvr_fence_foreign,
 	),
 
 	TP_fast_assign(
-		__assign_str(driver,
-			fence->base.ops->get_driver_name(&fence->base))
-		__assign_str(timeline,
-			fence->base.ops->get_timeline_name(&fence->base))
-		fence->base.ops->fence_value_str(&fence->base, __entry->val,
-			sizeof(__entry->val));
+		__assign_str(driver);
+		__assign_str(timeline);
+		snprintf(__entry->val, sizeof(__entry->val), "%llu",
+			(u64)fence->base.seqno);
 		__entry->context = fence->base.context;
-		__assign_str(foreign_driver,
-			fence->fence->ops->get_driver_name ?
-			fence->fence->ops->get_driver_name(fence->fence) :
-			"unknown")
-		__assign_str(foreign_timeline,
-			fence->fence->ops->get_timeline_name ?
-			fence->fence->ops->get_timeline_name(fence->fence) :
-			"unknown")
-		fence->fence->ops->fence_value_str ?
-			fence->fence->ops->fence_value_str(
-				fence->fence, __entry->foreign_val,
-				sizeof(__entry->foreign_val)) :
-			(void) strlcpy(__entry->foreign_val,
-				"unknown", sizeof(__entry->foreign_val));
+		__assign_str(foreign_driver);
+		__assign_str(foreign_timeline);
+		snprintf(__entry->foreign_val, sizeof(__entry->foreign_val),
+			"%llu", (u64)fence->fence->seqno);
 		__entry->foreign_context = fence->fence->context;
 	),
 

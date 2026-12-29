@@ -65,14 +65,37 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVRGXDestroyRenderContextKM(void *pvData)
+{
+	return PVRSRVRGXDestroyRenderContextKM(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_RGXDestroyFreeList(void *pvData)
+{
+	return RGXDestroyFreeList(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_RGXDestroyHWRTDataSet(void *pvData)
+{
+	return RGXDestroyHWRTDataSet(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_RGXDestroyZSBufferKM(void *pvData)
+{
+	return RGXDestroyZSBufferKM(pvData);
+}
+static PVRSRV_ERROR _pvr_cfi_release_RGXUnpopulateZSBufferKM(void *pvData)
+{
+	return RGXUnpopulateZSBufferKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeRGXCreateHWRTDataSet(IMG_UINT32 ui32DispatchTableEntry,
-				 PVRSRV_BRIDGE_IN_RGXCREATEHWRTDATASET *
-				 psRGXCreateHWRTDataSetIN,
-				 PVRSRV_BRIDGE_OUT_RGXCREATEHWRTDATASET *
-				 psRGXCreateHWRTDataSetOUT,
+				 void *_pv_psRGXCreateHWRTDataSetIN,
+				 void *_pv_psRGXCreateHWRTDataSetOUT,
 				 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCREATEHWRTDATASET * psRGXCreateHWRTDataSetIN = (PVRSRV_BRIDGE_IN_RGXCREATEHWRTDATASET *)_pv_psRGXCreateHWRTDataSetIN;
+	PVRSRV_BRIDGE_OUT_RGXCREATEHWRTDATASET * psRGXCreateHWRTDataSetOUT = (PVRSRV_BRIDGE_OUT_RGXCREATEHWRTDATASET *)_pv_psRGXCreateHWRTDataSetOUT;
 	RGX_FREELIST **psapsFreeListsInt = NULL;
 	IMG_HANDLE *hapsFreeListsInt2 = NULL;
 	RGX_KM_HW_RT_DATASET *psKmHwRTDataSet0Int = NULL;
@@ -234,8 +257,7 @@ PVRSRVBridgeRGXCreateHWRTDataSet(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psKmHwRTDataSet0Int,
 				      PVRSRV_HANDLE_TYPE_RGX_KM_HW_RT_DATASET,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RGXDestroyHWRTDataSet);
+				      _pvr_cfi_release_RGXDestroyHWRTDataSet);
 	if (unlikely(psRGXCreateHWRTDataSetOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -249,8 +271,7 @@ PVRSRVBridgeRGXCreateHWRTDataSet(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psKmHwRTDataSet1Int,
 				      PVRSRV_HANDLE_TYPE_RGX_KM_HW_RT_DATASET,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RGXDestroyHWRTDataSet);
+				      _pvr_cfi_release_RGXDestroyHWRTDataSet);
 	if (unlikely(psRGXCreateHWRTDataSetOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -313,12 +334,12 @@ RGXCreateHWRTDataSet_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDestroyHWRTDataSet(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_RGXDESTROYHWRTDATASET *
-				  psRGXDestroyHWRTDataSetIN,
-				  PVRSRV_BRIDGE_OUT_RGXDESTROYHWRTDATASET *
-				  psRGXDestroyHWRTDataSetOUT,
+				  void *_pv_psRGXDestroyHWRTDataSetIN,
+				  void *_pv_psRGXDestroyHWRTDataSetOUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDESTROYHWRTDATASET * psRGXDestroyHWRTDataSetIN = (PVRSRV_BRIDGE_IN_RGXDESTROYHWRTDATASET *)_pv_psRGXDestroyHWRTDataSetIN;
+	PVRSRV_BRIDGE_OUT_RGXDESTROYHWRTDATASET * psRGXDestroyHWRTDataSetOUT = (PVRSRV_BRIDGE_OUT_RGXDESTROYHWRTDATASET *)_pv_psRGXDestroyHWRTDataSetOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -352,12 +373,12 @@ RGXDestroyHWRTDataSet_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXCreateZSBuffer(IMG_UINT32 ui32DispatchTableEntry,
-			      PVRSRV_BRIDGE_IN_RGXCREATEZSBUFFER *
-			      psRGXCreateZSBufferIN,
-			      PVRSRV_BRIDGE_OUT_RGXCREATEZSBUFFER *
-			      psRGXCreateZSBufferOUT,
+			      void *_pv_psRGXCreateZSBufferIN,
+			      void *_pv_psRGXCreateZSBufferOUT,
 			      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCREATEZSBUFFER * psRGXCreateZSBufferIN = (PVRSRV_BRIDGE_IN_RGXCREATEZSBUFFER *)_pv_psRGXCreateZSBufferIN;
+	PVRSRV_BRIDGE_OUT_RGXCREATEZSBUFFER * psRGXCreateZSBufferOUT = (PVRSRV_BRIDGE_OUT_RGXCREATEZSBUFFER *)_pv_psRGXCreateZSBufferOUT;
 	IMG_HANDLE hReservation = psRGXCreateZSBufferIN->hReservation;
 	DEVMEMINT_RESERVATION *psReservationInt = NULL;
 	IMG_HANDLE hPMR = psRGXCreateZSBufferIN->hPMR;
@@ -416,8 +437,7 @@ PVRSRVBridgeRGXCreateZSBuffer(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)pssZSBufferKMInt,
 				      PVRSRV_HANDLE_TYPE_RGX_FWIF_ZSBUFFER,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RGXDestroyZSBufferKM);
+				      _pvr_cfi_release_RGXDestroyZSBufferKM);
 	if (unlikely(psRGXCreateZSBufferOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -463,12 +483,12 @@ RGXCreateZSBuffer_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDestroyZSBuffer(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_RGXDESTROYZSBUFFER *
-			       psRGXDestroyZSBufferIN,
-			       PVRSRV_BRIDGE_OUT_RGXDESTROYZSBUFFER *
-			       psRGXDestroyZSBufferOUT,
+			       void *_pv_psRGXDestroyZSBufferIN,
+			       void *_pv_psRGXDestroyZSBufferOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDESTROYZSBUFFER * psRGXDestroyZSBufferIN = (PVRSRV_BRIDGE_IN_RGXDESTROYZSBUFFER *)_pv_psRGXDestroyZSBufferIN;
+	PVRSRV_BRIDGE_OUT_RGXDESTROYZSBUFFER * psRGXDestroyZSBufferOUT = (PVRSRV_BRIDGE_OUT_RGXDESTROYZSBUFFER *)_pv_psRGXDestroyZSBufferOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -502,12 +522,12 @@ RGXDestroyZSBuffer_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXPopulateZSBuffer(IMG_UINT32 ui32DispatchTableEntry,
-				PVRSRV_BRIDGE_IN_RGXPOPULATEZSBUFFER *
-				psRGXPopulateZSBufferIN,
-				PVRSRV_BRIDGE_OUT_RGXPOPULATEZSBUFFER *
-				psRGXPopulateZSBufferOUT,
+				void *_pv_psRGXPopulateZSBufferIN,
+				void *_pv_psRGXPopulateZSBufferOUT,
 				CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXPOPULATEZSBUFFER * psRGXPopulateZSBufferIN = (PVRSRV_BRIDGE_IN_RGXPOPULATEZSBUFFER *)_pv_psRGXPopulateZSBufferIN;
+	PVRSRV_BRIDGE_OUT_RGXPOPULATEZSBUFFER * psRGXPopulateZSBufferOUT = (PVRSRV_BRIDGE_OUT_RGXPOPULATEZSBUFFER *)_pv_psRGXPopulateZSBufferOUT;
 	IMG_HANDLE hsZSBufferKM = psRGXPopulateZSBufferIN->hsZSBufferKM;
 	RGX_ZSBUFFER_DATA *pssZSBufferKMInt = NULL;
 	RGX_POPULATION *pssPopulationInt = NULL;
@@ -547,8 +567,7 @@ PVRSRVBridgeRGXPopulateZSBuffer(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)pssPopulationInt,
 				      PVRSRV_HANDLE_TYPE_RGX_POPULATION,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RGXUnpopulateZSBufferKM);
+				      _pvr_cfi_release_RGXUnpopulateZSBufferKM);
 	if (unlikely(psRGXPopulateZSBufferOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -586,12 +605,12 @@ RGXPopulateZSBuffer_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXUnpopulateZSBuffer(IMG_UINT32 ui32DispatchTableEntry,
-				  PVRSRV_BRIDGE_IN_RGXUNPOPULATEZSBUFFER *
-				  psRGXUnpopulateZSBufferIN,
-				  PVRSRV_BRIDGE_OUT_RGXUNPOPULATEZSBUFFER *
-				  psRGXUnpopulateZSBufferOUT,
+				  void *_pv_psRGXUnpopulateZSBufferIN,
+				  void *_pv_psRGXUnpopulateZSBufferOUT,
 				  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXUNPOPULATEZSBUFFER * psRGXUnpopulateZSBufferIN = (PVRSRV_BRIDGE_IN_RGXUNPOPULATEZSBUFFER *)_pv_psRGXUnpopulateZSBufferIN;
+	PVRSRV_BRIDGE_OUT_RGXUNPOPULATEZSBUFFER * psRGXUnpopulateZSBufferOUT = (PVRSRV_BRIDGE_OUT_RGXUNPOPULATEZSBUFFER *)_pv_psRGXUnpopulateZSBufferOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -625,12 +644,12 @@ RGXUnpopulateZSBuffer_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXCreateFreeList(IMG_UINT32 ui32DispatchTableEntry,
-			      PVRSRV_BRIDGE_IN_RGXCREATEFREELIST *
-			      psRGXCreateFreeListIN,
-			      PVRSRV_BRIDGE_OUT_RGXCREATEFREELIST *
-			      psRGXCreateFreeListOUT,
+			      void *_pv_psRGXCreateFreeListIN,
+			      void *_pv_psRGXCreateFreeListOUT,
 			      CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCREATEFREELIST * psRGXCreateFreeListIN = (PVRSRV_BRIDGE_IN_RGXCREATEFREELIST *)_pv_psRGXCreateFreeListIN;
+	PVRSRV_BRIDGE_OUT_RGXCREATEFREELIST * psRGXCreateFreeListOUT = (PVRSRV_BRIDGE_OUT_RGXCREATEFREELIST *)_pv_psRGXCreateFreeListOUT;
 	IMG_HANDLE hMemCtxPrivData = psRGXCreateFreeListIN->hMemCtxPrivData;
 	IMG_HANDLE hMemCtxPrivDataInt = NULL;
 	IMG_HANDLE hsGlobalFreeList = psRGXCreateFreeListIN->hsGlobalFreeList;
@@ -714,8 +733,7 @@ PVRSRVBridgeRGXCreateFreeList(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psCleanupCookieInt,
 				      PVRSRV_HANDLE_TYPE_RGX_FREELIST,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      RGXDestroyFreeList);
+				      _pvr_cfi_release_RGXDestroyFreeList);
 	if (unlikely(psRGXCreateFreeListOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -773,12 +791,12 @@ RGXCreateFreeList_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDestroyFreeList(IMG_UINT32 ui32DispatchTableEntry,
-			       PVRSRV_BRIDGE_IN_RGXDESTROYFREELIST *
-			       psRGXDestroyFreeListIN,
-			       PVRSRV_BRIDGE_OUT_RGXDESTROYFREELIST *
-			       psRGXDestroyFreeListOUT,
+			       void *_pv_psRGXDestroyFreeListIN,
+			       void *_pv_psRGXDestroyFreeListOUT,
 			       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDESTROYFREELIST * psRGXDestroyFreeListIN = (PVRSRV_BRIDGE_IN_RGXDESTROYFREELIST *)_pv_psRGXDestroyFreeListIN;
+	PVRSRV_BRIDGE_OUT_RGXDESTROYFREELIST * psRGXDestroyFreeListOUT = (PVRSRV_BRIDGE_OUT_RGXDESTROYFREELIST *)_pv_psRGXDestroyFreeListOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -812,12 +830,12 @@ RGXDestroyFreeList_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXCreateRenderContext(IMG_UINT32 ui32DispatchTableEntry,
-				   PVRSRV_BRIDGE_IN_RGXCREATERENDERCONTEXT *
-				   psRGXCreateRenderContextIN,
-				   PVRSRV_BRIDGE_OUT_RGXCREATERENDERCONTEXT *
-				   psRGXCreateRenderContextOUT,
+				   void *_pv_psRGXCreateRenderContextIN,
+				   void *_pv_psRGXCreateRenderContextOUT,
 				   CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXCREATERENDERCONTEXT * psRGXCreateRenderContextIN = (PVRSRV_BRIDGE_IN_RGXCREATERENDERCONTEXT *)_pv_psRGXCreateRenderContextIN;
+	PVRSRV_BRIDGE_OUT_RGXCREATERENDERCONTEXT * psRGXCreateRenderContextOUT = (PVRSRV_BRIDGE_OUT_RGXCREATERENDERCONTEXT *)_pv_psRGXCreateRenderContextOUT;
 	IMG_BYTE *psFrameworkCmdInt = NULL;
 	IMG_HANDLE hPrivData = psRGXCreateRenderContextIN->hPrivData;
 	IMG_HANDLE hPrivDataInt = NULL;
@@ -1002,8 +1020,7 @@ PVRSRVBridgeRGXCreateRenderContext(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)psRenderContextInt,
 				      PVRSRV_HANDLE_TYPE_RGX_SERVER_RENDER_CONTEXT,
 				      PVRSRV_HANDLE_ALLOC_FLAG_MULTI,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVRGXDestroyRenderContextKM);
+				      _pvr_cfi_release_PVRSRVRGXDestroyRenderContextKM);
 	if (unlikely(psRGXCreateRenderContextOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
@@ -1051,12 +1068,12 @@ RGXCreateRenderContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXDestroyRenderContext(IMG_UINT32 ui32DispatchTableEntry,
-				    PVRSRV_BRIDGE_IN_RGXDESTROYRENDERCONTEXT *
-				    psRGXDestroyRenderContextIN,
-				    PVRSRV_BRIDGE_OUT_RGXDESTROYRENDERCONTEXT *
-				    psRGXDestroyRenderContextOUT,
+				    void *_pv_psRGXDestroyRenderContextIN,
+				    void *_pv_psRGXDestroyRenderContextOUT,
 				    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXDESTROYRENDERCONTEXT * psRGXDestroyRenderContextIN = (PVRSRV_BRIDGE_IN_RGXDESTROYRENDERCONTEXT *)_pv_psRGXDestroyRenderContextIN;
+	PVRSRV_BRIDGE_OUT_RGXDESTROYRENDERCONTEXT * psRGXDestroyRenderContextOUT = (PVRSRV_BRIDGE_OUT_RGXDESTROYRENDERCONTEXT *)_pv_psRGXDestroyRenderContextOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -1090,12 +1107,16 @@ RGXDestroyRenderContext_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXSetRenderContextPriority(IMG_UINT32 ui32DispatchTableEntry,
-					PVRSRV_BRIDGE_IN_RGXSETRENDERCONTEXTPRIORITY
-					* psRGXSetRenderContextPriorityIN,
-					PVRSRV_BRIDGE_OUT_RGXSETRENDERCONTEXTPRIORITY
-					* psRGXSetRenderContextPriorityOUT,
+					void *_pv_psRGXSetRenderContextPriorityIN,
+					void *_pv_psRGXSetRenderContextPriorityOUT,
 					CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETRENDERCONTEXTPRIORITY
+					* psRGXSetRenderContextPriorityIN = (PVRSRV_BRIDGE_IN_RGXSETRENDERCONTEXTPRIORITY
+					*)_pv_psRGXSetRenderContextPriorityIN;
+	PVRSRV_BRIDGE_OUT_RGXSETRENDERCONTEXTPRIORITY
+					* psRGXSetRenderContextPriorityOUT = (PVRSRV_BRIDGE_OUT_RGXSETRENDERCONTEXTPRIORITY
+					*)_pv_psRGXSetRenderContextPriorityOUT;
 	IMG_HANDLE hRenderContext =
 	    psRGXSetRenderContextPriorityIN->hRenderContext;
 	RGX_SERVER_RENDER_CONTEXT *psRenderContextInt = NULL;
@@ -1146,14 +1167,16 @@ RGXSetRenderContextPriority_exit:
 static IMG_INT
 PVRSRVBridgeRGXGetLastRenderContextResetReason(IMG_UINT32
 					       ui32DispatchTableEntry,
-					       PVRSRV_BRIDGE_IN_RGXGETLASTRENDERCONTEXTRESETREASON
-					       *
-					       psRGXGetLastRenderContextResetReasonIN,
-					       PVRSRV_BRIDGE_OUT_RGXGETLASTRENDERCONTEXTRESETREASON
-					       *
-					       psRGXGetLastRenderContextResetReasonOUT,
+					       void *_pv_psRGXGetLastRenderContextResetReasonIN,
+					       void *_pv_psRGXGetLastRenderContextResetReasonOUT,
 					       CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXGETLASTRENDERCONTEXTRESETREASON
+					       * psRGXGetLastRenderContextResetReasonIN = (PVRSRV_BRIDGE_IN_RGXGETLASTRENDERCONTEXTRESETREASON
+					       *)_pv_psRGXGetLastRenderContextResetReasonIN;
+	PVRSRV_BRIDGE_OUT_RGXGETLASTRENDERCONTEXTRESETREASON
+					       * psRGXGetLastRenderContextResetReasonOUT = (PVRSRV_BRIDGE_OUT_RGXGETLASTRENDERCONTEXTRESETREASON
+					       *)_pv_psRGXGetLastRenderContextResetReasonOUT;
 	IMG_HANDLE hRenderContext =
 	    psRGXGetLastRenderContextResetReasonIN->hRenderContext;
 	RGX_SERVER_RENDER_CONTEXT *psRenderContextInt = NULL;
@@ -1204,12 +1227,12 @@ RGXGetLastRenderContextResetReason_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXRenderContextStalled(IMG_UINT32 ui32DispatchTableEntry,
-				    PVRSRV_BRIDGE_IN_RGXRENDERCONTEXTSTALLED *
-				    psRGXRenderContextStalledIN,
-				    PVRSRV_BRIDGE_OUT_RGXRENDERCONTEXTSTALLED *
-				    psRGXRenderContextStalledOUT,
+				    void *_pv_psRGXRenderContextStalledIN,
+				    void *_pv_psRGXRenderContextStalledOUT,
 				    CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXRENDERCONTEXTSTALLED * psRGXRenderContextStalledIN = (PVRSRV_BRIDGE_IN_RGXRENDERCONTEXTSTALLED *)_pv_psRGXRenderContextStalledIN;
+	PVRSRV_BRIDGE_OUT_RGXRENDERCONTEXTSTALLED * psRGXRenderContextStalledOUT = (PVRSRV_BRIDGE_OUT_RGXRENDERCONTEXTSTALLED *)_pv_psRGXRenderContextStalledOUT;
 	IMG_HANDLE hRenderContext = psRGXRenderContextStalledIN->hRenderContext;
 	RGX_SERVER_RENDER_CONTEXT *psRenderContextInt = NULL;
 
@@ -1254,10 +1277,12 @@ RGXRenderContextStalled_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXKickTA3D2(IMG_UINT32 ui32DispatchTableEntry,
-			 PVRSRV_BRIDGE_IN_RGXKICKTA3D2 * psRGXKickTA3D2IN,
-			 PVRSRV_BRIDGE_OUT_RGXKICKTA3D2 * psRGXKickTA3D2OUT,
+			 void *_pv_psRGXKickTA3D2IN,
+			 void *_pv_psRGXKickTA3D2OUT,
 			 CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXKICKTA3D2 * psRGXKickTA3D2IN = (PVRSRV_BRIDGE_IN_RGXKICKTA3D2 *)_pv_psRGXKickTA3D2IN;
+	PVRSRV_BRIDGE_OUT_RGXKICKTA3D2 * psRGXKickTA3D2OUT = (PVRSRV_BRIDGE_OUT_RGXKICKTA3D2 *)_pv_psRGXKickTA3D2OUT;
 	IMG_HANDLE hRenderContext = psRGXKickTA3D2IN->hRenderContext;
 	RGX_SERVER_RENDER_CONTEXT *psRenderContextInt = NULL;
 	SYNC_PRIMITIVE_BLOCK **psClientTAFenceSyncPrimBlockInt = NULL;
@@ -2196,12 +2221,16 @@ RGXKickTA3D2_exit:
 
 static IMG_INT
 PVRSRVBridgeRGXSetRenderContextProperty(IMG_UINT32 ui32DispatchTableEntry,
-					PVRSRV_BRIDGE_IN_RGXSETRENDERCONTEXTPROPERTY
-					* psRGXSetRenderContextPropertyIN,
-					PVRSRV_BRIDGE_OUT_RGXSETRENDERCONTEXTPROPERTY
-					* psRGXSetRenderContextPropertyOUT,
+					void *_pv_psRGXSetRenderContextPropertyIN,
+					void *_pv_psRGXSetRenderContextPropertyOUT,
 					CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_RGXSETRENDERCONTEXTPROPERTY
+					* psRGXSetRenderContextPropertyIN = (PVRSRV_BRIDGE_IN_RGXSETRENDERCONTEXTPROPERTY
+					*)_pv_psRGXSetRenderContextPropertyIN;
+	PVRSRV_BRIDGE_OUT_RGXSETRENDERCONTEXTPROPERTY
+					* psRGXSetRenderContextPropertyOUT = (PVRSRV_BRIDGE_OUT_RGXSETRENDERCONTEXTPROPERTY
+					*)_pv_psRGXSetRenderContextPropertyOUT;
 	IMG_HANDLE hRenderContext =
 	    psRGXSetRenderContextPropertyIN->hRenderContext;
 	RGX_SERVER_RENDER_CONTEXT *psRenderContextInt = NULL;

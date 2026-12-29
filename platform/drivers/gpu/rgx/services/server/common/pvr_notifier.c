@@ -217,7 +217,7 @@ typedef struct DEBUG_REQUEST_TABLE_TAG
 {
 	POSWR_LOCK				hLock;
 	IMG_UINT32				ui32RequestCount;
-	DEBUG_REQUEST_ENTRY		asEntry[1];
+	DEBUG_REQUEST_ENTRY		asEntry[];
 } DEBUG_REQUEST_TABLE;
 
 typedef struct DEBUG_REQUEST_NOTIFY_TAG
@@ -243,8 +243,14 @@ PVRSRVRegisterDbgTable(PVRSRV_DEVICE_NODE *psDevNode,
 		return PVRSRV_ERROR_DBGTABLE_ALREADY_REGISTERED;
 	}
 
+	/*
+	 * asEntry is a flexible array member: the old trailing
+	 * `asEntry[1]` declaration trips -fsanitize=array-bounds when
+	 * entries beyond index 0 are initialised, which the MTK ipanic
+	 * die-chain then escalates into a kernel panic.
+	 */
 	psDebugTable = OSAllocMem(sizeof(DEBUG_REQUEST_TABLE) +
-							  (sizeof(DEBUG_REQUEST_ENTRY) * (ui32Length-1)));
+							  (sizeof(DEBUG_REQUEST_ENTRY) * ui32Length));
 	PVR_RETURN_IF_NOMEM(psDebugTable);
 
 	eError = OSWRLockCreate(&psDebugTable->hLock);

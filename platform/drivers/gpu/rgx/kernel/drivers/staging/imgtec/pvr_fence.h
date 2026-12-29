@@ -193,14 +193,7 @@ enum tag_img_bool pvr_fence_checkpoint_ufo_has_signalled(u32 fwaddr, u32 value);
 void pvr_fence_check_state(void);
 #endif
 
-static inline void pvr_fence_cleanup(void)
-{
-	/*
-	 * Ensure all PVR fence contexts have been destroyed, by flushing
-	 * the global workqueue.
-	 */
-	flush_scheduled_work();
-}
+void pvr_fence_cleanup(void);
 
 #if defined(PVR_FENCE_DEBUG)
 #define PVR_FENCE_CTX_TRACE(c, fmt, ...)                                   \

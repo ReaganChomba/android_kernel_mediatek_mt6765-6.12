@@ -66,14 +66,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  * Server-side bridge entry points
  */
 
+
+/* kCFI-safe PFN_HANDLE_RELEASE trampolines */
+static PVRSRV_ERROR _pvr_cfi_release_PVRSRVSyncRecordRemoveByHandleKM(void *pvData)
+{
+	return PVRSRVSyncRecordRemoveByHandleKM(pvData);
+}
+
 static IMG_INT
 PVRSRVBridgeSyncRecordRemoveByHandle(IMG_UINT32 ui32DispatchTableEntry,
-				     PVRSRV_BRIDGE_IN_SYNCRECORDREMOVEBYHANDLE *
-				     psSyncRecordRemoveByHandleIN,
-				     PVRSRV_BRIDGE_OUT_SYNCRECORDREMOVEBYHANDLE
-				     * psSyncRecordRemoveByHandleOUT,
+				     void *_pv_psSyncRecordRemoveByHandleIN,
+				     void *_pv_psSyncRecordRemoveByHandleOUT,
 				     CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCRECORDREMOVEBYHANDLE * psSyncRecordRemoveByHandleIN = (PVRSRV_BRIDGE_IN_SYNCRECORDREMOVEBYHANDLE *)_pv_psSyncRecordRemoveByHandleIN;
+	PVRSRV_BRIDGE_OUT_SYNCRECORDREMOVEBYHANDLE
+				     * psSyncRecordRemoveByHandleOUT = (PVRSRV_BRIDGE_OUT_SYNCRECORDREMOVEBYHANDLE
+				     *)_pv_psSyncRecordRemoveByHandleOUT;
 
 	/* Lock over handle destruction. */
 	LockHandle(psConnection->psHandleBase);
@@ -107,10 +116,12 @@ SyncRecordRemoveByHandle_exit:
 
 static IMG_INT
 PVRSRVBridgeSyncRecordAdd(IMG_UINT32 ui32DispatchTableEntry,
-			  PVRSRV_BRIDGE_IN_SYNCRECORDADD * psSyncRecordAddIN,
-			  PVRSRV_BRIDGE_OUT_SYNCRECORDADD * psSyncRecordAddOUT,
+			  void *_pv_psSyncRecordAddIN,
+			  void *_pv_psSyncRecordAddOUT,
 			  CONNECTION_DATA * psConnection)
 {
+	PVRSRV_BRIDGE_IN_SYNCRECORDADD * psSyncRecordAddIN = (PVRSRV_BRIDGE_IN_SYNCRECORDADD *)_pv_psSyncRecordAddIN;
+	PVRSRV_BRIDGE_OUT_SYNCRECORDADD * psSyncRecordAddOUT = (PVRSRV_BRIDGE_OUT_SYNCRECORDADD *)_pv_psSyncRecordAddOUT;
 	SYNC_RECORD_HANDLE pshRecordInt = NULL;
 	IMG_HANDLE hhServerSyncPrimBlock =
 	    psSyncRecordAddIN->hhServerSyncPrimBlock;
@@ -238,8 +249,7 @@ PVRSRVBridgeSyncRecordAdd(IMG_UINT32 ui32DispatchTableEntry,
 				      (void *)pshRecordInt,
 				      PVRSRV_HANDLE_TYPE_SYNC_RECORD_HANDLE,
 				      PVRSRV_HANDLE_ALLOC_FLAG_NONE,
-				      (PFN_HANDLE_RELEASE) &
-				      PVRSRVSyncRecordRemoveByHandleKM);
+				      _pvr_cfi_release_PVRSRVSyncRecordRemoveByHandleKM);
 	if (unlikely(psSyncRecordAddOUT->eError != PVRSRV_OK))
 	{
 		UnlockHandle(psConnection->psHandleBase);
