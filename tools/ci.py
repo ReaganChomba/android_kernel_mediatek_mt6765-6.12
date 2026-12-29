@@ -472,7 +472,10 @@ def bazel_args(args, env=os.environ):
     module and what depends on it."""
     cache = env.get("BAZEL_DISK_CACHE")
     if cache and args and args[0] == "build":
-        return [args[0], "--disk_cache=" + cache, *args[1:]]
+        # Bazel 7+ serves the disk cache through the remote-cache code, which by default only
+        # downloads top-level outputs; provider_gate reads module outputs of the kernel_build
+        # (bin_path, e.g. thermal-generic-adc.ko) straight from bazel-bin (CI 52535940566).
+        return [args[0], "--disk_cache=" + cache, "--remote_download_outputs=all", *args[1:]]
     return list(args)
 
 

@@ -1032,7 +1032,7 @@ class BazelDiskCacheTest(unittest.TestCase):
     def test_build_commands_get_the_disk_cache(self):
         env = {"BAZEL_DISK_CACHE": "/c/cache"}
         self.assertEqual(ci.bazel_args(["build", "--jobs=2", "//x:y"], env),
-                         ["build", "--disk_cache=/c/cache", "--jobs=2", "//x:y"])
+                         ["build", "--disk_cache=/c/cache", "--remote_download_outputs=all", "--jobs=2", "//x:y"])
         self.assertEqual(ci.bazel_args(["query", "//x:y"], env), ["query", "//x:y"])
         self.assertEqual(ci.bazel_args(["build", "//x:y"], {}), ["build", "//x:y"])
 
