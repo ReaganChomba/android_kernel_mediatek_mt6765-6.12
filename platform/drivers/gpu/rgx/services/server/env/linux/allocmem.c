@@ -241,7 +241,11 @@ void *OSAllocMem(IMG_UINT32 ui32Size)
 	if (pvRet == NULL)
 	{
 		/* Allocate an additional 4 bytes to store the PID of the allocating process */
-		pvRet = kmalloc(ui32Size + ALLOCMEM_MEMSTATS_PADDING, GFP_KERNEL);
+		/* X652 6.12: request the whole slab object. The PID goes in its last 4 bytes
+		 * (ksize() - 4), past ui32Size + 4 when the size is rounded up; the 6.12 build
+		 * bounds-checks that store against the requested size (__alloc_size) and traps
+		 * (brk #1 in OSAllocMem, device run 32). */
+		pvRet = kmalloc(kmalloc_size_roundup(ui32Size + ALLOCMEM_MEMSTATS_PADDING), GFP_KERNEL);
 	}
 
 	if (pvRet != NULL)
@@ -306,7 +310,11 @@ void *OSAllocZMem(IMG_UINT32 ui32Size)
 	if (pvRet == NULL)
 	{
 		/* Allocate an additional 4 bytes to store the PID of the allocating process */
-		pvRet = kzalloc(ui32Size + ALLOCMEM_MEMSTATS_PADDING, GFP_KERNEL);
+		/* X652 6.12: request the whole slab object. The PID goes in its last 4 bytes
+		 * (ksize() - 4), past ui32Size + 4 when the size is rounded up; the 6.12 build
+		 * bounds-checks that store against the requested size (__alloc_size) and traps
+		 * (brk #1 in OSAllocMem, device run 32). */
+		pvRet = kzalloc(kmalloc_size_roundup(ui32Size + ALLOCMEM_MEMSTATS_PADDING), GFP_KERNEL);
 	}
 
 	if (pvRet != NULL)
