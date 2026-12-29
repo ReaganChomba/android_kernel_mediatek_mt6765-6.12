@@ -61,6 +61,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 /* This header must always be included last */
 #include "kernel_compatibility.h"
 
+#include <linux/version.h>
+/* X652 6.12: the Cubot 7.3 port calls dma_fence_enable_signaling(); the
+ * pinned 6.12 has only dma_fence_enable_sw_signaling() (dma-fence.h:403). */
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0))
+#define dma_fence_enable_signaling(f) dma_fence_enable_sw_signaling(f)
+#endif
+
+
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 13, 0)) && !defined(CHROMIUMOS_KERNEL)
 #define sync_file_user_name(s)	((s)->name)
 #else

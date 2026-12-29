@@ -50,6 +50,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "pvr_counting_timeline.h"
 #include "pvr_sw_fence.h"
 
+#include <linux/version.h>
+/* X652 6.12: the Cubot 7.3 port calls dma_fence_enable_signaling(); the
+ * pinned 6.12 has only dma_fence_enable_sw_signaling() (dma-fence.h:403). */
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0))
+#define dma_fence_enable_signaling(f) dma_fence_enable_sw_signaling(f)
+#endif
+
+
 #define PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile, fmt, ...) \
 	do {                                                             \
 		if (pfnDumpDebugPrintf)                                  \
