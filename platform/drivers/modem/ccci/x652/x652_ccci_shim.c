@@ -48,3 +48,21 @@ bool spm_is_md1_sleep(void)
 	pr_err("x652-ccci: spm_is_md1_sleep() not ported\n");
 	return true;
 }
+
+/*
+ * 4.9: the X652 defconfig has CONFIG_MTK_ECCCI_C2K=y, which builds the
+ * c2k_usb rawbulk gadget (drivers/misc/mediatek/Makefile:54); without it
+ * the weak fallback in ccci_util/ccci_util_dummy.c:107 returns 0. The 6.12
+ * port has no rawbulk gadget, so this is that same fallback. It is reached
+ * only from port_char.c c2k_req_push_to_usb(), i.e. when the rawbulk gadget
+ * has switched a C2K channel to USB bypass, which cannot happen here.
+ */
+int rawbulk_push_upstream_buffer(int transfer_id, const void *buffer,
+		unsigned int length); /* 4.9 eccci/port/port_char.h:18 */
+int rawbulk_push_upstream_buffer(int transfer_id, const void *buffer,
+		unsigned int length)
+{
+	pr_err_ratelimited("x652-ccci: rawbulk_push_upstream_buffer(%d) not ported\n",
+		transfer_id);
+	return 0;
+}
