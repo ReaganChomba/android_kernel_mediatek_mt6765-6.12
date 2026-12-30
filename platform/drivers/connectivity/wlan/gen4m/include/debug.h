@@ -372,21 +372,21 @@ enum WAKE_DATA_TYPE {
  *    #define DEBUGFUNC(_Func) static const char __FUNCTION__[] = _Func;
  * #endif
  */
-#if DBG_DISABLE_ALL_LOG
-#define DBGLOG(_Module, _Class, _Fmt, ...)
-#define DBGLOG_LIMITED(_Module, _Class, _Fmt, ...)
-#define DBGFWLOG(_Module, _Class, _Fmt, ...)
-#define TOOL_PRINTLOG(_Module, _Class, _Fmt, ...)
-#define DBGLOG_MEM8(_Module, _Class, _StartAddr, _Length)
-#define DBGLOG_MEM32(_Module, _Class, _StartAddr, _Length)
-#else
-#define DBGLOG(_Mod, _Clz, _Fmt, ...) ((void)0)
-#define DBGLOG_LIMITED(_Mod, _Clz, _Fmt, ...) ((void)0)
+/* X652 text diagnostics; raw memory/firmware dumps stay disabled. */
+#define DBGLOG(_Mod, _Clz, _Fmt, ...) do { \
+	if (aucDebugModule[DBG_##_Mod##_IDX] & DBG_CLASS_##_Clz) \
+		kalPrint("%s [" #_Mod " " #_Clz "] " _Fmt, \
+			 __func__, ##__VA_ARGS__); \
+} while (0)
+#define DBGLOG_LIMITED(_Mod, _Clz, _Fmt, ...) do { \
+	if (aucDebugModule[DBG_##_Mod##_IDX] & DBG_CLASS_##_Clz) \
+		kalPrintLimited("%s [" #_Mod " " #_Clz "] " _Fmt, \
+			 __func__, ##__VA_ARGS__); \
+} while (0)
 #define DBGFWLOG(_Mod, _Clz, _Fmt, ...) ((void)0)
 #define TOOL_PRINTLOG(_Mod, _Clz, _Fmt, ...) ((void)0)
 #define DBGLOG_MEM8(_Mod, _Clz, _Adr, _Len) ((void)0)
 #define DBGLOG_MEM32(_Mod, _Clz, _Adr, _Len) ((void)0)
-#endif
 #define DISP_STRING(_str)       _str
 #undef ASSERT
 #undef ASSERT_REPORT

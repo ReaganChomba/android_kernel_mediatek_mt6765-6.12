@@ -162,16 +162,10 @@ static u_int8_t g_fgDriverProbed = FALSE;
 
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
 struct HIF_PREALLOC_MEM grMem;
-unsigned long long gWifiRsvMemSize;
-
-struct wifi_rsrv_mem {
-	phys_addr_t phy_base;
-	void *vir_base;
-	unsigned long long size;
-};
-
-/* Assume reserved memory size < BIT(32) */
-static struct wifi_rsrv_mem wifi_rsrv_mems[32];
+/* Native provider: connectivity_build_in_adapter.c, not CMA. */
+extern phys_addr_t gWifiRsvMemPhyBase;
+extern unsigned long long gWifiRsvMemSize;
+static bool g_fgX652PoolFailed;
 #endif
 
 /*******************************************************************************
@@ -379,12 +373,7 @@ static int axiDmaSetup(struct platform_device *pdev,
 	ret = _init_resv_mem(pdev);
 	if (ret)
 		goto exit;
-	ret = of_reserved_mem_device_init(&pdev->dev);
-	if (ret) {
-		DBGLOG(INIT, ERROR, "of_reserved_mem_device_init failed(%d).\n",
-				ret);
-		goto exit;
-	}
+
 #else
 	ret = of_dma_configure(&pdev->dev, pdev->dev.of_node, true);
 	if (ret) {
@@ -395,6 +384,10 @@ static int axiDmaSetup(struct platform_device *pdev,
 #endif
 
 	dma_mask = DMA_BIT_MASK(prChipInfo->bus_info->u4DmaMask);
+#if AXI_CFG_PREALLOC_MEMORY_BUFFER
+	if (gWifiRsvMemPhyBase + gWifiRsvMemSize - 1 > dma_mask)
+		return -ERANGE;
+#endif
 	ret = dma_set_mask_and_coherent(&pdev->dev, dma_mask);
 	if (ret) {
 		DBGLOG(INIT, ERROR, "dma_set_mask_and_coherent failed(%d)\n",
@@ -407,127 +400,106 @@ exit:
 }
 
 
-static bool axiCsrIoremap(struct platform_device *pdev)
+/* devm_ioremap_resource owns both the register claim and the mapping. */
+static void x652_axi_clear_csr(void *data)
 {
-#ifdef CONFIG_OF
-	struct device_node *node = NULL;
-	struct resource res;
-
-	node = of_find_compatible_node(NULL, NULL, "mediatek,wifi");
-	if (!node) {
-		DBGLOG(INIT, ERROR, "WIFI-OF: get wifi device node fail\n");
-		return false;
-	}
-
-	if (of_address_to_resource(node, 0, &res)) {
-		DBGLOG(INIT, ERROR, "WIFI-OF: of_address_to_resource fail\n");
-		of_node_put(node);
-		return false;
-	}
-	of_node_put(node);
-
-	g_u8CsrOffset = (u64)res.start;
-	g_u4CsrSize = resource_size(&res);
-#else
-	g_u8CsrOffset = axi_resource_start(pdev, 0);
-	g_u4CsrSize = axi_resource_len(pdev, 0);
-#endif
-	if (CSRBaseAddress) {
-		DBGLOG(INIT, ERROR, "CSRBaseAddress not iounmap!\n");
-		return false;
-	}
-
-	request_mem_region(g_u8CsrOffset, g_u4CsrSize, axi_name(pdev));
-
-	/* map physical address to virtual address for accessing register */
-#ifdef CONFIG_OF
-	CSRBaseAddress = of_iomap(node, 0);
-#else
-	CSRBaseAddress = ioremap(g_u8CsrOffset, g_u4CsrSize);
-#endif
-
-	if (!CSRBaseAddress) {
-		DBGLOG(INIT, INFO,
-			"ioremap failed for device %s, region 0x%X @ 0x%lX\n",
-			axi_name(pdev), g_u4CsrSize, g_u8CsrOffset);
-		release_mem_region(g_u8CsrOffset, g_u4CsrSize);
-		return false;
-	}
-
-	DBGLOG(INIT, INFO, "CSRBaseAddress:0x%lX ioremap region 0x%X @ 0x%lX\n",
-	       CSRBaseAddress, g_u4CsrSize, g_u8CsrOffset);
-
-	return true;
-}
-
-static void axiCsrIounmap(struct platform_device *pdev)
-{
-	if (!CSRBaseAddress)
-		return;
-
-	/* Unmap CSR base address */
-	iounmap(CSRBaseAddress);
-	release_mem_region(g_u8CsrOffset, g_u4CsrSize);
-
+	(void)data;
 	CSRBaseAddress = NULL;
 	g_u8CsrOffset = 0;
 	g_u4CsrSize = 0;
 }
 
+static bool axiCsrIoremap(struct platform_device *pdev)
+{
+	struct resource *res;
+	void __iomem *base;
+	int ret;
+
+	if (CSRBaseAddress)
+		return false;
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!res || !resource_size(res) || resource_size(res) > (uint32_t)~0U)
+		return false;
+	base = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(base))
+		return false;
+	CSRBaseAddress = (void __force *)base;
+	g_u8CsrOffset = res->start;
+	g_u4CsrSize = resource_size(res);
+	ret = devm_add_action_or_reset(&pdev->dev, x652_axi_clear_csr, NULL);
+	return ret == 0;
+}
+
+static void axiCsrIounmap(struct platform_device *pdev)
+{
+	(void)pdev;
+	/* Native devres releases resources after remove returns. */
+	x652_axi_clear_csr(NULL);
+}
+
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
+/* Devres owns one mapping; manual remove and failed probe are idempotent. */
+static void x652_axi_release_pool(void *data)
+{
+	(void)data;
+	if (grMem.pucRsvMemVirBase)
+		iounmap((void __iomem *)grMem.pucRsvMemVirBase);
+	memset(&grMem, 0, sizeof(grMem));
+	g_fgX652PoolFailed = false;
+}
+
 static bool axiAllocRsvMem(uint32_t u4Size, struct HIF_MEM *prMem)
 {
-	/* 8 bytes alignment */
-	if (u4Size & 7)
-		u4Size += 8 - (u4Size & 7);
+	uint32_t aligned;
 
-	if ((grMem.u4Offset + u4Size) >= gWifiRsvMemSize)
-		return false;
-
+	prMem->pa = 0;
+	prMem->va = NULL;
+	if (!u4Size || u4Size > (uint32_t)~0U - 7 ||
+	    !grMem.pucRsvMemVirBase)
+		goto fail;
+	aligned = (u4Size + 7) & ~7U;
+	if (grMem.u4Offset > grMem.u4RsvMemSize ||
+	    aligned > grMem.u4RsvMemSize - grMem.u4Offset)
+		goto fail;
 	prMem->pa = grMem.pucRsvMemBase + grMem.u4Offset;
-	prMem->va = grMem.pucRsvMemVirBase + grMem.u4Offset;
-	grMem.u4Offset += u4Size;
-
-	return prMem->va != NULL;
+	prMem->va = (uint8_t *)grMem.pucRsvMemVirBase + grMem.u4Offset;
+	grMem.u4Offset += aligned;
+	return true;
+fail:
+	g_fgX652PoolFailed = true;
+	return false;
 }
 
 static int axiAllocHifMem(struct platform_device *pdev,
 		struct mt66xx_hif_driver_data *prDriverData)
 {
+
 	struct mt66xx_chip_info *prChipInfo;
 	uint32_t u4Idx;
-	uint32_t i = sizeof(wifi_rsrv_mems) / sizeof(struct wifi_rsrv_mem);
+	int ret;
 
 	prChipInfo = prDriverData->chip_info;
+	if (grMem.pucRsvMemVirBase)
+		return -EBUSY;
+	/* No cached alias: the native reservation is no-map. Normal-NC matches
+	 * arm64 dma_alloc_coherent on this non-coherent AXI device and supports
+	 * the reference driver's ordinary, possibly unaligned packet copies.
+	 */
+	grMem.pucRsvMemVirBase = (void __force *)
+		ioremap_wc(gWifiRsvMemPhyBase, gWifiRsvMemSize);
+	if (!grMem.pucRsvMemVirBase)
+		return -ENOMEM;
+	grMem.pucRsvMemBase = gWifiRsvMemPhyBase;
+	grMem.u4RsvMemSize = gWifiRsvMemSize;
+	grMem.u4Offset = 0;
+	g_fgX652PoolFailed = false;
+	ret = devm_add_action_or_reset(&pdev->dev, x652_axi_release_pool, NULL);
+	if (ret)
+		return ret;
+	DBGLOG(INIT, INFO, "X652 native Wi-Fi pool %pa size 0x%llx (Normal-NC)\n",
+	       &grMem.pucRsvMemBase, grMem.u4RsvMemSize);
 
-	/* Allocation size should be a power of two */
-	while (i > 0) {
-		i--;
-		if (!(gWifiRsvMemSize & BIT(i)))
-			continue;
-
-		wifi_rsrv_mems[i].size = BIT(i);
-		wifi_rsrv_mems[i].vir_base = KAL_DMA_ALLOC_COHERENT(&pdev->dev,
-				wifi_rsrv_mems[i].size,
-				&wifi_rsrv_mems[i].phy_base);
-		if (!wifi_rsrv_mems[i].vir_base) {
-			DBGLOG(INIT, ERROR,
-				"[%d] DMA_ALLOC_COHERENT failed, size: 0x%x\n",
-				i, wifi_rsrv_mems[i].size);
-			return -1;
-		}
-		if (!grMem.pucRsvMemBase) {
-			grMem.pucRsvMemBase = wifi_rsrv_mems[i].phy_base;
-			grMem.pucRsvMemVirBase = wifi_rsrv_mems[i].vir_base;
-			grMem.u4RsvMemSize = (uint64_t) gWifiRsvMemSize;
-		}
-	}
-	if (!grMem.pucRsvMemBase)
-		return -1;
-	DBGLOG(INIT, INFO, "pucRsvMemBase[%pa], pucRsvMemVirBase[%pa]\n",
-	       &grMem.pucRsvMemBase,
-	       &grMem.pucRsvMemVirBase);
-
+	/* Same region29 policy as the stock module; existing platform helper. */
 	kalSetDrvEmiMpuProtection(grMem.pucRsvMemBase, 0, grMem.u4RsvMemSize);
 
 	for (u4Idx = 0; u4Idx < NUM_OF_TX_RING; u4Idx++) {
@@ -623,49 +595,26 @@ static int axiAllocHifMem(struct platform_device *pdev,
 
 	DBGLOG(INIT, INFO, "grMem.u4Offset[0x%x]\n", grMem.u4Offset);
 
-	return 0;
+	return g_fgX652PoolFailed ? -ENOMEM : 0;
 }
 
 static void axiFreeHifMem(struct platform_device *pdev)
 {
-	uint32_t i = 0;
-	uint32_t count = sizeof(wifi_rsrv_mems) / sizeof(struct wifi_rsrv_mem);
-
-	for (i = 0; i < count; i++) {
-		if (!wifi_rsrv_mems[i].vir_base)
-			continue;
-		KAL_DMA_FREE_COHERENT(&pdev->dev,
-			wifi_rsrv_mems[i].size,
-			wifi_rsrv_mems[i].vir_base,
-			(dma_addr_t) wifi_rsrv_mems[i].phy_base);
-	}
+	(void)pdev;
+	x652_axi_release_pool(NULL);
 }
 
 static int _init_resv_mem(struct platform_device *pdev)
 {
-#ifdef CONFIG_OF
-	int ret = 0;
-	struct device_node *np;
-
-	np = of_parse_phandle(pdev->dev.of_node, "memory-region", 0);
-	if (!np) {
-		DBGLOG(INIT, ERROR, "can NOT find memory-region.\n");
-		return -1;
-	}
-
-	ret = of_property_read_u64_array(np, "size", &gWifiRsvMemSize, 1);
-	if (ret != 0)
-		DBGLOG(INIT, ERROR, "get rsrv mem size failed(%d).\n", ret);
-	else
-		DBGLOG(INIT, INFO, "gWifiRsvMemSize: 0x%x\n", gWifiRsvMemSize);
-
-	of_node_put(np);
-
-	return ret;
-#else
-	DBGLOG(INIT, ERROR, "kernel option CONFIG_OF not enabled.\n");
-	return -1;
-#endif
+	(void)pdev;
+	/* Offset and the platform MPU helper size are 32-bit. Do not truncate. */
+	if (!gWifiRsvMemPhyBase || !gWifiRsvMemSize ||
+	    gWifiRsvMemSize > (uint32_t)~0U ||
+	    (gWifiRsvMemPhyBase & (PAGE_SIZE - 1)) ||
+	    (gWifiRsvMemSize & (PAGE_SIZE - 1)) ||
+	    gWifiRsvMemPhyBase > (phys_addr_t)~0ULL - (gWifiRsvMemSize - 1))
+		return -EINVAL;
+	return 0;
 }
 
 #endif /* AXI_CFG_PREALLOC_MEMORY_BUFFER */
@@ -759,8 +708,10 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, (void *) prDriverData);
 
-	if (!axiCsrIoremap(pdev))
+	if (!axiCsrIoremap(pdev)) {
+		ret = -ENXIO;
 		goto exit;
+	}
 
 	ret = axiDmaSetup(pdev, prDriverData);
 	if (ret)
@@ -781,7 +732,12 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 	rWmtCb.wlan_bus_cnt_clr_cb = hifAxiClrBusCnt;
 	rWmtCb.wlan_emi_mpu_set_protection_cb = hifAxiSetMpuProtect;
 	rWmtCb.wlan_is_wifi_drv_own_cb = hifAxiIsWifiDrvOwn;
-	mtk_wcn_wmt_wlan_reg(&rWmtCb);
+	ret = mtk_wcn_wmt_wlan_reg(&rWmtCb);
+	if (ret) {
+		/* WMT installs callbacks before its optional immediate probe. */
+		mtk_wcn_wmt_wlan_unreg();
+		goto exit;
+	}
 #else
 
 	rWlanCb.wlan_probe_cb = hifAxiProbe;
@@ -797,6 +753,11 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 #endif
 
 exit:
+	if (ret) {
+		platform_set_drvdata(pdev, NULL);
+		prChipInfo->pdev = NULL;
+		g_prPlatDev = NULL;
+	}
 	DBGLOG(INIT, INFO, "mtk_axi_probe() done, ret: %d\n", ret);
 	return ret;
 }

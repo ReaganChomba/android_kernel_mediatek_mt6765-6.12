@@ -8148,13 +8148,15 @@ static int wlan_fb_notifier_callback(struct notifier_block
 				       wlan_notifier_priv_data;
 
 	/* If we aren't interested in this event, skip it immediately ... */
-	if ((event != FB_EVENT_BLANK) || !prGlueInfo)
+	if ((event != FB_EVENT_BLANK) || !prGlueInfo || !evdata || !evdata->data)
 		return 0;
 
 	if (kalHaltTryLock())
 		return 0;
 
-	if (kalIsHalted()) {
+	/* GLUE_INFO outlives its adapter across failed probe and WLAN off. */
+	if (kalIsHalted() || !prGlueInfo->u4ReadyFlag ||
+	    !prGlueInfo->prAdapter) {
 		kalHaltUnlock();
 		return 0;
 	}
@@ -8188,7 +8190,8 @@ static int wlan_pm_notifier_callback(struct notifier_block
 	if (kalHaltTryLock())
 		return NOTIFY_STOP;
 
-	if (kalIsHalted() || !prGlueInfo)
+	if (kalIsHalted() || !prGlueInfo || !prGlueInfo->u4ReadyFlag ||
+	    !prGlueInfo->prAdapter)
 		goto out;
 
 	switch (event) {

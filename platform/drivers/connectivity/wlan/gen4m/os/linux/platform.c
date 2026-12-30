@@ -258,27 +258,43 @@ static struct notifier_block inet6addr_notifier = {
 };
 #endif /* CFG_SUPPORT_PASSPOINT */
 
+/* X652 address notifier ownership */
+#if CFG_ENABLE_NET_DEV_NOTIFY
+static DEFINE_MUTEX(x652_address_notifier_mutex);
+static bool x652_address_notifier_registered;
+#endif
+
 void wlanRegisterInetAddrNotifier(void)
 {
 #if CFG_ENABLE_NET_DEV_NOTIFY
+	int ret;
 
-	register_inetaddr_notifier(&inetaddr_notifier);
-#if 0				/* CFG_SUPPORT_PASSPOINT */
-	register_inet6addr_notifier(&inet6addr_notifier);
-#endif /* CFG_SUPPORT_PASSPOINT */
-
+	mutex_lock(&x652_address_notifier_mutex);
+	if (!x652_address_notifier_registered) {
+		ret = register_inetaddr_notifier(&inetaddr_notifier);
+		if (!ret)
+			x652_address_notifier_registered = true;
+		else
+			DBGLOG(INIT, WARN, "IPv4 notifier registration failed:%d\n", ret);
+	}
+	mutex_unlock(&x652_address_notifier_mutex);
 #endif
 }
 
 void wlanUnregisterInetAddrNotifier(void)
 {
 #if CFG_ENABLE_NET_DEV_NOTIFY
+	int ret;
 
-	unregister_inetaddr_notifier(&inetaddr_notifier);
-#if 0				/* CFG_SUPPORT_PASSPOINT */
-	unregister_inetaddr_notifier(&inet6addr_notifier);
-#endif /* CFG_SUPPORT_PASSPOINT */
-
+	mutex_lock(&x652_address_notifier_mutex);
+	if (x652_address_notifier_registered) {
+		ret = unregister_inetaddr_notifier(&inetaddr_notifier);
+		if (!ret)
+			x652_address_notifier_registered = false;
+		else
+			DBGLOG(INIT, WARN, "IPv4 notifier unregister failed:%d\n", ret);
+	}
+	mutex_unlock(&x652_address_notifier_mutex);
 #endif
 }
 

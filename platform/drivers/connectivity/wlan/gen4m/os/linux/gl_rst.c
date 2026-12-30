@@ -143,6 +143,8 @@ static enum _ENUM_CHIP_RESET_REASON_TYPE_T eResetReason;
 
 #if CFG_CHIP_RESET_SUPPORT
 static struct RESET_STRUCT wifi_rst;
+/* WMT may synchronously probe while glRegisterBus is still initializing. */
+static bool g_fgX652ResetReady;
 u_int8_t fgIsResetting = FALSE;
 #if (CFG_SUPPORT_CONNINFRA == 1)
 enum ENUM_WF_RST_SOURCE g_eWfRstSource = WF_RST_SOURCE_NONE;
@@ -253,6 +255,7 @@ void glResetInit(struct GLUE_INFO *prGlueInfo)
 	g_SubsysRstCnt = 0;
 
 #endif /* CFG_SUPPORT_CONNINFRA */
+	smp_store_release(&g_fgX652ResetReady, true);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -267,6 +270,7 @@ void glResetInit(struct GLUE_INFO *prGlueInfo)
 /*----------------------------------------------------------------------------*/
 void glResetUninit(void)
 {
+	smp_store_release(&g_fgX652ResetReady, false);
 #if CFG_WMT_RESET_API_SUPPORT
 	/* 1. Deregister reset callback */
 #if (CFG_SUPPORT_CONNINFRA == 0)
@@ -308,6 +312,11 @@ u_int8_t glResetTrigger(struct ADAPTER *prAdapter,
 #if (CFG_SUPPORT_CONNINFRA == 1)
 	struct mt66xx_chip_info *prChipInfo;
 #endif
+	/* Do not queue an uninitialized work item on initial probe failure. */
+	if (!smp_load_acquire(&g_fgX652ResetReady)) {
+		DBGLOG(INIT, ERROR, "Reset requested before reset initialization; probe must fail\n");
+		return FALSE;
+	}
 	dump_stack();
 	if (kalIsResetting())
 		return fgResult;
