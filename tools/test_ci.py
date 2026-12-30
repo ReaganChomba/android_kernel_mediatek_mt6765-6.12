@@ -487,6 +487,10 @@ class ModuleClosureTest(unittest.TestCase):
         self.assertNotIn("MD_CFG_WM_IDX", boot)
         self.assertIn("get_wm_bitmap_for_ubin()", md)
         self.assertNotIn("get_soc_md_rt_rat(MD_SYS1)", md)
+        sysf = strip((root / "ccci_util/ccci_util_lib_sys.c").read_text())
+        kcfg = sysf[sysf.index("static ssize_t kcfg_setting_show("):sysf.index("static ssize_t kcfg_setting_store(")]
+        self.assertIn('ccci_get_opt_val("opt_eccci_c2k") > 0', kcfg)
+        self.assertNotIn("MTK_MD_CAP", kcfg)
         # 4.9 AP-side and MD-side RAT bit layouts (4.9 ccci_util_lib_fo.c:139-163)
         t49 = (root / "ccci_util/x652_md_type_49.c").read_text()
         for d in ["X49_MD_CAP_WCDMA\t(1 << 2)", "X49_MD_CAP_CDMA2000\t(1 << 5)",

@@ -308,21 +308,24 @@ static ssize_t kcfg_setting_show(char *buf)
 		actual_write = 4096 - 16 - curr - 1;
 	curr += actual_write;
 
-	/* ECCCI_C2K */
-	if (check_rat_at_md_img(MD_SYS1, "C"))
+	/*
+	 * X652: ECCCI_C2K as 4.9 (4.9 ccci_util_lib_sys.c:286-290): the key
+	 * is present only with C2K. Stock libccci_util query_kcfg_setting()
+	 * looks up "MTK_ECCCI_C2K"; 4.19 always printed it (":0" or ":1").
+	 */
+	if (ccci_get_opt_val("opt_eccci_c2k") > 0) {
 		c_en = '1';
-	else
-		c_en = '0';
-	actual_write = snprintf(&buf[curr],
-			4096 - curr, "[MTK_ECCCI_C2K]:%c\n", c_en);
-	if (actual_write < 0) {
-		CCCI_UTIL_ERR_MSG(
-			"%s-%d:snprintf fail,actual_write=%d\n",
-			__func__, __LINE__, actual_write);
-		actual_write = 0;
-	} else if (actual_write >= 4096 - curr)
-		actual_write = 4096 - curr - 1;
-	curr += actual_write;
+		actual_write = snprintf(&buf[curr],
+				4096 - curr, "[MTK_ECCCI_C2K]:%c\n", c_en);
+		if (actual_write < 0) {
+			CCCI_UTIL_ERR_MSG(
+				"%s-%d:snprintf fail,actual_write=%d\n",
+				__func__, __LINE__, actual_write);
+			actual_write = 0;
+		} else if (actual_write >= 4096 - curr)
+			actual_write = 4096 - curr - 1;
+		curr += actual_write;
+	}
 
 	/* ECCCI_FSM */
 	if (ccci_port_ver == 6)
@@ -341,10 +344,7 @@ static ssize_t kcfg_setting_show(char *buf)
 		actual_write = 4096 - curr - 1;
 	curr += actual_write;
 
-	actual_write = snprintf(&buf[curr],
-		4096 - curr, "[MTK_MD_CAP]:%d\n", get_md_img_type(MD_SYS1));
-	if (actual_write > 0 && actual_write < (4096 - curr))
-		curr += actual_write;
+	/* X652: no [MTK_MD_CAP] line (4.19 only; not in 4.9 :257-312) */
 
 	/* Add total size to tail */
 	actual_write = snprintf(&buf[curr],
