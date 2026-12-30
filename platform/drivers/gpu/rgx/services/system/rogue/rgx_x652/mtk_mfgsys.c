@@ -35,6 +35,8 @@
 
 #include <linux/bits.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
@@ -86,6 +88,26 @@
 #define VCORE_MIN_UV		650000		/* table [0]: no request, as 4.9 VCORE_OPP_UNREQ */
 #define POLL_US			10000		/* ours: 4.9 polls without a bound */
 
+/*
+ * DVFS (X652 6.12): the DDK's devfreq DVFS (SUPPORT_LINUX_DVFS, pvr_dvfs_device.c,
+ * simple_ondemand) over the 4.9 operating points instead of GED DVFS. This phone is
+ * segment 2: stock dmesg "g_efuse_id = 0x00000001, g_segment_id = 2" (MT6762_SEGMENT,
+ * gpufreq.c:2460-2470), table segment 2 (mtk_gpufreq_core.h:29-35, gpufreq.c:136-139,
+ * 2520-2523): 650/500/400 MHz at 0.80/0.70/0.65 V. 4.9 reaches the voltage through a Vcore
+ * OPP request (__mt_gpufreq_vcore_volt_switch, gpufreq.c:1350-1364: > 0.70 V -> VCORE_OPP_0,
+ * > 0.65 V -> VCORE_OPP_1, else VCORE_OPP_3), here the dvfsrc-vcore levels 800000, 700000
+ * and 650000 uV (mtk-dvfsrc-regulator.c mt6765_voltages).
+ */
+static const IMG_OPP x652_opp[] = {
+	{ 650000, 400000000 },
+	{ 700000, 500000000 },
+	{ 800000, 650000000 },
+};
+#define X652_DVFS_POLL_MS	50	/* ours */
+#define X652_DVFS_UP		85	/* ours: simple_ondemand thresholds */
+#define X652_DVFS_DOWN		10
+#define X652_HZ_SLACK		1000000	/* PLL PCW rounding (LK leaves 459999970 Hz) */
+
 /* MTKInitHWAPM, mfgsys.c:315-327 */
 static const struct { u16 off; u32 val; } hwapm_init[] = {
 	{ 0x504, 0x01a80000 }, { 0x508, 0x00080010 }, { 0x50c, 0x00100008 },
@@ -97,6 +119,10 @@ static const struct { u16 off; u32 val; } hwapm_init[] = {
 static bool main_clk = true;
 module_param(main_clk, bool, 0444);
 MODULE_PARM_DESC(main_clk, "Run on MFGPLL as 4.9 (needs the Vcore OPP0 request and MFGPLL <= 650 MHz), else clk26m");
+
+static bool dvfs = true;
+module_param(dvfs, bool, 0444);
+MODULE_PARM_DESC(dvfs, "GPU DVFS over the 4.9 segment-2 OPPs (400/500/650 MHz); 0: keep the clock found at probe");
 
 static unsigned int gpu_debug_enable;
 module_param(gpu_debug_enable, uint, 0644);	/* 4.9 mfgsys.c:1535 */
@@ -118,6 +144,10 @@ struct x652_mfg {
 	bool vcore_req;
 	bool powered;
 	bool ready;
+	struct clk *pll;		/* mfgpll (mfgpll_ck is a 1:1 factor without CLK_SET_RATE_PARENT) */
+	unsigned int opp_uv;		/* Vcore level asked for while powered */
+	bool dvfs;
+	IMG_OPP fixed_opp;		/* DVFS off: the probe clock as the only OPP */
 };
 
 static struct x652_mfg gsMfg;
@@ -255,7 +285,7 @@ static int x652_switch_to_clksrc(struct x652_mfg *p, struct clk *src)
 static void x652_vcore_on(struct x652_mfg *p)
 {
 	if (p->vcore && !p->vcore_req)
-		p->vcore_req = !regulator_set_voltage(p->vcore, VCORE_OPP0_UV, VCORE_OPP0_UV);
+		p->vcore_req = !regulator_set_voltage(p->vcore, p->opp_uv, VCORE_OPP0_UV);
 }
 
 /* BUCK_OFF: bucks_disable (gpufreq.c:1686) -> VCORE_OPP_UNREQ (:1361-1362) */
@@ -366,6 +396,99 @@ fail:
 	return ret;
 }
 
+/* lowest table voltage that covers hz; above the table: more than any level */
+static unsigned int x652_need_uv(unsigned long hz)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(x652_opp); i++)
+		if (hz <= x652_opp[i].ui32Freq + X652_HZ_SLACK)
+			return x652_opp[i].ui32Volt;
+	return VCORE_OPP0_UV + 1;
+}
+
+/*
+ * DDK DVFS callbacks (pvr_dvfs_device.c devfreq_target: voltage first when going up,
+ * frequency first when going down; GPU idled, DDK power lock held). Invariant (ours):
+ * the Vcore request never drops below what the PLL's actual rate needs, and the
+ * clock is never raised above what the requested level covers.
+ */
+static void x652_dvfs_set_voltage(IMG_UINT32 uv)
+{
+	struct x652_mfg *p = &gsMfg;
+	unsigned int need;
+
+	if (!p->dvfs)
+		return;
+	need = x652_need_uv(clk_get_rate(p->main_parent));
+	if (uv < need)
+		uv = need;
+	if (uv < VCORE_MIN_UV || uv > VCORE_OPP0_UV)
+		return;
+	if (p->vcore_req && regulator_set_voltage(p->vcore, uv, VCORE_OPP0_UV)) {
+		dev_err(p->dev, "rgx: Vcore request %u uV failed, keeping %u uV\n", uv, p->opp_uv);
+		return;
+	}
+	p->opp_uv = uv;
+}
+
+static void x652_dvfs_set_frequency(IMG_UINT32 hz)
+{
+	struct x652_mfg *p = &gsMfg;
+	unsigned long cur, got;
+	int ret;
+
+	if (!p->dvfs)
+		return;
+	cur = clk_get_rate(p->main_parent);
+	if (hz + X652_HZ_SLACK >= cur && hz <= cur + X652_HZ_SLACK)
+		return;
+	if (hz > MFG_OPP0_HZ || x652_need_uv(hz) > p->opp_uv) {
+		dev_err(p->dev, "rgx: %u Hz refused at Vcore %u uV\n", hz, p->opp_uv);
+		return;
+	}
+	/* gpufreq.c:1466-1476 (no FHCTL): park on clk26m, new PCW/post divider, back to MFGPLL */
+	if (p->powered && x652_switch_to_clksrc(p, p->sub_parent))
+		return;
+	ret = clk_set_rate(p->pll, hz);
+	udelay(20);	/* gpufreq.c:1473 */
+	if (p->powered && x652_switch_to_clksrc(p, p->main_parent))
+		dev_err(p->dev, "rgx: back to MFGPLL failed\n");
+	got = clk_get_rate(p->main_parent);
+	if (ret || got + X652_HZ_SLACK < hz || got > hz + X652_HZ_SLACK)
+		dev_err(p->dev, "rgx: MFGPLL %u Hz requested, %lu Hz set (%d)\n", hz, got, ret);
+	else if (gpu_debug_enable)
+		dev_info(p->dev, "rgx: MFGPLL %lu -> %lu Hz, Vcore %u uV\n", cur, got, p->opp_uv);
+}
+
+/* the DDK reads this before InitDVFS (pvrsrv.c PVRSRVCommonDeviceCreate) */
+static void x652_mfg_dvfs_setup(struct x652_mfg *p, PVRSRV_DEVICE_CONFIG *cfg, unsigned long rate)
+{
+	IMG_DVFS_DEVICE_CFG *d = &cfg->sDVFS.sDVFSDeviceCfg;
+	struct clk *pll = clk_get_parent(p->main_parent);
+
+	p->dvfs = dvfs && p->src == p->main_parent && p->vcore && pll &&
+		  !strcmp(__clk_get_name(pll), "mfgpll");
+	if (p->dvfs) {
+		p->pll = pll;
+		d->pasOPPTable = x652_opp;
+		d->ui32OPPTableSize = ARRAY_SIZE(x652_opp);
+		dev_info(p->dev, "rgx: DVFS 400/500/650 MHz (4.9 segment 2)\n");
+	} else {
+		p->fixed_opp.ui32Volt = VCORE_OPP0_UV;
+		p->fixed_opp.ui32Freq = rate;
+		d->pasOPPTable = &p->fixed_opp;
+		d->ui32OPPTableSize = 1;
+		dev_info(p->dev, "rgx: DVFS off, fixed %lu Hz\n", rate);
+	}
+	d->ui32PollMs = X652_DVFS_POLL_MS;
+	d->bIdleReq = IMG_TRUE;
+	d->pfnSetFrequency = x652_dvfs_set_frequency;
+	d->pfnSetVoltage = x652_dvfs_set_voltage;
+	cfg->sDVFS.sDVFSGovernorCfg.ui32UpThreshold = X652_DVFS_UP;
+	cfg->sDVFS.sDVFSGovernorCfg.ui32DownDifferential = X652_DVFS_DOWN;
+}
+
 /*
  * ours: one GPU clock for the life of the driver. 4.9 starts at OPP 0 (MFGPLL,
  * 650 MHz, Vcore 0.8 V) and lets GED DVFS move it, telling the DDK each time
@@ -439,6 +562,7 @@ static int x652_mfg_acquire(struct x652_mfg *p, struct device *dev, phys_addr_t 
 	int ret;
 
 	p->dev = dev;
+	p->opp_uv = VCORE_OPP0_UV;	/* 4.9 first power-on at OPP 0 (gpufreq.c:2342-2351) */
 	if (dev->pm_domain)	/* genpd must not own MFG while it is switched here (ours) */
 		return -EBUSY;
 
@@ -597,6 +721,7 @@ int MTKRGXDeviceInit(PVRSRV_DEVICE_CONFIG *psDevConfig)
 	if (rate && psRGXData && psRGXData->psRGXTimingInfo)
 		psRGXData->psRGXTimingInfo->ui32CoreClockSpeed = rate;
 	dev_info(p->dev, "rgx: MFG power path ok, core clock %lu Hz\n", rate);
+	x652_mfg_dvfs_setup(p, psDevConfig, rate);
 	p->ready = true;
 	return 0;
 

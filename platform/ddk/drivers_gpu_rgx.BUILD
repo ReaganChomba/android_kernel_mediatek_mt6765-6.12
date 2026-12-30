@@ -134,6 +134,8 @@ define_mgk_ddk_ko(
         "services/server/env/linux/pvr_gputrace.c",
         "services/server/env/linux/pvr_debug.c",
         "services/server/env/linux/pvr_procfs.c",
+        # SUPPORT_LINUX_DVFS (config_kernel_user_mt6765.h): devfreq over the rgx_x652 OPPs
+        "services/server/env/linux/pvr_dvfs_device.c",
         "services/shared/devices/rogue/rgx_hwperf_table.c",
         "services/shared/common/devicemem_utils.c",
         "services/shared/common/hash.c",

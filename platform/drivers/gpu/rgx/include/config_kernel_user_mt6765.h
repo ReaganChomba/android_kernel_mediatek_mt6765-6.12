@@ -7,6 +7,9 @@
  *    ion_support.c and pvr_ion_stats.c are not built.
  *  - PVR_ANDROID_ION_USE_SG_LENGTH kept (as in the 1.10 port): no IOMMU in
  *    front of mfg_doma, so sg->length equals sg_dma_len() per entry.
+ *  - SUPPORT_LINUX_DVFS added: the DDK's devfreq DVFS (pvr_dvfs_device.c)
+ *    replaces GED DVFS/gpufreq, which the 6.12 port does not have; the OPPs
+ *    and callbacks come from rgx_x652/mtk_mfgsys.c (4.9 segment 2).
  */
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
@@ -14,6 +17,7 @@
  */
 
 #define PVRSRV_ENABLE_CCCB_GROW
+#define SUPPORT_LINUX_DVFS
 #define RGX_FW_FILENAME "rgx.fw"
 #define RGX_SH_FILENAME "rgx.sh"
 #define LINUX
