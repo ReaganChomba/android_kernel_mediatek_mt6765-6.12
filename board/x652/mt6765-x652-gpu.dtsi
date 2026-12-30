@@ -33,4 +33,9 @@
 	 * ported.
 	 */
 	/delete-property/ ged-supply;
+	/*
+	 * GPU devfreq as a cooling device for soc-thermal: states 0..2 = 650/500/400 MHz.
+	 * pvr_dvfs_device.c registers it without power ops (plain devfreq cooling).
+	 */
+	#cooling-cells = <2>;
 };

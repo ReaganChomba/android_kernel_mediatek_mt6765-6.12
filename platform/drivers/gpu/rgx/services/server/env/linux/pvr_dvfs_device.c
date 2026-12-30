@@ -387,16 +387,41 @@ static int RegisterCoolingDevice(struct device *dev,
 	int err = 0;
 	PVRSRV_VZ_RET_IF_MODE(GUEST, err);
 
-	if (!powerOps)
-	{
-		dev_info(dev, "Cooling: power ops not registered, not enabling cooling");
-		return 0;
-	}
-
 	of_node = of_node_get(dev->of_node);
 
-	psDVFSDevice->psDevfreqCoolingDevice = of_devfreq_cooling_register_power(
-		of_node, psDVFSDevice->psDevFreq, powerOps);
+	/*
+	 * X652: no power ops (the platform has no power model in the DDK); register a plain
+	 * devfreq cooling device so the DT soc-thermal cooling map (step_wise) can cap the
+	 * GPU OPP. Only when the node asks for it (#cooling-cells), as the stock DDK would
+	 * otherwise not register one at all.
+	 */
+	if (!powerOps)
+	{
+		if (!of_node || !of_property_present(of_node, "#cooling-cells"))
+		{
+			dev_info(dev, "Cooling: power ops not registered, not enabling cooling");
+			of_node_put(of_node);
+			return 0;
+		}
+		psDVFSDevice->psDevfreqCoolingDevice = of_devfreq_cooling_register(
+			of_node, psDVFSDevice->psDevFreq);
+		if (IS_ERR(psDVFSDevice->psDevfreqCoolingDevice))
+		{
+			/* DVFS keeps working without it; only the thermal cap is lost. */
+			dev_err(dev, "Cooling: devfreq cooling not registered (%ld), GPU not throttled",
+				PTR_ERR(psDVFSDevice->psDevfreqCoolingDevice));
+			psDVFSDevice->psDevfreqCoolingDevice = NULL;
+		}
+		else
+		{
+			dev_info(dev, "Cooling: plain devfreq cooling device registered");
+		}
+	}
+	else
+	{
+		psDVFSDevice->psDevfreqCoolingDevice = of_devfreq_cooling_register_power(
+			of_node, psDVFSDevice->psDevFreq, powerOps);
+	}
 
 	if (IS_ERR(psDVFSDevice->psDevfreqCoolingDevice))
 	{

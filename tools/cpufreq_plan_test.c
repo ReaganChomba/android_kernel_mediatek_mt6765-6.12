@@ -144,6 +144,19 @@ static void check_pll(void)
 				run_plan(c, a, b, to, what);
 			}
 	}
+	/* Registers LK leaves, read on the phone (run 30 x652-cpufreq "state"): CKDIV1 code 0. */
+	{
+		static const unsigned int lk_con1[X652_NR_CLUSTER] = { 0x811cd89d, 0x821ec4ec, 0x821713b1 };
+		static const unsigned int lk_ckdiv1[X652_NR_CLUSTER] = { 0x10a00, 0xaff, 0x10a00 };
+
+		for (c = 0; c < X652_NR_CLUSTER; c++) {
+			CHECK(x652_divs_known(lk_con1[c], lk_ckdiv1[c]), "%s LK dividers", name[c]);
+			CHECK(khz_of(lk_con1[c], lk_ckdiv1[c]) == boot_khz[c], "%s LK decode %u", name[c],
+			      khz_of(lk_con1[c], lk_ckdiv1[c]));
+			for (to = X652_OPP_FIRST; to <= X652_OPP_LAST; to++)
+				run_plan(c, lk_con1[c] & ~X652_CON1_CHG, lk_ckdiv1[c], to, "LK");
+		}
+	}
 	CHECK(!x652_divs_known(3u << X652_CON1_POS_SHIFT, 8u << X652_CKDIV_SHIFT), "posdiv /8 refused");
 	CHECK(!x652_divs_known(0, 9u << X652_CKDIV_SHIFT), "clkdiv 3/4 refused");
 	/* dcm:194-209 */

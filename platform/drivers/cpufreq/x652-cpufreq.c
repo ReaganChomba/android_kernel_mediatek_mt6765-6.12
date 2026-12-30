@@ -347,6 +347,12 @@ static struct cpufreq_driver xcf_driver = {
 	 * point itself, slowing down, before registering.
 	 */
 	.name		= "x652-cpufreq",
+	/*
+	 * cpufreq_online() then registers each policy as a cooling device for the
+	 * soc-thermal cooling maps (#cooling-cells on the CPU nodes,
+	 * mt6765-x652-cpufreq.dtsi), the 6.12 stand-in for 4.9 cpu_adaptive_0/PPM.
+	 */
+	.flags		= CPUFREQ_IS_COOLING_DEV,
 	.verify		= cpufreq_generic_frequency_table_verify,
 	.target_index	= xcf_target_index,
 	.get		= xcf_get,
