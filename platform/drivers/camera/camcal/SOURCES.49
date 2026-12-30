@@ -1,0 +1,13 @@
+Verbatim import from the working X652 4.9 tree:
+  repo   ReaganChomba/android_kernel_mediatek_mt6761-62-4.9 (local checkout on branch x652/touch-rt-20261224)
+  commit 01af30d8ee286a3362db93a04227f111b9cd5bf1
+  path   drivers/misc/mediatek/cam_cal/{inc,src} as inc/, src/ (Makefile not copied)
+
+sha256 (4.9 file) path:
+3ea5a48bb8ff989edd0641802567927412fd2c975d686630b4a357fc8b077706 inc/cam_cal.h
+2c634df17e7fa7adcb2ce0a0869f44ac7eb95cca595f58abc029e8bd8d798014 inc/cam_cal_define.h
+a496846abaca733930659271209db0d8ba4ba307542e2b0e85f4fa28a36e31fc src/cam_cal_list.c
+3a002fc53eeae6aa558031370c2912a2b10124c6eed7af7a59999aa7b4f1ae7f src/cam_cal_list.h
+aba47b77f914b35733d220934ce89a52c3c25ebc7b5de2646aabbdca182d6b94 src/eeprom_I2C_driver.c
+39c37a28283ffbb47b99c1e24ac4ac2a7deec531d95dc1f691da6de593603b0a src/eeprom_driver.c
+924f84dfcd305bc72d42e8ee28816084da1ecba8b7f6642995e67ec526aebe82 src/x652_sensorotp.c

@@ -1,0 +1,11 @@
+Verbatim import from the working X652 4.9 tree:
+  repo   ReaganChomba/android_kernel_mediatek_mt6761-62-4.9 (local checkout on branch x652/touch-rt-20261224)
+  commit 01af30d8ee286a3362db93a04227f111b9cd5bf1
+  path   drivers/misc/mediatek/lens/main: main_lens.c, inc/, common/dw9714af, common/fp5510e2af (the two AF drivers the X652 HAL names; Makefiles not copied)
+
+sha256 (4.9 file) path:
+56d4dce1856fde2abe8001c582cf846de87279357d911e7a113d5d27e36d3bb6 main/common/dw9714af/DW9714AF.c
+2ce73f908c314065d6f710c4f0d76489ba3155094966a87a89f04be9f7721f66 main/common/fp5510e2af/FP5510E2AF.c
+c9a4a638aa63ffce1085a9ba5fdc6a0c8b2622ea07852375d9571599614220fb main/inc/lens_info.h
+93d94a3d0a939cf1196c1e26e23d385c7a5ad851fcfa2f580ffb0766f6eaf8b9 main/inc/lens_list.h
+a0ae0388dee972e9e3eae744a14d600417fcdb111c0ed65941aa2f9124594a0a main/main_lens.c
