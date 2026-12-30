@@ -13,6 +13,8 @@
 #define CONFIG_X652_COMPAT 1					/* :1227 */
 #define CONFIG_MTK_CAM_MAX_NUMBER_OF_CAMERA 5			/* :1341 */
 
+/* the 6.12 config carries the donor list; the X652 one replaces it */
+#undef CONFIG_CUSTOM_KERNEL_IMGSENSOR
 #define CONFIG_CUSTOM_KERNEL_IMGSENSOR \
 	"s5k3p9sx_mipi_raw s5kgd1_mipi_raw sp250a_mipi_raw ov2685_mipi_raw gc5035_mipi_raw gc6153_serial_yuv" /* :1311 */
 #define CONFIG_CUSTOM_TRAN_KERNEL_MAIN_IMGSENSOR "s5k3p9sx_mipi_raw"	/* :7 */

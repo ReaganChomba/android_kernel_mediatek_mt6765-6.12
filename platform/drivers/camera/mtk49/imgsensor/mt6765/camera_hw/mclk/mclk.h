@@ -20,6 +20,8 @@
 
 #include <linux/platform_device.h>
 #include <linux/pinctrl/pinctrl.h>
+/* X652 6.12: pinctrl.h no longer pulls in the consumer API */
+#include <linux/pinctrl/consumer.h>
 
 #include "kd_camera_typedef.h"
 #include "imgsensor_hw.h"
