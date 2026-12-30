@@ -314,12 +314,21 @@ static inline unsigned int x652_clkdiv_sel(unsigned int clk)
 	return clk == 1 ? 8 : clk == 2 ? 10 : clk == 4 ? 11 : 8;
 }
 
+/*
+ * CKDIV1[21:17] as LK leaves it: 0 on L, LL and CCI (phone run 30, x652-cpufreq "state":
+ * ckdiv1 0x10a00 / 0xaff / 0x10a00). 4.9 get_clkdiv() (plat:289-297) has no case for 0 and
+ * decodes it as /1 (its default), so the 4.9 path reads it as /1 and, for a /1 OPP, never
+ * rewrites it (main:252-321 only writes a divider that differs). The phone must still
+ * confirm /1 by measuring the clock (cycle counter) before enable is used.
+ */
+#define X652_CLKDIV_LK		0
+
 /* Register codes the dividers above understand; anything else is refused, not guessed. */
 static inline int x652_divs_known(unsigned int con1, unsigned int ckdiv1)
 {
 	unsigned int pos = (con1 >> X652_CON1_POS_SHIFT) & 7, clk = (ckdiv1 >> X652_CKDIV_SHIFT) & 0x1f;
 
-	return pos <= 2 && (clk == 8 || clk == 10 || clk == 11);
+	return pos <= 2 && (clk == X652_CLKDIV_LK || clk == 8 || clk == 10 || clk == 11);
 }
 
 /* _cpu_dds_calc(), plat:228-235: VCO kHz -> DDS (26 MHz * DDS / 2^14), masked as plat:243 */
@@ -369,8 +378,10 @@ static inline unsigned int x652_target_con1(unsigned int con1, int c, int i)
 
 static inline int x652_at_target(unsigned int con1, unsigned int ckdiv1, int c, int i)
 {
+	unsigned int code = (ckdiv1 >> X652_CKDIV_SHIFT) & 0x1f, clk = x652_pv_tbl[c][i].clk;
+
 	return ((con1 ^ x652_target_con1(con1, c, i)) & (X652_CON1_DDS_MASK | (7u << X652_CON1_POS_SHIFT))) == 0 &&
-	       ((ckdiv1 >> X652_CKDIV_SHIFT) & 0x1f) == x652_clkdiv_sel(x652_pv_tbl[c][i].clk);
+	       (code == x652_clkdiv_sel(clk) || (code == X652_CLKDIV_LK && clk == 1));
 }
 
 /*
