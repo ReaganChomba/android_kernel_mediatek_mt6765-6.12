@@ -226,8 +226,28 @@ build per stage, root shell.
   `platform_driver.remove` type (fixed, 8f7bd13); btif_drv and connadp built.
   Decisions: WMT_IDC_SUPPORT=0, X652_WMT_AEE=0, no fbdev notifier, combo
   objects kept (open question 4), EMI MPU not programmed (open question 2).
+  *Phone run 2026-12-30 (CI artifact 18255440769):* btif_drv, connadp,
+  wmt_drv load (pmic_lbat_service and pmic_lvsys_notify must be loaded first;
+  low_battery_throttling probe returns -22, no `lvsys-thd` DT properties, and
+  stays loaded); stock A9 `wmt_loader`/`wmt_launcher` run on A17;
+  `mtk_wmt_probe` maps EMI 0xbf000000/4 MiB (CONSYS_EMI_MAPPING 0x008000bf),
+  `/dev/stpwmt`; func on powers CONNSYS (0x10020300, HW/FW 0x8a00). The ROM
+  patch step then fails: the launcher answers `srh_rom_patch` with `resp_-3`
+  because it scans only the hard-coded `/vendor/firmware` (wmt_launcher
+  sha256 6a029631..., .rodata 0x51ff, opendir at 0x2134), not its `-p` dir.
+  The ioctl numbers and `struct wmt_rom_patch_info` (u32 + u8[4] + char[256])
+  match the launcher (SET_PATCH_NUM 0x4004a00e, SET_PATCH_INFO 0x4008a00f,
+  SET_ROM_PATCH_INFO 0x4008a01f), so no driver change: the test script
+  overlays the firmware dir on `/vendor/firmware`. EMI base: the stock DT has
+  no `reg` for consys-reserve-memory; 4.9 placed it at 0xbe000000 or
+  0xbf000000 from boot to boot (wifi-reserve-memory takes the other), so
+  0xbf000000 matches a stock placement and the region is unchanged
+  (board gate tools/board_x652.py:1088-1094 compares it to stock).
 - **Stage 3: wlan0 appears and scans.** `wmt_chrdev_wifi` + `wlan_drv_gen4m`.
-  *Status:* both are `test_modules` (8b9fc73, 6c2570c). gen4m: the 93 objects
+  *Status:* both are `test_modules` (8b9fc73, 6c2570c). `wlan_drv_gen4m.ko`
+  builds on 6.12 from CI 52784479833 (4a4a93f, artifact 18255298307:
+  depends=cfg80211,wmt_drv,wmt_chrdev_wifi,connadp; same vermagic as the
+  kernel). Not yet tested on the phone. gen4m: the 93 objects
   of the 4.9 Makefile for MT6765 CONNAC AXI WMT plus `plat_priv.c`,
   `CFG_BUILT_IN_DRIVER=0`, no `CONFIG_MTK_EMI` (Wi-Fi EMI MPU region 29 not
   reprogrammed either; weak kalSetEmiMpuProtection). The 4.9 connadp exported
