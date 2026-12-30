@@ -356,12 +356,18 @@ def _transitive(name, edges):
     return seen
 
 
-def stage_modules(root, report, out, depmod, system_map=None):
+def stage_modules(root, report, out, depmod, system_map=None, manual_load=None):
     """Stage the closure as a depmod tree and cross-check depmod against modinfo.
 
     Writes <out>/lib/modules/0.0/{*.ko, modules.load, modules.dep, modules.alias, ...}.
     Static evidence only: no ramdisk or boot image is built here.
+    manual_load (default providers.json "manual_load"): modules that are staged and indexed but
+    left out of modules.load, for tests that load them by hand. No module in modules.load may
+    depend on one of them.
     """
+    if manual_load is None:
+        manual_load = json.loads((BOARD / "providers.json").read_text()).get("manual_load", [])
+    manual = {norm(n) for n in manual_load}
     order = report["load_order"]
     files = {m["name"]: Path(m["path"]).name for m in order}
     names = list(files.values())
@@ -375,8 +381,9 @@ def stage_modules(root, report, out, depmod, system_map=None):
     release.mkdir(parents=True)
     for m in order:
         shutil.copyfile(Path(root) / m["path"], release / files[m["name"]])
+    loaded = [m for m in order if m["name"] not in manual]
     with open(release / "modules.load", "w", newline="\n") as handle:
-        handle.write("".join(files[m["name"]] + "\n" for m in order))
+        handle.write("".join(files[m["name"]] + "\n" for m in loaded))
     argv = [str(a) for a in depmod] if isinstance(depmod, (list, tuple)) else [str(depmod)]
     argv += ["-b", str(out)]
     if system_map is not None:
@@ -407,6 +414,9 @@ def stage_modules(root, report, out, depmod, system_map=None):
         late = [d for d in depmod_deps[name] if position.get(d, len(order)) > position[name]]
         if late:
             failures.append("modules.load lists %s before its dependencies %s" % (name, late))
+        held = sorted(d for d in depmod_deps[name] if d in manual)
+        if name not in manual and held:
+            failures.append("%s is in modules.load but needs manual-load modules %s" % (name, held))
 
     aliases = {}
     alias_file = release / "modules.alias"
@@ -424,7 +434,8 @@ def stage_modules(root, report, out, depmod, system_map=None):
         "release": STAGING_RELEASE,
         "modules": len(order),
         "bytes": sum((release / f).stat().st_size for f in names),
-        "modules_load": [files[m["name"]] for m in order],
+        "modules_load": [files[m["name"]] for m in loaded],
+        "manual_load": [files[m["name"]] for m in order if m["name"] in manual],
         "symbols_checked": system_map is not None,
         "depmod_messages": messages,
         "deployable": False,

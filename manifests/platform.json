@@ -72,9 +72,10 @@
       "append_file": "platform/ddk/drivers_camera.BUILD",
       "copy_port": [
         "platform/drivers/camera/x652-camera.c",
-        "platform/drivers/camera/x652-camera-tables.h"
+        "platform/drivers/camera/x652-camera-tables.h",
+        "platform/drivers/camera/x652-smi.c"
       ],
-      "reason": "Own package, outside the donor imgsensor tree. Donor MT6765 imgsensor (isp4_c) has no DDK target and no X652 sensor drivers."
+      "reason": "Own package, outside the donor imgsensor tree. Donor MT6765 imgsensor (isp4_c) has no DDK target and no X652 sensor drivers. x652-smi: SMI common/larb2/larb3 power and the 4.9 smi_legacy settings + /dev/MTK_SMI (the donor smi is the mmqos/iommu stack, not used)."
     },
     {
       "path": "kernel_device_modules-6.12/sound/x652/BUILD.bazel",
@@ -569,6 +570,14 @@
       "source_files": [
         "platform/drivers/camera/x652-camera.c",
         "platform/drivers/camera/x652-camera-tables.h"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652:x652-smi.mgk_64_k612.6.12.user",
+      "out": "x652-smi.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/camera/x652-smi.c"
       ]
     },
     {

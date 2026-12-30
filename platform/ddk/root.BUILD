@@ -78,6 +78,7 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/misc/mediatek/sensor/x652:stk3337-x652.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/nvmem:nvmem-mt635x-efuse.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/media/platform/x652:x652-camera.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/media/platform/x652:x652-smi.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652:x652-consys-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/tee/x652:x652-teei-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user',

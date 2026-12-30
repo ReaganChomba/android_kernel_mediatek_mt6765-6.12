@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * X652 camera nodes without an IOMMU. The 4.9 stock DT has no iommus on any camera node
+ * (dpe@15028000, fdvt@1502b000, ccu@1a0b1000; no cam_mem node), and X652 runs with the M4U
+ * off: LK leaves it off, the 6.12 port has no M4U driver, and the larbs stay in physical mode
+ * (NON_SEC_CON bit 0 is set only by the 4.9 M4U driver, m4u/mt6765/m4u_hw.c). A phandle to
+ * the donor m4u@10205000 would make these devices wait for an IOMMU driver that never comes,
+ * so the donor iommus properties are dropped. The SMI common/larb2/larb3 power for these
+ * engines is x652-smi.ko (platform/drivers/camera/x652-smi.c).
+ */
+&{/dpe@15028000} {
+	/delete-property/ iommus;
+};
+
+&{/fdvt@1502b000} {
+	/delete-property/ iommus;
+};
+
+&{/cam_mem} {
+	/delete-property/ iommus;
+};
+
+&{/ccu@1a0b1000} {
+	/delete-property/ iommus;
+};
