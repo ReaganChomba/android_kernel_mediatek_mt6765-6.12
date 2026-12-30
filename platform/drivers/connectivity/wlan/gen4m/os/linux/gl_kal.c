@@ -3053,8 +3053,14 @@ static int32_t kalThreadSchedRetrieve(struct task_struct *pThread,
 
 	pSched->time = sec*1000 + usec/1000;
 	pSched->exec = se.sum_exec_runtime;
+#if KERNEL_VERSION(5, 17, 0) <= LINUX_VERSION_CODE
+	/* 5.17: schedstats moved from sched_entity to task_struct.stats */
+	pSched->runnable = pThread->stats.wait_sum;
+	pSched->iowait = pThread->stats.iowait_sum;
+#else
 	pSched->runnable = se.statistics.wait_sum;
 	pSched->iowait = se.statistics.iowait_sum;
+#endif
 
 	return 0;
 #else
@@ -7819,11 +7825,22 @@ static uint32_t kalPerMonUpdate(IN struct ADAPTER *prAdapter)
 			pos += kalSnprintf(pos, end - pos,
 				"[%llu:%llu:%llu:%llu]",
 				(unsigned long long) ndev->stats.tx_dropped,
+#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+				/* 5.18: core drop counters are per-CPU
+				 * (dev->core_stats); not summed in this log.
+				 */
+				0ULL,
+#else
 				(unsigned long long)
 					atomic_long_read(&ndev->tx_dropped),
+#endif
 				(unsigned long long) ndev->stats.rx_dropped,
+#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+				0ULL);
+#else
 				(unsigned long long)
 					atomic_long_read(&ndev->rx_dropped));
+#endif
 		}
 	}
 
