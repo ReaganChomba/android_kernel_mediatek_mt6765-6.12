@@ -8552,7 +8552,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 	 */
 	{
 		const struct of_device_id *match =
-			of_match_device(isp_of_ids, &pDev->dev);
+			of_match_node(isp_of_ids, pDev->dev.of_node);
 		int idx = match ? (int)(match - isp_of_ids) : -1;
 
 		if (idx != nr_isp_devs) {
