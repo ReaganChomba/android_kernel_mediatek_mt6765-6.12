@@ -3,6 +3,7 @@
  * Copyright (C) 2016 MediaTek Inc.
  */
 #include <linux/netdevice.h>
+#include <linux/sched/clock.h> /* X652: sched_clock() */
 #include <linux/etherdevice.h>
 #include <linux/ip.h>
 #include <linux/tcp.h>

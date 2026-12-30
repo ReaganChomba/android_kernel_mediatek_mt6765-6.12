@@ -4,6 +4,8 @@
  */
 
 #include <linux/kthread.h>
+#include <linux/mm.h> /* X652: explicit on 6.12 */
+#include <linux/sched/clock.h> /* X652: sched_clock() */
 #include <linux/cdev.h>
 #include <linux/device.h>
 #include <linux/fs.h>

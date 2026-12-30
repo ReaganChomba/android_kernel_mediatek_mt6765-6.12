@@ -7,6 +7,8 @@
 /* #include <mt-plat/env.h> Fix me, header file not found */
 #endif
 #include <linux/platform_device.h>
+#include <linux/uaccess.h> /* X652: explicit on 6.12 */
+#include <linux/delay.h> /* X652: explicit on 6.12 */
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>

@@ -3,6 +3,7 @@
  * Copyright (C) 2016 MediaTek Inc.
  */
 
+#include <linux/mfd/syscon.h> /* X652: explicit on 6.12 */
 #include <linux/list.h>
 #include <linux/device.h>
 #include <linux/module.h>

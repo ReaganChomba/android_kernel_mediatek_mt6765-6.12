@@ -3,6 +3,8 @@
  * Copyright (C) 2016 MediaTek Inc.
  */
 #include <linux/cdev.h>
+#include <linux/mm.h> /* X652: explicit on 6.12 */
+#include <linux/hrtimer.h> /* X652: explicit on 6.12 */
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>

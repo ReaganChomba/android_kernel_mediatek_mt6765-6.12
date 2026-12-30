@@ -3,6 +3,8 @@
  * Copyright (C) 2016 MediaTek Inc.
  */
 
+#include <linux/uaccess.h> /* X652: explicit on 6.12 */
+#include <linux/slab.h> /* X652: explicit on 6.12 */
 #include "ccci_fsm_internal.h"
 
 static char *fsm_monitor_name[MAX_MD_NUM] = {

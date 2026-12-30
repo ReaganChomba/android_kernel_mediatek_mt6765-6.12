@@ -22,6 +22,7 @@
  *   Anny.Hu(mtk80401)
  *
  ****************************************************************************/
+#include <linux/uaccess.h> /* X652: explicit on 6.12 */
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/ip.h>

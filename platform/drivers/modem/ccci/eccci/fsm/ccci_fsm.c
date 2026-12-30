@@ -6,6 +6,8 @@
 /*
  * Author: Xiao Wang <xiao.wang@mediatek.com>
  */
+#include <linux/kthread.h> /* X652: explicit on 6.12 */
+#include <linux/delay.h> /* X652: explicit on 6.12 */
 #include <linux/platform_device.h>
 #include <linux/device.h>
 #include <linux/module.h>
