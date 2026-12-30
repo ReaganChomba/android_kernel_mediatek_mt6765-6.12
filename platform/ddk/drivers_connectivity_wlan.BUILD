@@ -237,5 +237,7 @@ define_mgk_ddk_ko(
     ko_deps = [
         ":wmt_chrdev_wifi",
         "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt:wmt_drv",
+        # connectivity_export_show_stack (gl_kal.h kal_show_stack, gl_rst.c)
+        "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity:connadp",
     ],
 )
