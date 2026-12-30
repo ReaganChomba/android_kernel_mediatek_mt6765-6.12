@@ -72,7 +72,12 @@
 ********************************************************************************
 */
 static INT32 mtk_wmt_probe(struct platform_device *pdev);
+#if KERNEL_VERSION(6, 11, 0) <= LINUX_VERSION_CODE
+/* 6.11: platform_driver.remove returns void. */
+static VOID mtk_wmt_remove(struct platform_device *pdev);
+#else
 static INT32 mtk_wmt_remove(struct platform_device *pdev);
+#endif
 static INT32 mtk_wmt_suspend(struct device *dev);
 static INT32 mtk_wmt_resume(struct device *dev);
 
@@ -421,7 +426,11 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
 	return 0;
 }
 
+#if KERNEL_VERSION(6, 11, 0) <= LINUX_VERSION_CODE
+static VOID mtk_wmt_remove(struct platform_device *pdev)
+#else
 static INT32 mtk_wmt_remove(struct platform_device *pdev)
+#endif
 {
 	if (wmt_consys_ic_ops->consys_ic_need_store_pdev) {
 		if (wmt_consys_ic_ops->consys_ic_need_store_pdev() == MTK_WCN_BOOL_TRUE)
@@ -442,7 +451,9 @@ static INT32 mtk_wmt_remove(struct platform_device *pdev)
 	osal_sleepable_lock_deinit(&g_adie_chipid_lock);
 
 	atomic_set(&g_probe_called, 0);
+#if KERNEL_VERSION(6, 11, 0) > LINUX_VERSION_CODE
 	return 0;
+#endif
 }
 
 static INT32 mtk_wmt_suspend(struct device *dev)
