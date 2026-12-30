@@ -192,7 +192,8 @@ variables (`ccflags` become `copts`/`local_defines`), clang `-Werror`.
 | IDC destination stays `MD_MOD_EL1` (stock .text+0x54430) | applied |
 | two-pointer WMT bridge, 64-byte CMB stub layout | not needed on 6.12 (both sides rebuilt from MGK headers) |
 | stock PMIC OP_EN writes 0x1a5a/0x1b1e (stock .text+0x3b30; not in the 4.9 scripts, from the probe) | applied (b5919c7) |
-| WLAN/BT/GPS adaptations | stage 3+ |
+| WLAN: reserved memory, init, notifier, address notifier (`adapt_wlan_{reserved,init,notifier,address_notifier}_x652.py`) | applied to gen4m (a3767dd); the reserved-memory provider is replaced on 6.12, see §7 stage 3 |
+| BT/GPS adaptations | stage 4+ |
 
 ## 7. Stage plan and device test gates
 
@@ -218,7 +219,27 @@ build per stage, root shell.
   STP over BTIF up, `WMT_SOC.cfg` parsed (co_clock_flag=1),
   `vendor.connsys.driver.ready`-equivalent point reached; `echo 0 >` func off
   returns CONN to off (SPM status, PMIC rails off).
+  *Status:* `wmt_drv.ko` is wired (fe5f8ac, `copy_port_tree`, manifest
+  `test_modules`: built, reported, not in the boot closure or modules.load;
+  `x652-consys-probe` stays in the closure, so `rmmod` it before `insmod
+  wmt_drv`). CI 52758193136: the only wmt_drv error was the 6.11
+  `platform_driver.remove` type (fixed, 8f7bd13); btif_drv and connadp built.
+  Decisions: WMT_IDC_SUPPORT=0, X652_WMT_AEE=0, no fbdev notifier, combo
+  objects kept (open question 4), EMI MPU not programmed (open question 2).
 - **Stage 3: wlan0 appears and scans.** `wmt_chrdev_wifi` + `wlan_drv_gen4m`.
+  *Status:* both are `test_modules` (8b9fc73, 6c2570c). gen4m: the 93 objects
+  of the 4.9 Makefile for MT6765 CONNAC AXI WMT plus `plat_priv.c`,
+  `CFG_BUILT_IN_DRIVER=0`, no `CONFIG_MTK_EMI` (Wi-Fi EMI MPU region 29 not
+  reprogrammed either; weak kalSetEmiMpuProtection). The 4.9 connadp exported
+  `gWifiRsvMemPhyBase/Size` (RESERVEDMEM_OF_DECLARE); MGK 6.12 connadp does
+  not, so `axi.c` reads the same no-map `wifi-reserve-memory` region through
+  the `memory-region` of `wifi@18000000` (board: 0x300000) and refuses a
+  mapped one. `CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH` is not a 6.12 symbol:
+  `/dev/fw_log_wifi` and the WMT dedicated log path are compiled out.
+  `CONFIG_ANDROID` is gone on 6.12: gen4m wake locks are compiled out
+  (CFG_ENABLE_WAKE_LOCK is 0 anyway). cfg80211 is a GKI module
+  (`CONFIG_CFG80211=m`, with rfkill): load it from the same build.
+  Device steps: `device_tests/wifi_612` in the workspace (not in this repo).
   Gate: `echo 1 > /dev/wmtWifi` creates `wlan0`, `iw dev wlan0 scan` lists
   APs; then `wpa_supplicant` association + DHCP + ping (the 4.9 result of 2026-12-11).
 - **Stage 4: BT.** `bt_drv`; gate: `/dev/stpbt` open, HCI reset event over STP,
@@ -229,7 +250,8 @@ build per stage, root shell.
 
 ## 8. Wiring needed before `wmt/` can be built
 
-Nothing below is done yet; `wmt/` is in no BUILD file, manifest or CI stage.
+Done in fe5f8ac (items 1, 2, 5) as a manual-load `test_modules` entry;
+item 3 (providers, dropping `x652-consys-probe`) waits for the device gates.
 
 1. `manifests/platform.json` `additions`: a new package, e.g.
    `kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt/BUILD.bazel`
@@ -273,6 +295,9 @@ Nothing below is done yet; `wmt/` is in no BUILD file, manifest or CI stage.
 5. `wmt_plat_rtc_ctrl()` 32 kHz RTC GPIO for GPS: the reference skips it on
    >= 4.15; what stock does on X652 is not established.
 6. Android 17 userspace: can the stock Android 9 `wmt_loader`/`wmt_launcher`
-   run there (bionic/linker, SELinux), and which Wi-Fi HAL to use.
+   run there (bionic/linker, SELinux), and which Wi-Fi HAL to use. They are
+   aarch64 PIE binaries for `/system/bin/linker64` needing only libcutils,
+   liblog, libc++, libc, libm, libdl (wlan_assistant also libnl), so they may
+   run unchanged from a root shell; untested.
 7. Stock wake IRQs 232/234 (`enable_irq_wake` -6 on MT_SYSIRQ) are a 4.9
    property; 6.12 irqchip behaviour for CONN wake is untested.
