@@ -239,13 +239,14 @@ static ssize_t ccci_log_read(struct file *file, char __user *buf,
 	return read_len;
 }
 
-unsigned int ccci_log_poll(struct file *fp, struct poll_table_struct *poll)
+/* X652 6.12: proc_ops .proc_poll returns __poll_t */
+static __poll_t ccci_log_poll(struct file *fp, struct poll_table_struct *poll)
 {
-	unsigned int mask = 0;
+	__poll_t mask = 0;
 
 	poll_wait(fp, &ccci_log_buf.log_wq, poll);
 	if (ccci_log_buf.ch_num)
-		mask |= POLLIN | POLLRDNORM;
+		mask |= EPOLLIN | EPOLLRDNORM;
 
 	return mask;
 }
@@ -264,11 +265,12 @@ static int ccci_log_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations ccci_log_fops = {
-	.read = ccci_log_read,
-	.open = ccci_log_open,
-	.release = ccci_log_close,
-	.poll = ccci_log_poll,
+/* X652 6.12: proc_create() takes struct proc_ops (5.6+) */
+static const struct proc_ops ccci_log_fops = {
+	.proc_read = ccci_log_read,
+	.proc_open = ccci_log_open,
+	.proc_release = ccci_log_close,
+	.proc_poll = ccci_log_poll,
 };
 
 
@@ -442,7 +444,7 @@ int ccci_dump_write(int md_id, int buf_type,
 	int buf_id;
 	int can_be_write;
 	int actual_write;
-	struct timeval savetv = {0};
+	struct timespec64 savetv = {0};	/* X652 6.12: no struct timeval */
 	struct rtc_time now_time;
 	struct ccci_dump_buffer *ptr = NULL;
 
@@ -488,9 +490,9 @@ int ccci_dump_write(int md_id, int buf_type,
 		rem_nsec = do_div(ts_nsec, 1000000000);
 
 		if (flag & CCCI_DUMP_ANDROID_TIME_FLAG) {
-			do_gettimeofday(&savetv);
+			ktime_get_real_ts64(&savetv);
 			savetv.tv_sec -= sys_tz.tz_minuteswest * 60;
-			rtc_time_to_tm(savetv.tv_sec, &now_time);
+			rtc_time64_to_tm(savetv.tv_sec, &now_time);
 
 			write_len = scnprintf(temp_log, CCCI_LOG_MAX_WRITE,
 					     "[%04ld-%02d-%02d %02d:%02d:%02d.%03d]",
@@ -500,7 +502,7 @@ int ccci_dump_write(int md_id, int buf_type,
 					     now_time.tm_hour,
 					     now_time.tm_min,
 					     now_time.tm_sec,
-					     (unsigned int)savetv.tv_usec);
+					     (unsigned int)(savetv.tv_nsec / NSEC_PER_USEC));
 
 			write_len += scnprintf(temp_log + write_len,
 					      CCCI_LOG_MAX_WRITE - write_len,
@@ -816,9 +818,9 @@ _out:
 	return (ssize_t)has_read;
 }
 
-unsigned int ccci_dump_fops_poll(struct file *fp, struct poll_table_struct *poll)
+static __poll_t ccci_dump_fops_poll(struct file *fp, struct poll_table_struct *poll)
 {
-	return POLLIN | POLLRDNORM;
+	return EPOLLIN | EPOLLRDNORM;
 }
 
 static int ccci_dump_fops_open(struct inode *inode, struct file *file)
@@ -866,19 +868,20 @@ static int ccci_dump_fops_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations ccci_dump_fops = {
-	.read = ccci_dump_fops_read,
-	.write = ccci_dump_fops_write,
-	.open = ccci_dump_fops_open,
-	.release = ccci_dump_fops_close,
-	.poll = ccci_dump_fops_poll,
+static const struct proc_ops ccci_dump_fops = {
+	.proc_read = ccci_dump_fops_read,
+	.proc_write = ccci_dump_fops_write,
+	.proc_open = ccci_dump_fops_open,
+	.proc_release = ccci_dump_fops_close,
+	.proc_poll = ccci_dump_fops_poll,
 };
+
+static struct proc_dir_entry *ccci_dump_proc, *ccci_log_proc;	/* X652: kept for unload */
 
 static void ccci_dump_buffer_init(void)
 {
 	int i = 0;
 	int j = 0;
-	struct proc_dir_entry *ccci_dump_proc;
 	struct buffer_node *node_ptr = NULL;
 	struct ccci_dump_buffer *ptr = NULL;
 
@@ -936,7 +939,7 @@ static void ccci_dump_buffer_init(void)
 			node_ptr++;
 		}
 	}
-#if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
+#if defined(X652_CCCI_MTK_AEE)	/* X652: no MediaTek mrdump (was CONFIG_MTK_AEE_IPANIC) */
 	mrdump_mini_add_misc((unsigned long)reg_dump_ctlb[0].buffer, CCCI_REG_DUMP_BUF,
 		0, "_EXTRA_MD_");
 	mrdump_mini_add_misc((unsigned long)ke_dump_ctlb[0].buffer, CCCI_KE_DUMP_BUF,
@@ -1120,8 +1123,8 @@ int ccci_event_log(const char *fmt, ...)
 	unsigned int wr_pose;
 	int can_be_write;
 	struct rtc_time tm;
-	struct timeval tv = { 0 };
-	struct timeval tv_android = { 0 };
+	struct timespec64 tv = { 0 };
+	struct timespec64 tv_android = { 0 };
 	struct rtc_time tm_android;
 
 	if (ccci_event_buffer.buffer == NULL)
@@ -1140,11 +1143,11 @@ int ccci_event_log(const char *fmt, ...)
 	preempt_enable();
 
 	/* prepare andorid time info */
-	do_gettimeofday(&tv);
+	ktime_get_real_ts64(&tv);
 	tv_android = tv;
-	rtc_time_to_tm(tv.tv_sec, &tm);
+	rtc_time64_to_tm(tv.tv_sec, &tm);
 	tv_android.tv_sec -= sys_tz.tz_minuteswest * 60;
-	rtc_time_to_tm(tv_android.tv_sec, &tm_android);
+	rtc_time64_to_tm(tv_android.tv_sec, &tm_android);
 
 	write_len = scnprintf(temp_log, CCCI_LOG_MAX_WRITE,
 			"%d%02d%02d-%02d:%02d:%02d.%03d [%5lu.%06lu]%c(%x)[%d:%s]",
@@ -1154,7 +1157,7 @@ int ccci_event_log(const char *fmt, ...)
 			tm_android.tm_hour,
 			tm_android.tm_min,
 			tm_android.tm_sec,
-			(unsigned int)tv_android.tv_usec,
+			(unsigned int)(tv_android.tv_nsec / NSEC_PER_USEC),
 			(unsigned long)ts_nsec,
 			rem_nsec / 1000,
 			state,
@@ -1241,8 +1244,6 @@ int ccci_event_log_cpy(char buf[], int size)
 
 void ccci_log_init(void)
 {
-	struct proc_dir_entry *ccci_log_proc;
-
 	ccci_log_proc = proc_create("ccci_log", 0440, NULL, &ccci_log_fops);
 	if (ccci_log_proc == NULL) {
 		pr_notice("[ccci0/util]fail to create proc entry for log\n");
@@ -1258,6 +1259,26 @@ void ccci_log_init(void)
 	atomic_set(&ccci_log_buf.reader_cnt, 0);
 	ccci_dump_buffer_init();
 	ccci_event_buffer_init();
+}
+
+/* X652: module unload (4.19 ccci_util is built in and never exits) */
+void ccci_log_exit(void)
+{
+	struct buffer_node *node_ptr;
+	int i;
+
+	proc_remove(ccci_dump_proc);	/* NULL-safe */
+	proc_remove(ccci_log_proc);
+	for (i = 0; i < 2; i++) {
+		for (node_ptr = &node_array[i][0]; node_ptr->ctlb_ptr; node_ptr++) {
+			kfree(node_ptr->ctlb_ptr->buffer);
+			node_ptr->ctlb_ptr->buffer = NULL;
+		}
+	}
+	vfree(ccci_event_buffer.buffer);
+	ccci_event_buffer.buffer = NULL;
+	kfree(ccci_log_buf.buffer);
+	ccci_log_buf.buffer = NULL;
 }
 
 void get_ccci_aee_buffer(unsigned long *vaddr, unsigned long *size)

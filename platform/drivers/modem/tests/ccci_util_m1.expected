@@ -1,0 +1,42 @@
+Expected result of ccci_util_m1.sh (Android 17 normal boot; LK loaded the modem).
+Values come from run 28 (x652-md-probe: modem_info_v2 base 0x78000000 size 0xcd0
+ver 2 tags 28 flag 0x1, hdr_tbl_inf md_id 0 base 0xae000000 size 0x7e00000
+errno 0 type 10) and from the Motorola 4.19 code paths; "?" = not known before the run.
+
+before:  no ccci_* module, no /sys/kernel/ccci; md probe: md1 off, LK ccci-off 7/7
+insmod:  rc 0; /proc/modules lists ccci_util_lib (no dependencies)
+sysfs:   boot dump_max debug ft_info kcfg_setting lk_md md1_postfix md_chn md_en pincfg version
+version       6
+md_en         E-D-D-D-D (1->5)
+kcfg_setting  [modem num]:1
+              [modem en]:1-0-0-0-0
+              [MTK_ECCCI_C2K]:0      (md_type 10 = LWTG has no C bit, ccci_util_md_rat.c;
+                                      4.9 printed CONFIG_MTK_ECCCI_C2K=y here: check
+                                      what the Lineage ccci_mdinit does with 0)
+              [ccci_drv_ver]:V2
+              [MTK_MD_CAP]:10
+              total:<n>
+lk_md         LK Load MD:[Enabled](0x00000001)
+              LK load MD success!
+              (any other bit, e.g. 0x9 = LK_INFO_FAIL, means a tag the 4.19 parser
+               needs is missing or has another size: md1_chk must be the v5/v6/v1
+               check-header size, smem_layout 40 bytes; see dmesg "[ccci0/util]")
+ft_info       ft_inf_ver:1
+md1_postfix   1_ulwtg_n
+debug         2
+boot          md1:n/a | md2:n/a | md3:n/a | md4:n/a | md5:n/a   (no eccci loaded)
+/proc:   ccci_dump and ccci_log exist; ccci_sib absent ("no sib region") unless LK
+         passes md1_sib_info (4.9-era LK: not expected)
+/dev:    ccci_mdx_sta, ccci_md1_sta (ccci_md_sta class), ccci_pin_sta
+dmesg:   "[ccci0/util]ioremap_wc: (78000000 ... 3280)" (0xcd0), lk info lines,
+         "md1 lk_load_img_err_no: 0", "md1 MemStart: 0x00000000ae000000, MemSize:0x07E00000",
+         "AP  <--> MD1 SMEM(...)" with an address inside 0x78000000+0x170000 (?),
+         "ccci_util get ccb: data:7c000000 ..." (?) ; NO "refuse map" for the tag list
+after:   md probe output identical to before (MD1 still off, 7/7)
+rmmod:   rc 0; /sys/kernel/ccci, /proc/ccci_dump, /dev/ccci_* gone
+re-insmod: lk_md again "LK load MD success!" (tag list not cleared, clear_lk_tags=0)
+warnings: none
+
+Recovery (TWRP / 6.12 smoke) instead: LK does not load the modem, modem_info_v2 has
+base 0 and err 0 -> "no image enabled"; md_en D-D-D-D-D, lk_md
+"LK Load MD:[Disabled](0x00000000)", kcfg_setting [modem num]:0.

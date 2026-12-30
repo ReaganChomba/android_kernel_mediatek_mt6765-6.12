@@ -396,11 +396,13 @@ static struct attribute *ccci_default_attrs[] = {
 	&ccci_attr_pincfg.attr,
 	NULL
 };
+/* X652 6.12: kobj_type.default_attrs was removed in 5.18; same files via a group */
+ATTRIBUTE_GROUPS(ccci_default);
 
-static struct kobj_type ccci_ktype = {
+static const struct kobj_type ccci_ktype = {
 	.release = ccci_obj_release,
 	.sysfs_ops = &ccci_sysfs_ops,
-	.default_attrs = ccci_default_attrs
+	.default_groups = ccci_default_groups,
 };
 
 int ccci_sysfs_add_modem(int md_id, void *kobj, void *ktype,
@@ -467,4 +469,11 @@ int ccci_common_sysfs_init(void)
 	ccci_sys_info->ccci_attr_count = ARRAY_SIZE(ccci_default_attrs) - 1;
 	CCCI_UTIL_DBG_MSG("ccci attr cnt %d\n", ccci_sys_info->ccci_attr_count);
 	return ret;
+}
+
+/* X652: module unload; the release callback frees ccci_sys_info */
+void ccci_common_sysfs_exit(void)
+{
+	if (ccci_sys_info)
+		kobject_put(&ccci_sys_info->kobj);
 }

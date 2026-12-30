@@ -26,8 +26,12 @@
 #include "ccci_util_lib_main.h"
 
 /* Broadcast event defination */
+/*
+ * X652 6.12: struct timeval is gone from the kernel; __kernel_old_timeval has
+ * the same layout (two longs), so the read() ABI of /dev/ccci_md*_sta is kept.
+ */
 struct md_status_event {
-	struct timeval time_stamp;
+	struct __kernel_old_timeval time_stamp;
 	int md_id;
 	int event_type;
 	char reason[32];
@@ -35,7 +39,7 @@ struct md_status_event {
 
 #ifdef CONFIG_COMPAT
 struct md_status_compat_event {
-	struct compat_timeval time_stamp;
+	struct old_timeval32 time_stamp;
 	int md_id;
 	int event_type;
 	char reason[32];
@@ -61,7 +65,7 @@ struct cdev s_bd_char_dev;
 struct last_md_status_event {
 	int has_value;
 	int md_id;
-	struct timeval time_stamp;
+	struct __kernel_old_timeval time_stamp;
 	int event_type;
 	char reason[32];
 };
@@ -96,7 +100,7 @@ struct ccci_util_bc_user_ctlb {
 };
 
 static void inject_event_helper(struct ccci_util_bc_user_ctlb *user_ctlb,
-	int md_id, const struct timeval *ev_rtime,
+	int md_id, const struct __kernel_old_timeval *ev_rtime,
 	int event_type, char reason[])
 {
 	int ret = 0;
@@ -136,7 +140,7 @@ static void inject_event_helper(struct ccci_util_bc_user_ctlb *user_ctlb,
 }
 
 static void save_last_md_status(int md_id,
-		const struct timeval *time_stamp, int event_type, char reason[])
+		const struct __kernel_old_timeval *time_stamp, int event_type, char reason[])
 {
 	/* MD_STA_EV_HS1 = 9
 	 * ignore events before MD_STA_EV_HS1
@@ -183,7 +187,8 @@ static void send_last_md_status_to_user(int md_id,
 
 void inject_md_status_event(int md_id, int event_type, char reason[])
 {
-	struct timeval time_stamp;
+	struct __kernel_old_timeval time_stamp;
+	struct timespec64 now;
 	struct ccci_util_bc_user_ctlb *user_ctlb = NULL;
 	unsigned int md_mark;
 	int i;
@@ -196,7 +201,9 @@ void inject_md_status_event(int md_id, int event_type, char reason[])
 	else
 		md_mark = 0;
 
-	do_gettimeofday(&time_stamp);
+	ktime_get_real_ts64(&now);
+	time_stamp.tv_sec = now.tv_sec;
+	time_stamp.tv_usec = now.tv_nsec / NSEC_PER_USEC;
 
 	spin_lock_irqsave(&s_event_update_lock, flag);
 	save_last_md_status(md_id, &time_stamp, event_type, reason);
@@ -385,7 +392,7 @@ static int cpy_compat_event_to_user(char __user *buf, size_t size,
 		return -EFAULT;
 
 #ifdef CONFIG_COMPAT
-	if (test_thread_flag(TIF_32BIT) && !COMPAT_USE_64BIT_TIME) {
+	if (in_compat_syscall()) {	/* X652 6.12: COMPAT_USE_64BIT_TIME removed */
 		event_size = sizeof(struct md_status_compat_event);
 		if (size < event_size)
 			return -EINVAL;
@@ -579,10 +586,10 @@ long ccci_util_bc_compat_ioctl(struct file *filp, unsigned int cmd,
 }
 #endif
 
-static unsigned int ccci_util_bc_poll(struct file *filp,
+static __poll_t ccci_util_bc_poll(struct file *filp,
 	struct poll_table_struct *wait)
 {
-	unsigned int mask = 0;
+	__poll_t mask = 0;
 	struct ccci_util_bc_user_ctlb *user_ctlb;
 	struct bc_ctl_block_t *bc_dev;
 	unsigned long flag;
@@ -593,7 +600,7 @@ static unsigned int ccci_util_bc_poll(struct file *filp,
 
 	spin_lock_irqsave(&s_event_update_lock, flag);
 	if (user_ctlb->pending_event_cnt)
-		mask |= POLLIN|POLLRDNORM;
+		mask |= EPOLLIN | EPOLLRDNORM;
 	spin_unlock_irqrestore(&s_event_update_lock, flag);
 
 	return mask;
@@ -636,7 +643,9 @@ int ccci_util_broadcast_init(void)
 	spin_lock_init(&s_event_update_lock);
 	spin_lock_init(&s_md1_user_lock_cnt_lock);
 	spin_lock_init(&s_md3_user_lock_cnt_lock);
-	s_ccci_bd_class = class_create(THIS_MODULE, "ccci_md_sta");
+	s_ccci_bd_class = class_create("ccci_md_sta");	/* X652 6.12: 6.4+ signature */
+	if (IS_ERR(s_ccci_bd_class))
+		goto _exit;
 	s_md1_user_request_lock_cnt = 0;
 	s_md3_user_request_lock_cnt = 0;
 
@@ -672,11 +681,31 @@ _exit_2:
 
 _exit_1:
 	unregister_chrdev_region(s_md_status_dev, 3);
+	class_destroy(s_ccci_bd_class);
 
 _exit:
-	for (i = 0; i < MD_BC_MAX_NUM; i++)
+	for (i = 0; i < MD_BC_MAX_NUM; i++) {
 		kfree(s_bc_ctl_tbl[i]);
+		s_bc_ctl_tbl[i] = NULL;
+	}
+	s_ccci_bd_class = NULL;
 
 	return -1;
+}
+
+/* X652: module unload (4.19 ccci_util is built in and never exits) */
+void ccci_util_broadcast_exit(void)
+{
+	int i;
+
+	if (!s_ccci_bd_class)
+		return;
+	for (i = 0; i < MD_BC_MAX_NUM; i++)
+		device_destroy(s_ccci_bd_class, MKDEV(MAJOR(s_md_status_dev), i));
+	cdev_del(&s_bd_char_dev);
+	unregister_chrdev_region(s_md_status_dev, 3);
+	class_destroy(s_ccci_bd_class);
+	for (i = 0; i < MD_BC_MAX_NUM; i++)
+		kfree(s_bc_ctl_tbl[i]);
 }
 

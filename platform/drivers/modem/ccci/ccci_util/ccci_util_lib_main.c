@@ -41,6 +41,21 @@ static int __init ccci_util_init(void)
 	return 0;
 }
 
-subsys_initcall(ccci_util_init);
+/*
+ * X652 6.12: a loadable module (4.19: subsys_initcall, built in). It binds no
+ * device and has no OF/alias table, so nothing loads it automatically.
+ */
+static void __exit ccci_util_exit(void)
+{
+	ccci_util_pin_broadcast_exit();
+	ccci_sib_exit();
+	ccci_util_broadcast_exit();
+	ccci_common_sysfs_exit();
+	ccci_util_fo_exit();
+	ccci_log_exit();
+}
+
+module_init(ccci_util_init);
+module_exit(ccci_util_exit);
 MODULE_DESCRIPTION("MTK CCCI UTIL Driver");
 MODULE_LICENSE("GPL");

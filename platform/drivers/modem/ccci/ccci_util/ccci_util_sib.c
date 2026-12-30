@@ -27,7 +27,10 @@ static ssize_t ccci_sib_read(struct file *file, char __user *buf,
 	read_len = size < available ? size : available;
 	if (read_len == 0)
 		return 0;
-	__inval_dcache_area(ccci_sib.base_ap_view_vir + read_pos, read_len);
+	/* X652 6.12: __inval_dcache_area is not exported; ccci_map_phy_addr() maps
+	 * only no-map carve-outs, write-combined (non-cacheable), so there is no
+	 * cached copy to invalidate.
+	 */
 	if (copy_to_user(buf,
 			ccci_sib.base_ap_view_vir + read_pos,
 			read_len)) {
@@ -39,7 +42,7 @@ static ssize_t ccci_sib_read(struct file *file, char __user *buf,
 	return read_len;
 }
 
-unsigned int ccci_sib_poll(struct file *fp, struct poll_table_struct *poll)
+static __poll_t ccci_sib_poll(struct file *fp, struct poll_table_struct *poll)
 {
 	unsigned int *read_ptr;
 	unsigned int read_pos;
@@ -50,7 +53,7 @@ unsigned int ccci_sib_poll(struct file *fp, struct poll_table_struct *poll)
 	if (ccci_sib.size == read_pos)
 		return 0;
 
-	return POLLIN | POLLRDNORM;
+	return EPOLLIN | EPOLLRDNORM;
 }
 
 static int ccci_sib_open(struct inode *inode, struct file *file)
@@ -76,11 +79,11 @@ static int ccci_sib_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations ccci_sib_fops = {
-	.read = ccci_sib_read,
-	.open = ccci_sib_open,
-	.release = ccci_sib_close,
-	.poll = ccci_sib_poll,
+static const struct proc_ops ccci_sib_fops = {	/* X652 6.12: proc_ops */
+	.proc_read = ccci_sib_read,
+	.proc_open = ccci_sib_open,
+	.proc_release = ccci_sib_close,
+	.proc_poll = ccci_sib_poll,
 };
 
 static void ccci_sib_smem_remap(void)
@@ -91,8 +94,8 @@ static void ccci_sib_smem_remap(void)
 	get_md_sib_mem_info(&md_sib_mem_addr, &md_sib_mem_size);
 	ccci_sib.base_ap_view_phy = md_sib_mem_addr;
 	ccci_sib.size = md_sib_mem_size;
-	ccci_sib.base_ap_view_vir =
-		ccci_map_phy_addr(md_sib_mem_addr, md_sib_mem_size);
+	ccci_sib.base_ap_view_vir = md_sib_mem_size ?
+		ccci_map_phy_addr(md_sib_mem_addr, md_sib_mem_size) : NULL;
 	ccci_sib.base_md_view_phy = 0;
 	pr_notice(
 		"[ccci0/util]md sib mem info: (0x%llx 0x%llx %p %d)\n",
@@ -102,14 +105,34 @@ static void ccci_sib_smem_remap(void)
 		ccci_sib.size);
 }
 
+static struct proc_dir_entry *ccci_sib_proc;	/* X652: kept for unload */
+
 void ccci_sib_init(void)
 {
-	struct proc_dir_entry *ccci_sib_proc;
 
+	/*
+	 * X652: map first and create /proc/ccci_sib only when LK passed a SIB
+	 * region (tag md1_sib_info) that could be mapped. The 4.9 ccci_util has
+	 * no SIB at all; an X652 LK without the tag leaves size 0.
+	 */
+	ccci_sib_smem_remap();
+	if (!ccci_sib.size || !ccci_sib.base_ap_view_vir) {
+		pr_notice("[ccci0/util]no sib region, /proc/ccci_sib not created\n");
+		return;
+	}
 	ccci_sib_proc = proc_create("ccci_sib", 0440, NULL, &ccci_sib_fops);
 	if (ccci_sib_proc == NULL) {
 		pr_notice("[ccci0/util]fail to create proc entry for sib dump\n");
 		return;
 	}
-	ccci_sib_smem_remap();
+}
+
+/* X652: module unload */
+void ccci_sib_exit(void)
+{
+	proc_remove(ccci_sib_proc);	/* NULL-safe */
+	ccci_sib_proc = NULL;
+	if (ccci_sib.base_ap_view_vir)
+		iounmap(ccci_sib.base_ap_view_vir);
+	ccci_sib.base_ap_view_vir = NULL;
 }

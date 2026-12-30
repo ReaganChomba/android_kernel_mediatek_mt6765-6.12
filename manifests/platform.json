@@ -341,6 +341,25 @@
       ],
       "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
       "reason": "Own package below the donor heaps directory; no donor BUILD or Kconfig changes. The GKI base has CONFIG_DMABUF_HEAPS=y without CONFIG_DMABUF_HEAPS_SYSTEM, so Android has no /dev/dma_heap/system and codec2 falls back to ION (absent on 6.12). The pinned ACK system heap is built unchanged as x652-system-heap.ko (heaps \"system\" and \"system-uncached\"). The donor mtk_system_heap.c is not used: its system_heap.ko needs the Oplus boost-pool, osvelte and aizerofs modules and the SMMU-v3 headers."
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/x652/ccci/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_modem_ccci.BUILD",
+      "copy_port_tree": [
+        {
+          "source": "platform/drivers/modem/ccci",
+          "exclude": [
+            "SOURCES.motorola",
+            "ccci_util/Makefile"
+          ],
+          "upstream": [
+            {"repo": "LineageOS/android_kernel_motorola_mt6765", "commit": "2e297cee4cafc9f2028ebd259316c36bee13927f",
+             "path": "drivers/misc/mediatek/ccci_util and include/mt-plat/mtk_ccci_common.h", "use": "verbatim import (SOURCES.motorola), then 6.12 API changes, module init/exit, carve-out mapping checked against the DT, LK tag list read only by default, no kernel image load"}
+          ]
+        }
+      ],
+      "reason": "Own package. X652 CCCI (modem) stage M1/M2 on Motorola's MT6765 4.19 CCCI (the ABI of the Lineage motorola mt6765-common userspace): ccci_util_lib parses the LK hand-off and creates /sys/kernel/ccci, /proc/ccci_dump. Provider autoload false: built for manual insmod only; it powers nothing and binds no device."
     }
   ],
   "modifications": [
@@ -1001,6 +1020,15 @@
       "registration": "new_native_ddk",
       "source_files": [
         "ack:drivers/dma-buf/heaps/system_heap.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/x652/ccci:ccci_util_lib.mgk_64_k612.6.12.user",
+      "out": "ccci_util_lib.ko",
+      "registration": "new_native_ddk",
+      "autoload": false,
+      "source_files": [
+        "platform/drivers/modem/ccci"
       ]
     }
   ],

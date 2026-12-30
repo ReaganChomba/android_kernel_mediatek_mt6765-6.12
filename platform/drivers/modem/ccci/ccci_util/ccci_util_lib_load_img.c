@@ -30,11 +30,11 @@
 #include <sec_osal.h>
 #include <sec_export.h>
 #endif
-#include "mt-plat/mtk_boot_common.h"
+/* X652: mt-plat/mtk_boot_common.h unused here and absent on 6.12 */
 #include "mt-plat/mtk_ccci_common.h"
 #include "ccci_util_log.h"
 #include "ccci_util_lib_main.h"
-#if defined(CONFIG_MTK_AEE_FEATURE)
+#if defined(X652_CCCI_MTK_AEE)	/* X652: no MediaTek AEE on 6.12 (was CONFIG_MTK_AEE_FEATURE) */
 #include <mt-plat/aee.h>
 #endif
 #define ENABLE_MEM_SIZE_CHECK
@@ -271,7 +271,7 @@ static int check_md_header_v3(int md_id, void *parse_addr,
 					"MD%d mem size(0x%x)<header size(0x%x),please check memory config in <chip>.dtsi",
 					md_id + 1, image->size,
 					head->md_img_size);
-#if defined(CONFIG_MTK_AEE_FEATURE)
+#if defined(X652_CCCI_MTK_AEE)	/* X652: no MediaTek AEE on 6.12 (was CONFIG_MTK_AEE_FEATURE) */
 				aed_md_exception_api(NULL, 0,
 					(const int *)info,
 					sizeof(info),
@@ -536,7 +536,7 @@ static int md_check_header_parser(int md_id, void *parse_addr,
 					"MD%d mem cfg size(0x%x)<header size(0x%x),please check memory config in <chip>.dtsi",
 					md_id + 1, image->size,
 					head->md_img_size);
-#if defined(CONFIG_MTK_AEE_FEATURE)
+#if defined(X652_CCCI_MTK_AEE)	/* X652: no MediaTek AEE on 6.12 (was CONFIG_MTK_AEE_FEATURE) */
 				aed_md_exception_api(NULL, 0,
 					(const int *)info, sizeof(info),
 					(const char *)title,
@@ -908,6 +908,7 @@ void get_md_postfix(int md_id, const char k[], char buf[], char buf_ex[])
 	}
 }
 static int check_if_bypass_header(void *buf, int *img_size);
+#ifdef X652_CCCI_KERNEL_LOAD_IMG
 int ccci_load_firmware(int md_id, void *img_inf,
 	char img_err_str[], char post_fix[], struct device *dev)
 {
@@ -1104,6 +1105,23 @@ int ccci_load_firmware(int md_id, void *img_inf,
 
 	return ret;
 }
+#else
+/*
+ * X652: the stock LK loads and verifies md1img in normal boot
+ * (x652-md-probe.c:12-31, lk.bin 0x27fe8) and the 4.9 kernel only uses the
+ * LK path. The 4.19 kernel-load path above copies a request_firmware() image
+ * into MD memory with ioremap_nocache(); it is not built, so no kernel code
+ * writes the modem image.
+ */
+int ccci_load_firmware(int md_id, void *img_inf,
+	char img_err_str[], char post_fix[], struct device *dev)
+{
+	CCCI_UTIL_ERR_MSG_WITH_ID(md_id, "kernel image load not supported (LK loads MD)\n");
+	if (img_err_str != NULL)
+		scnprintf(img_err_str, IMG_ERR_STR_LEN, "Modem image not exist\n");
+	return -CCCI_ERR_LOAD_IMG_FILE_OPEN;
+}
+#endif
 
 int ccci_init_security(void)
 {

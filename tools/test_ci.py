@@ -343,6 +343,44 @@ class ModuleClosureTest(unittest.TestCase):
             mmc = [c for c in report["compatible_coverage"] if c["label"] == "mmc0"][0]
             self.assertEqual(mmc["modules"], ["mtk_mmc"])
 
+    def test_manual_modules_stay_out_of_the_closure(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vm = "vermagic=6.12.0 SMP preempt mod_unload aarch64"
+            _fake_module(root / "x652-display.ko", ["name=x652_display", "depends=", vm])
+            _fake_module(root / "ccci_util_lib.ko", ["name=ccci_util_lib", "depends=", vm])
+            _fake_module(root / "ccci_md_all.ko", ["name=ccci_md_all", "depends=ccci_util_lib,x652_display", vm])
+            products = [{"built_path": "x652-display.ko"},
+                        {"built_path": "ccci_util_lib.ko", "autoload": False},
+                        {"built_path": "ccci_md_all.ko", "autoload": False}]
+            auto, manual = mc.split_autoload(products)
+            self.assertEqual([p["built_path"] for p in auto], ["x652-display.ko"])
+            report = mc.closure(root, [p["built_path"] for p in auto], board=[], load_after={})
+            self.assertEqual([m["name"] for m in report["load_order"]], ["x652_display"])
+            rep = mc.manual_report(root, ["ccci_md_all.ko", "ccci_util_lib.ko"], report)
+            self.assertTrue(rep["passed"], rep["failures"])
+            self.assertEqual(rep["insmod_order"], ["ccci_util_lib", "ccci_md_all"])
+            _fake_module(root / "bad.ko", ["name=bad", "depends=absent", vm, "alias=of:N*T*Cx,yC*"])
+            rep = mc.manual_report(root, ["bad.ko"], report)
+            self.assertFalse(rep["passed"])
+            self.assertEqual(len(rep["failures"]), 2)
+
+    def test_ccci_util_is_built_but_never_autoloaded(self):
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        ccci = [p for p in manifest["providers"] if p["out"] == "ccci_util_lib.ko"]
+        self.assertEqual(len(ccci), 1)
+        self.assertIs(ccci[0]["autoload"], False)
+        board = json.loads((ci.SOURCE / "board/x652/providers.json").read_text())
+        self.assertNotIn("ccci_util_lib", json.dumps(board))
+        build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
+        for src in re.findall(r'"(ccci_util/[\w.]+\.c)"', build):
+            self.assertTrue((ci.SOURCE / "platform/drivers/modem/ccci" / src).is_file(), src)
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (ci.SOURCE / "platform/drivers/modem/ccci" / src).read_text(),
+                          flags=re.S)
+            self.assertFalse("MODULE_DEVICE_TABLE" in code, src)
+            self.assertFalse("of_scan_flat_dt" in code, src)
+
     def test_load_after_orders_without_adding_a_dependency(self):
         import module_closure as mc
         with tempfile.TemporaryDirectory() as tmp:

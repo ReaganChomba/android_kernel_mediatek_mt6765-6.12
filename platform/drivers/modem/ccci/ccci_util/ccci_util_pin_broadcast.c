@@ -51,6 +51,9 @@ void inject_pin_status_event(int pin_value, const char pin_name[])
 	int ret = 0;
         unsigned long flags;
 
+	if (!pin_event)	/* X652: init failed or module unloading */
+		return;
+
 	spin_lock_irqsave(&pin_event_update_lock,flags);
 	if (pin_name != NULL)
 		ret = snprintf(pin_event->pin_name, 32, "%s", pin_name);
@@ -136,15 +139,15 @@ static ssize_t ccci_util_pin_bc_read(struct file *filp, char __user *buf, size_t
 	return sizeof(struct pin_status_event);
 }
 
-static unsigned int ccci_util_pin_bc_poll(struct file *filp, struct poll_table_struct *wait)
+static __poll_t ccci_util_pin_bc_poll(struct file *filp, struct poll_table_struct *wait)
 {
 	struct pin_event_user_ctrl *user_ctrl;
-	unsigned int mask = 0;
+	__poll_t mask = 0;
 
 	user_ctrl = filp->private_data;
 	poll_wait(filp, &pin_event_wait, wait);
 	if (user_ctrl->pin_update == 1)
-		mask |= POLLIN|POLLRDNORM;
+		mask |= EPOLLIN | EPOLLRDNORM;
 
 	return mask;
 }
@@ -182,7 +185,11 @@ int ccci_util_pin_broadcast_init(void)
 		goto _exit_2;
 	}
 
-	s_ccci_pin_class = class_create(THIS_MODULE, "ccci_pin_sta");
+	s_ccci_pin_class = class_create("ccci_pin_sta");	/* X652 6.12: 6.4+ signature */
+	if (IS_ERR(s_ccci_pin_class)) {
+		s_ccci_pin_class = NULL;
+		goto _exit_2;
+	}
 	device_create(s_ccci_pin_class, NULL, s_pin_status_dev, NULL, "ccci_pin_sta");
 
 	return 0;
@@ -195,6 +202,20 @@ _exit_1:
 
 _exit:
 	kfree(pin_event);
+	pin_event = NULL;
 
 	return -1;
+}
+
+/* X652: module unload (4.19 ccci_util is built in and never exits) */
+void ccci_util_pin_broadcast_exit(void)
+{
+	if (!s_ccci_pin_class)
+		return;
+	device_destroy(s_ccci_pin_class, s_pin_status_dev);
+	class_destroy(s_ccci_pin_class);
+	cdev_del(&s_pin_char_dev);
+	unregister_chrdev_region(s_pin_status_dev, 1);
+	kfree(pin_event);
+	pin_event = NULL;
 }

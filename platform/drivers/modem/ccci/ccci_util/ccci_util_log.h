@@ -6,7 +6,7 @@
 #ifndef __CCCI_UTIL_LOG_H__
 #define __CCCI_UTIL_LOG_H__
 
-#if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
+#if defined(X652_CCCI_MTK_AEE)	/* X652: no MediaTek mrdump (was CONFIG_MTK_AEE_IPANIC) */
 extern void mrdump_mini_add_misc(unsigned long addr, unsigned long size,
 	unsigned long start, char *name);
 #endif

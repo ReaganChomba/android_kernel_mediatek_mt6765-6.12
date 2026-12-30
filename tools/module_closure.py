@@ -346,6 +346,57 @@ def closure(root, provider_paths, dt_compatibles=None, board=None, reviewed_bind
 STAGING_RELEASE = "0.0"
 
 
+def split_autoload(providers):
+    """Manifest providers with "autoload": false are built and checked, but kept out of the
+    closure, modules.load and the staged tree, so no packaging step loads them; they are
+    insmod'ed by hand in device tests (first use: the CCCI modem modules)."""
+    auto = [p for p in providers if p.get("autoload", True)]
+    manual = [p for p in providers if not p.get("autoload", True)]
+    return auto, manual
+
+
+def manual_report(root, manual_paths, closure_report):
+    """Static check of the manual-load modules: one vermagic with the closure, and every
+    dependency is either a closure module or another manual module (load order given)."""
+    modules = index_modules(root)
+    by_path = {rel: name for name, items in modules.items() for rel, _ in items}
+    chosen = {m["name"] for m in closure_report.get("load_order", [])}
+    rows, failures, names = [], [], {}
+    for rel in manual_paths:
+        if rel not in by_path:
+            failures.append("manual module not found under root: " + rel)
+            continue
+        name = by_path[rel]
+        info = dict(modules[name])[rel]
+        names[name] = rel
+        rows.append({"name": name, "path": rel, "vermagic": info.get("vermagic", [""])[0],
+                     "depends": [norm(d) for d in ",".join(info.get("depends", [""])).split(",") if d],
+                     "aliases": info.get("alias", [])})
+    vermagic = set(closure_report.get("vermagic", []))
+    for row in rows:
+        if vermagic and row["vermagic"] not in vermagic:
+            failures.append("%s vermagic %r differs from the closure" % (row["name"], row["vermagic"]))
+        if row["aliases"]:
+            failures.append("%s has module aliases %s: it could be autoloaded" % (row["name"], row["aliases"]))
+        for dep in row["depends"]:
+            if dep not in chosen and dep not in names:
+                failures.append("%s depends on %s, neither in the closure nor manual" % (row["name"], dep))
+    order, seen = [], set()
+
+    def visit(name):
+        if name in seen or name not in names:
+            return
+        seen.add(name)
+        for dep in next(r for r in rows if r["name"] == name)["depends"]:
+            visit(dep)
+        order.append(name)
+
+    for row in rows:
+        visit(row["name"])
+    return {"passed": not failures, "failures": failures, "modules": rows, "insmod_order": order,
+            "autoload": False, "hardware_validated": False}
+
+
 def _transitive(name, edges):
     seen, stack = set(), list(edges.get(name, []))
     while stack:
@@ -436,9 +487,11 @@ def ci_validate(ci):
     products = json.loads((ci.META / "platform-products.json").read_text())
     # Index every configuration under bazel-out: DDK modules and their GKI
     # dependencies can be built under transitioned configurations.
-    absolute = [(ci.WS / p["built_path"]).resolve() for p in products["providers"]]
+    auto, manual = split_autoload(products["providers"])
+    absolute = [(ci.WS / p["built_path"]).resolve() for p in auto]
+    manual_abs = [(ci.WS / p["built_path"]).resolve() for p in manual]
     out = (ci.WS / "bazel-bin").resolve().parent.parent
-    root = Path(os.path.commonpath([str(out)] + [str(a) for a in absolute]))
+    root = Path(os.path.commonpath([str(out)] + [str(a) for a in absolute + manual_abs]))
     paths = [a.relative_to(root).as_posix() for a in absolute]
     sys.path.insert(0, str(HERE))
     from fdt_evidence import parse as parse_fdt
@@ -459,6 +512,11 @@ def ci_validate(ci):
                                                  "suppliers_without_driver", "builtin_image", "load_order")}, indent=1))
     if not report["passed"]:
         raise RuntimeError("X652 module closure failed: " + "; ".join(report["failures"]))
+    manual_rep = manual_report(root, [a.relative_to(root).as_posix() for a in manual_abs], report)
+    ci.write_json(ci.META / "x652-manual-modules.json", manual_rep)
+    print(json.dumps({k: manual_rep[k] for k in ("passed", "failures", "insmod_order")}, indent=1))
+    if not manual_rep["passed"]:
+        raise RuntimeError("X652 manual modules failed: " + "; ".join(manual_rep["failures"]))
     depmod = ci.WS / "prebuilts/kernel-build-tools/linux-x86/bin/depmod"
     if not os.access(depmod, os.X_OK):
         raise RuntimeError("pinned depmod not executable: %s" % depmod)
@@ -490,7 +548,7 @@ def main():
     args = parser.parse_args()
     products = json.loads(Path(args.products).read_text())
     paths = [p["built_path"][len(args.strip):] if p["built_path"].startswith(args.strip) else p["built_path"]
-             for p in products["providers"]]
+             for p in split_autoload(products["providers"])[0]]
     dt = None
     if args.dtb:
         sys.path.insert(0, str(HERE))

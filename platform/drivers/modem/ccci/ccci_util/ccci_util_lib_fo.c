@@ -20,23 +20,16 @@
 #include <linux/platform_device.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
-#include <linux/memblock.h>
-#include <asm/memblock.h>
-
-#ifdef CONFIG_OF
+/* X652 6.12: no asm/memblock.h; of_fdt is __init-only and unused in a module */
+#include <linux/io.h>
 #include <linux/of.h>
-#include <linux/of_fdt.h>
-#endif
-#ifdef CONFIG_OF_RESERVED_MEM
+#include <linux/of_address.h>
 #include <linux/of_reserved_mem.h>
-#endif
 
 #include <asm/setup.h>
 #include <linux/atomic.h>
 #include "mt-plat/mtk_ccci_common.h"
-#ifndef DISABLE_MTK_BOOT_MODE
-#include <mt-plat/mtk_boot_common.h>
-#endif
+/* X652: mt-plat/mtk_boot_common.h not used by this file and not in 6.12 */
 
 //mtk099077: #include <memory-amms.h>
 #include "ccci_util_log.h"
@@ -99,7 +92,6 @@ static unsigned int s_g_md_usage_case;
 static unsigned int md_type_at_lk[MAX_MD_NUM_AT_LK];
 
 static unsigned int s_g_lk_load_img_status;
-static unsigned long s_g_dt_chosen_node;
 static int s_g_lk_ld_md_errno;
 static unsigned int s_g_tag_inf_size;
 
@@ -150,9 +142,15 @@ static int find_ccci_tag_inf(char *name, char *buf, unsigned int size)
 		return -2;
 
 	curr = (char *)s_g_lk_inf_base;
+	/* X652 (ours): every tag and data range must lie inside the mapped tag area */
+	if (s_g_tag_inf_size < sizeof(union u_tag) || s_g_tag_inf_size > MAX_LK_INFO_SIZE)
+		return -3;
 	CCCI_UTIL_INF_MSG("------curr tags:%s----------\n", name);
 	for (i = 0; i < s_g_tag_cnt; i++) {
 		/* 1. Copy tag */
+		if ((unsigned long)(curr - (char *)s_g_lk_inf_base) >
+		    s_g_tag_inf_size - sizeof(union u_tag))
+			return -3;	/* X652 (ours): tag header outside the area */
 		memcpy_fromio(&tag, curr, sizeof(union u_tag));
 		if (s_g_lk_info_tag_version >= CCCI_LK_INFO_VER_V2) {
 			scnprintf(tag_name, 64, "%s", tag.v2.tag_name);
@@ -165,8 +163,12 @@ static int find_ccci_tag_inf(char *name, char *buf, unsigned int size)
 			data_size = tag.v1.data_size;
 			next_tag_offset = tag.v1.next_tag_offset;
 		}
-		memcpy_fromio(&tmp_buf, (void *)(s_g_lk_inf_base + data_offset),
-			sizeof(int));
+		if (data_offset > s_g_tag_inf_size || data_size > s_g_tag_inf_size - data_offset ||
+		    next_tag_offset > s_g_tag_inf_size)
+			return -3;	/* X652 (ours): data or next tag outside the area */
+		if (data_size >= sizeof(int))
+			memcpy_fromio(&tmp_buf, (void *)(s_g_lk_inf_base + data_offset),
+				sizeof(int));
 
 		#ifdef LK_LOAD_MD_INFO_DEBUG_EN
 		CCCI_UTIL_INF_MSG("tag->name:%s\n", tag_name);
@@ -641,7 +643,7 @@ static void share_memory_info_parsing(void)
 			(unsigned long long)md_resv_smem_addr[MD_SYS3],
 			(unsigned long long)(md_resv_smem_addr[MD_SYS3]
 			+ md_resv_smem_size[MD_SYS3]-1));
-#ifdef CONFIG_MTK_DCS
+#ifdef X652_CCCI_MTK_DCS	/* X652: no MediaTek DCS on 6.12 (was CONFIG_MTK_DCS) */
 	if (md_resv_smem_size[MD_SYS1])
 		dcs_set_lbw_region(md_resv_smem_addr[MD_SYS1],
 				(md_resv_smem_addr[MD_SYS1] +
@@ -734,7 +736,7 @@ static void md_mem_info_parsing(void)
 				md_id+1,
 				(unsigned long long)md_resv_mem_addr[md_id],
 				md_resv_mem_size[md_id]);
-#ifdef CONFIG_MTK_DCS
+#ifdef X652_CCCI_MTK_DCS	/* X652: no MediaTek DCS on 6.12 (was CONFIG_MTK_DCS) */
 			if (md_resv_mem_size[md_id])
 				dcs_set_lbw_region(md_resv_mem_addr[md_id],
 						(md_resv_mem_addr[md_id] +
@@ -758,33 +760,59 @@ static int md1_raw_img_size;
 static int md3_raw_img_size;
 
 
-void __weak *vmap_reserved_mem(phys_addr_t start,
-		phys_addr_t size, pgprot_t prot)
+/*
+ * X652 6.12: 4.19 picks ioremap_wc() when !pfn_valid() and otherwise calls
+ * vmap_reserved_mem(), which MediaTek's tree leaves a __weak NULL stub. On 6.12
+ * arm64 pfn_valid() is also true for no-map memory, so the decision is taken
+ * from the device tree instead (ours): only a range inside a kernel-reserved
+ * /reserved-memory child named *ccci* that has "no-map" is mapped, with
+ * ioremap_wc() as in 4.19. Anything else, in particular mblock-13-ccci (MD
+ * ROM/RAM, 0xae000000, kept in the linear map), returns NULL as the 4.19 stub
+ * does. Nothing here touches the linear map or scans reserved memory.
+ */
+static bool ccci_range_in_nomap_carveout(phys_addr_t base, unsigned int size)
 {
-	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
-	return NULL;
+	struct device_node *parent, *child;
+	struct reserved_mem *rmem;
+	bool ok = false;
+
+	if (!size || base + size < base)
+		return false;
+	parent = of_find_node_by_path("/reserved-memory");
+	if (!parent)
+		return false;
+	for_each_child_of_node(parent, child) {
+		if (!strstr(child->full_name, "ccci") || !of_property_read_bool(child, "no-map"))
+			continue;
+		rmem = of_reserved_mem_lookup(child);
+		if (rmem && base >= rmem->base && base + size <= rmem->base + rmem->size) {
+			ok = true;
+			of_node_put(child);
+			break;
+		}
+	}
+	of_node_put(parent);
+	return ok;
 }
 
 void __iomem *ccci_map_phy_addr(phys_addr_t phy_addr, unsigned int size)
 {
 	void __iomem *map_addr = NULL;
-	pgprot_t prot;
+	phys_addr_t page = phy_addr & PAGE_MASK;
+	unsigned int len = size + (unsigned int)(phy_addr - page);
 
-	phy_addr &= PAGE_MASK;
-	if (!pfn_valid(__phys_to_pfn(phy_addr))) {
-		map_addr = ioremap_wc(phy_addr, size);
-		CCCI_UTIL_INF_MSG(
-			"ioremap_wc: (%lx %px %d)\n",
-			(unsigned long)phy_addr, map_addr, size);
-	} else {
-		prot = pgprot_writecombine(PAGE_KERNEL);
-		map_addr = (void __iomem *)vmap_reserved_mem(
-			phy_addr, size, prot);
-		CCCI_UTIL_INF_MSG(
-			"vmap_reserved_mem: (%lx %px %d)\n",
-			(unsigned long)phy_addr, map_addr, size);
+	/* 4.19 masks the address and maps size bytes from the page start; the
+	 * X652 version maps the whole requested range and returns its start.
+	 */
+	if (!ccci_range_in_nomap_carveout(page, len)) {
+		CCCI_UTIL_ERR_MSG("refuse map %pa+%#x: not in a no-map ccci carve-out\n",
+			&phy_addr, size);
+		return NULL;
 	}
-	return map_addr;
+	map_addr = ioremap_wc(page, len);
+	CCCI_UTIL_INF_MSG("ioremap_wc: (%lx %px %d)\n",
+		(unsigned long)page, map_addr, len);
+	return map_addr ? map_addr + (phy_addr - page) : NULL;
 }
 EXPORT_SYMBOL(ccci_map_phy_addr);
 
@@ -877,8 +905,9 @@ static void lk_info_parsing_v1(unsigned int *raw_ptr)
 	s_g_lk_info_tag_version = 1;
 	s_g_tag_cnt = (unsigned int)lk_inf.lk_info_tag_num;
 
+	/* X652 (ours): map lk_info_size bytes; 4.19 maps MAX_LK_INFO_SIZE */
 	s_g_lk_inf_base = ccci_map_phy_addr(
-		(phys_addr_t)lk_inf.lk_info_base_addr, MAX_LK_INFO_SIZE);
+		(phys_addr_t)lk_inf.lk_info_base_addr, s_g_tag_inf_size);
 
 	if (s_g_lk_inf_base == NULL) {
 		CCCI_UTIL_ERR_MSG("remap lk info buf fail\n");
@@ -928,8 +957,9 @@ static int lk_info_parsing_v2(unsigned int *raw_ptr)
 	s_g_lk_info_tag_version = (unsigned int)lk_inf.lk_info_version;
 	s_g_tag_cnt = (unsigned int)lk_inf.lk_info_tag_num;
 
+	/* X652 (ours): map lk_info_size bytes; 4.19 maps MAX_LK_INFO_SIZE */
 	s_g_lk_inf_base = ccci_map_phy_addr(
-		(phys_addr_t)lk_inf.lk_info_base_addr, MAX_LK_INFO_SIZE);
+		(phys_addr_t)lk_inf.lk_info_base_addr, s_g_tag_inf_size);
 
 	if (s_g_lk_inf_base == NULL) {
 		CCCI_UTIL_ERR_MSG("remap lk info buf fail\n");
@@ -998,7 +1028,8 @@ static void parse_mpu_setting(void)
 	}
 }
 
-int __weak free_reserved_memory(phys_addr_t start_phys, phys_addr_t end_phys)
+/* X652: 4.19 has only this __weak no-op too; reserved memory is never freed */
+static int free_reserved_memory(phys_addr_t start_phys, phys_addr_t end_phys)
 {
 	pr_debug("[ccci/dummy] %s is not supported!\n", __func__);
 	return 0;
@@ -1049,50 +1080,62 @@ static void dump_retrieve_info(void)
 	}
 }
 
-static int __init early_init_dt_get_chosen(unsigned long node,
-	const char *uname, int depth, void *data)
-{
-	if (depth != 1 || (strcmp(uname, "chosen") != 0
-			&& strcmp(uname, "chosen@0") != 0))
-		return 0;
-	s_g_dt_chosen_node = node;
-	return 1;
-}
+/*
+ * X652 0 = leave LK's tag list as found. 4.9 (ccci_util_lib_fo.c:1286-1291)
+ * and 4.19 clear it after parsing; clearing makes a second insmod find no
+ * tags, so this read-only stage keeps it unless asked.
+ */
+static bool clear_lk_tags;
+module_param(clear_lk_tags, bool, 0444);
+MODULE_PARM_DESC(clear_lk_tags, "clear LK's CCCI tag list after parsing, as 4.9/4.19 do (default 0)");
 
+/*
+ * X652 6.12: of_scan_flat_dt()/of_get_flat_dt_prop() are __init and gone once
+ * the kernel has booted; a module reads the unflattened /chosen. Same
+ * properties, same order (v2, then v1) as 4.19 and 4.9 (:1248-1262).
+ */
 static int __init collect_lk_boot_arguments(void)
 {
 	/* Device tree method */
 	int ret;
+	int len = 0;
 	unsigned int *raw_ptr = NULL;
+	struct device_node *chosen;
 
-	/* This function will initialize s_g_dt_chosen_node */
-	ret = of_scan_flat_dt(early_init_dt_get_chosen, NULL);
-	if (ret == 0) {
+	chosen = of_find_node_by_path("/chosen");
+	if (!chosen) {
 		CCCI_UTIL_INF_MSG("device node no chosen node\n");
 		return -1;
 	}
 
-	raw_ptr =
-		(unsigned int *)of_get_flat_dt_prop(s_g_dt_chosen_node,
-						"ccci,modem_info_v2", NULL);
+	raw_ptr = (unsigned int *)of_get_property(chosen, "ccci,modem_info_v2", &len);
+	if (raw_ptr != NULL && len < (int)sizeof(struct _ccci_lk_info_v2)) {
+		CCCI_UTIL_ERR_MSG("ccci,modem_info_v2 too short (%d)\n", len);
+		raw_ptr = NULL;
+	}
 	if (raw_ptr != NULL) {
-		if (lk_info_parsing_v2(raw_ptr) == 1) /* No md enabled in LK */
+		if (lk_info_parsing_v2(raw_ptr) == 1) { /* No md enabled in LK */
+			of_node_put(chosen);
 			return 0;
+		}
 		goto _common_process;
 	}
 
 	CCCI_UTIL_INF_MSG("ccci,modem_info_v2 not found, try v1\n");
-	raw_ptr = (unsigned int *)of_get_flat_dt_prop(s_g_dt_chosen_node,
-				"ccci,modem_info", NULL);
+	raw_ptr = (unsigned int *)of_get_property(chosen, "ccci,modem_info", &len);
+	if (raw_ptr != NULL && len < (int)sizeof(struct _ccci_lk_info))
+		raw_ptr = NULL;
 	if (raw_ptr != NULL) {
 		lk_info_parsing_v1(raw_ptr);
 		goto _common_process;
 	}
 
 	CCCI_UTIL_INF_MSG("ccci,modem_info_v1 still not found, using v0!!!\n");
+	of_node_put(chosen);
 	return -1;
 
 _common_process:
+	of_node_put(chosen);
 	parse_option_setting_from_lk();
 	parse_mpu_setting();
 	md_mem_info_parsing();
@@ -1104,23 +1147,17 @@ _common_process:
 	s_g_lk_load_img_status |= LK_LOAD_MD_EN;
 	s_g_curr_ccci_fo_version = CCCI_FO_VER_02;
 
-	if (s_g_lk_inf_base && s_g_lk_info_tag_version < 3) {
-		/* clear memory to zero that used by tag info. */
-		memset_io(s_g_lk_inf_base, 0, s_g_tag_inf_size);
-		iounmap(s_g_lk_inf_base);
-	} else if (s_g_lk_info_tag_version >= 3) {
-		if (!pfn_valid(__phys_to_pfn(s_g_tag_phy_addr))) {
-			iounmap(s_g_lk_inf_base);
-		} else {
-			vunmap(s_g_lk_inf_base);
-			ret = free_reserved_memory(s_g_tag_phy_addr,
-				s_g_tag_phy_addr + MAX_LK_INFO_SIZE);
-			CCCI_UTIL_INF_MSG(
-				"unmap && free reserved tag result=%d\n", ret);
-		}
+	if (s_g_lk_inf_base) {
+		/* clear memory to zero that used by tag info (4.9/4.19, ver < 3) */
+		if (clear_lk_tags && s_g_lk_info_tag_version < 3)
+			memset_io(s_g_lk_inf_base, 0, s_g_tag_inf_size);
+		/* X652: only ioremap_wc() mappings exist here (no vmap, no free) */
+		iounmap((void __iomem *)((unsigned long)s_g_lk_inf_base & PAGE_MASK));
+		s_g_lk_inf_base = NULL;	/* X652: 4.19 leaves it dangling */
 	}
+	ret = 0;
 
-	return 0;
+	return ret;
 }
 
 /* functions will be called by external */
@@ -1662,7 +1699,7 @@ void ccci_md_mem_reserve(void)
 	CCCI_UTIL_INF_MSG("%s phased out.\n", __func__);
 }
 
-#ifdef CONFIG_OF_RESERVED_MEM
+#if 0	/* X652: RESERVEDMEM_OF_DECLARE works only built in; LK v2 info is used */
 #define CCCI_MD1_MEM_RESERVED_KEY "mediatek,reserve-memory-ccci_md1"
 #define CCCI_MD2_MEM_RESERVED_KEY "mediatek,reserve-memory-ccci_md2"
 #define CCCI_MD3_MEM_RESERVED_KEY "mediatek,reserve-memory-ccci_md3_ccif"
@@ -1744,4 +1781,19 @@ int __init ccci_util_fo_init(void)
 	}
 	CCCI_UTIL_INF_MSG("%s 2.\n", __func__);
 	return 0;
+}
+
+/* X652: module unload */
+void ccci_util_fo_exit(void)
+{
+	kfree(md1_check_hdr_info);
+	md1_check_hdr_info = NULL;
+	kfree(md3_check_hdr_info);
+	md3_check_hdr_info = NULL;
+	kfree(s_nc_layout);
+	s_nc_layout = NULL;
+	kfree(csmem_layout);
+	csmem_layout = NULL;
+	kfree(s_g_md_mpu_cfg_list);
+	s_g_md_mpu_cfg_list = NULL;
 }
