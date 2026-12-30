@@ -233,12 +233,22 @@ build per stage, root shell.
   `mtk_wmt_probe` maps EMI 0xbf000000/4 MiB (CONSYS_EMI_MAPPING 0x008000bf),
   `/dev/stpwmt`; func on powers CONNSYS (0x10020300, HW/FW 0x8a00). The ROM
   patch step then fails: the launcher answers `srh_rom_patch` with `resp_-3`
-  because it scans only the hard-coded `/vendor/firmware` (wmt_launcher
-  sha256 6a029631..., .rodata 0x51ff, opendir at 0x2134), not its `-p` dir.
+  because its `srh_rom_patch` handler copies only the 16 characters of
+  `/vendor/firmware` over the start of the `-p` buffer and keeps byte 16 from
+  `-p` (wmt_launcher sha256 6a029631...: .rodata 0x51ff, `__strncpy_chk2`
+  n=16 at 0x2128, byte 17 zeroed at 0x2130, opendir at 0x2134): it works only
+  with the stock `-p /vendor/firmware/` and the files in `/vendor/firmware`
+  (run 2 with `-p .../x652wifi/fw/` opened `/vendor/firmwarex`).
   The ioctl numbers and `struct wmt_rom_patch_info` (u32 + u8[4] + char[256])
   match the launcher (SET_PATCH_NUM 0x4004a00e, SET_PATCH_INFO 0x4008a00f,
   SET_ROM_PATCH_INFO 0x4008a01f), so no driver change: the test script
-  overlays the firmware dir on `/vendor/firmware`. EMI base: the stock DT has
+  bind-mounts a tmpfs copy of `/vendor/firmware` plus the firmware over it
+  (overlayfs refuses casefolded /data) and runs `wmt_launcher -p
+  /vendor/firmware/`. The run-2 BTIF "wait for tx allowed timeout" follows
+  from it: the ROM patches are written inside the chip-ID poll while the
+  CONNSYS CPU is held in reset (mt6765.c:1297; 4.9 kernel-after.txt:6990-7039),
+  PWR-ON failed (-6) before the CPU release, and the stock error path still
+  opened STP. BTIF clocks were enabled (CCF btifc/apdmac; TX DMA WR=RD=0x1a). EMI base: the stock DT has
   no `reg` for consys-reserve-memory; 4.9 placed it at 0xbe000000 or
   0xbf000000 from boot to boot (wifi-reserve-memory takes the other), so
   0xbf000000 matches a stock placement and the region is unchanged
