@@ -15,6 +15,9 @@
 
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
+#ifdef CONFIG_X652_COMPAT
+#include "../../camera_project/x652_h627/slot_selection.h"
+#endif
 
 static const int regulator_voltage[] = {
 	REGULATOR_VOLTAGE_0,
@@ -91,6 +94,87 @@ enum IMGSENSOR_RETURN imgsensor_oc_init(void)
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 
+/*
+ * X652 6.12: the regulator slot a (sensor, AVDD..DOVDD pin) pair uses, as
+ * regulator_set() below computes it.
+ */
+static int x652_regulator_offset(enum IMGSENSOR_SENSOR_IDX sensor_idx)
+{
+	return (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN)
+		? REGULATOR_TYPE_MAIN_VCAMA
+		: (sensor_idx == IMGSENSOR_SENSOR_IDX_SUB)
+		? REGULATOR_TYPE_SUB_VCAMA
+		: (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2)
+		? REGULATOR_TYPE_MAIN2_VCAMA
+#ifdef CONFIG_X652_COMPAT
+		: (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN4)
+		? REGULATOR_TYPE_MAIN3_VCAMA
+#endif
+		: REGULATOR_TYPE_SUB2_VCAMA;
+}
+
+/*
+ * X652 6.12: which of the 19 supplies a slot can switch. 4.9 took all of
+ * them; on X652 only the pins that imgsensor_custom_config
+ * (camera_project/x652_h627/board_power.h) routes to the regulator
+ * provider reach regulator_set(), and an AVDD..DOVDD pin missing from a
+ * route also lands here (the zeroed provider id is IMGSENSOR_HW_ID_REGULATOR).
+ * and only if a sensor allowed in that slot has the pin in its power
+ * sequence. The others are GPIO-switched LDOs (slot 0 AVDD/DVDD, slot 1/2
+ * DVDD), AF rails, which regulator_set() refuses (pin > DOVDD), or slot 4
+ * DVDD/DOVDD, which the gc6153 sequence never switches; the stock DT
+ * (x652-h627.dtso fragment@53) gives none of them a supply. Taking only the
+ * used ones keeps those names from resolving by regulator name to an LDO
+ * the slot does not own, and a used supply that is missing is an error.
+ */
+/* a sensor the slot may hold (slot_selection.h) switches this pin */
+static bool x652_regulator_sequenced(enum IMGSENSOR_SENSOR_IDX sensor_idx,
+	enum IMGSENSOR_HW_PIN pin)
+{
+#ifdef CONFIG_X652_COMPAT
+	struct IMGSENSOR_HW_POWER_SEQ *seq;
+	int k;
+
+	for (seq = sensor_power_sequence; seq->idx; seq++) {
+		if (!x652_camera_sensor_allowed(sensor_idx, seq->idx))
+			continue;
+		for (k = 0; k < IMGSENSOR_HW_POWER_INFO_MAX; k++)
+			if (seq->pwr_info[k].pin == pin)
+				return true;
+	}
+	return false;
+#else
+	return true;
+#endif
+}
+
+static bool x652_regulator_routed(int index)
+{
+	struct IMGSENSOR_HW_CFG *cfg;
+	int pin, k;
+
+	for (cfg = imgsensor_custom_config;
+	     cfg->sensor_idx != IMGSENSOR_SENSOR_IDX_NONE; cfg++) {
+		for (pin = IMGSENSOR_HW_PIN_AVDD; pin <= IMGSENSOR_HW_PIN_DOVDD;
+		     pin++) {
+			enum IMGSENSOR_HW_ID id = IMGSENSOR_HW_ID_REGULATOR;
+
+			if (x652_regulator_offset(cfg->sensor_idx) +
+			    pin - IMGSENSOR_HW_PIN_AVDD != index)
+				continue;
+			for (k = 0; k < IMGSENSOR_HW_POWER_INFO_MAX; k++)
+				if (cfg->pwr_info[k].pin == pin) {
+					id = cfg->pwr_info[k].id;
+					break;
+				}
+			if (id == IMGSENSOR_HW_ID_REGULATOR &&
+			    x652_regulator_sequenced(cfg->sensor_idx, pin))
+				return true;
+		}
+	}
+	return false;
+}
+
 static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 {
 	struct REGULATOR *preg = (struct REGULATOR *)pinstance;
@@ -109,18 +193,32 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 	pdevice  = &gpimgsensor_hw_platform_device->dev;
 
 	for (i = 0; i < REGULATOR_TYPE_MAX_NUM; i++, pregulator_ctrl++) {
+		atomic_set(&preg->enable_cnt[i], 0);
+		preg->pregulator[i] = NULL;
+		if (!x652_regulator_routed(i))
+			continue;
+
 		preg->pregulator[i] =
 		    devm_regulator_get_optional(pdevice,
 			pregulator_ctrl->pregulator_type);
 
 		if (IS_ERR_OR_NULL(preg->pregulator[i])) {
-			pr_err("regulator[%d]  %s fail!\n",
-				i, pregulator_ctrl->pregulator_type);
+			pr_err("regulator[%d]  %s fail! (%ld)\n",
+				i, pregulator_ctrl->pregulator_type,
+				PTR_ERR(preg->pregulator[i]));
 			preg->pregulator[i] = NULL;
 		}
-
-		atomic_set(&preg->enable_cnt[i], 0);
 	}
+	pr_info("x652: camera supplies: %s%s%s%s%s%s%s%s%s\n",
+		preg->pregulator[REGULATOR_TYPE_MAIN_VCAMIO] ? "vcamio " : "",
+		preg->pregulator[REGULATOR_TYPE_SUB_VCAMA] ? "vcama_sub " : "",
+		preg->pregulator[REGULATOR_TYPE_SUB_VCAMIO] ? "vcamio_sub " : "",
+		preg->pregulator[REGULATOR_TYPE_MAIN2_VCAMA] ? "vcama_main2 " : "",
+		preg->pregulator[REGULATOR_TYPE_MAIN2_VCAMIO] ? "vcamio_main2 " : "",
+		preg->pregulator[REGULATOR_TYPE_SUB2_VCAMA] ? "vcama_sub2 " : "",
+		preg->pregulator[REGULATOR_TYPE_SUB2_VCAMD] ? "vcamd_sub2 " : "",
+		preg->pregulator[REGULATOR_TYPE_SUB2_VCAMIO] ? "vcamio_sub2 " : "",
+		preg->pregulator[REGULATOR_TYPE_MAIN3_VCAMA] ? "vcama_main3" : "");
 
 	imgsensor_oc_init();
 	return IMGSENSOR_RETURN_SUCCESS;
@@ -159,17 +257,7 @@ static enum IMGSENSOR_RETURN regulator_set(
 		pin_state >= IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH)
 		return IMGSENSOR_RETURN_ERROR;
 
-	reg_type_offset = (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN)
-		? REGULATOR_TYPE_MAIN_VCAMA
-		: (sensor_idx == IMGSENSOR_SENSOR_IDX_SUB)
-		? REGULATOR_TYPE_SUB_VCAMA
-		: (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2)
-		? REGULATOR_TYPE_MAIN2_VCAMA
-#ifdef CONFIG_X652_COMPAT
-		: (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN4)
-		? REGULATOR_TYPE_MAIN3_VCAMA
-#endif
-		: REGULATOR_TYPE_SUB2_VCAMA;
+	reg_type_offset = x652_regulator_offset(sensor_idx);
 
 	pregulator =
 		preg->pregulator[reg_type_offset + pin - IMGSENSOR_HW_PIN_AVDD];
