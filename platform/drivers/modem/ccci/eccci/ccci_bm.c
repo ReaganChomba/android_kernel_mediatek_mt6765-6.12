@@ -618,5 +618,23 @@ int ccci_subsys_bm_init(void)
 	ccci_bm_stat_timer.function = ccci_bm_stat_timer_func;
 	mod_timer(&ccci_bm_stat_timer, jiffies + 10 * HZ);
 #endif
+	if (!pool_reload_work_queue) {
+		skb_queue_purge(&skb_pool_4K.skb_list);
+		skb_queue_purge(&skb_pool_16.skb_list);
+		return -ENOMEM;
+	}
 	return 0;
+}
+
+/* X652: module unload; the pools are only used by a registered modem */
+void ccci_subsys_bm_exit(void)
+{
+	if (pool_reload_work_queue) {
+		cancel_work_sync(&skb_pool_4K.reload_work);
+		cancel_work_sync(&skb_pool_16.reload_work);
+		destroy_workqueue(pool_reload_work_queue);
+		pool_reload_work_queue = NULL;
+	}
+	skb_queue_purge(&skb_pool_4K.skb_list);
+	skb_queue_purge(&skb_pool_16.skb_list);
 }

@@ -38,7 +38,9 @@
 #include "ccci_hif.h"
 #include "ccci_port.h"
 #include "port_proxy.h"
+#ifdef X652_CCCI_UDC
 #include "port_udc.h"
+#endif
 #define TAG PORT
 #define CCCI_DEV_NAME "ccci"
 
@@ -693,7 +695,7 @@ int port_dev_mmap(struct file *fp, struct vm_area_struct *vma)
 	pfn = wifi_smem->base_ap_view_phy;
 	pfn >>= PAGE_SHIFT;
 	/* ensure that memory does not get swapped to disk */
-	vma->vm_flags |= VM_IO;
+	vm_flags_set(vma, VM_IO); /* X652: vm_flags is read-only on 6.12 */
 	/* ensure non-cacheable */
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 	ret = remap_pfn_range(vma, vma->vm_start, pfn,
@@ -1004,9 +1006,11 @@ int port_recv_skb(struct port_t *port, struct sk_buff *skb)
 					ccci_h->seq_num);
 			}
 		}
+#ifdef X652_CCCI_UDC
 		/* set udc status */
 		if (ccci_h->channel == CCCI_UDC_RX)
 			set_udc_status(skb);
+#endif
 		port->rx_pkg_cnt++;
 		spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
 		__pm_wakeup_event(port->rx_wakelock, jiffies_to_msecs(HZ/2));
@@ -1900,10 +1904,11 @@ static int ccci_lp_mem_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
-const struct file_operations ccci_dbm_ops = {
-	.open = ccci_lp_mem_open,
-	.read = ccci_lp_mem_read,
-	.release = ccci_lp_mem_close,
+/* X652: 6.12 proc entries take proc_ops */
+static const struct proc_ops ccci_dbm_ops = {
+	.proc_open = ccci_lp_mem_open,
+	.proc_read = ccci_lp_mem_read,
+	.proc_release = ccci_lp_mem_close,
 };
 
 static void ccci_proc_init(void)

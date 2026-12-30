@@ -93,7 +93,8 @@ static struct platform_driver ccci_rtc_driver = {
 	.probe = ccci_rtc_probe,
 };
 
-static int __init ccci_rtc_init(void)
+/* X652: one module; called from x652/x652_ccci_main.c, not module_init */
+int x652_ccci_rtc_register(void)
 {
 	int ret;
 
@@ -105,7 +106,10 @@ static int __init ccci_rtc_init(void)
 	return 0;
 }
 
-module_init(ccci_rtc_init);
+void x652_ccci_rtc_unregister(void)
+{
+	platform_driver_unregister(&ccci_rtc_driver);
+}
 
 MODULE_AUTHOR("ccci");
 MODULE_DESCRIPTION("ccci rtc driver");

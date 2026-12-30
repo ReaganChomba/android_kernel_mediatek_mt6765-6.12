@@ -32,7 +32,10 @@
 //#include <mt-plat/upmu_common.h>
 //#include <mtk_spm_sleep.h>
 //#include <linux/pm_qos.h>
+#ifdef X652_CCCI_MTK_PM_QOS
 #include <linux/soc/mediatek/mtk-pm-qos.h>
+#endif
+#include "x652_ccci.h"
 
 #include "ccci_core.h"
 #include "ccci_platform.h"
@@ -80,7 +83,7 @@ static int md_cd_let_md_go(struct ccci_modem *md);
 static void md_cd_lock_cldma_clock_src(int locked);
 static void md_cd_lock_modem_clock_src(int locked);
 
-int ccci_modem_remove(struct platform_device *dev);
+void ccci_modem_remove(struct platform_device *dev);
 void ccci_modem_shutdown(struct platform_device *dev);
 int ccci_modem_suspend(struct platform_device *dev, pm_message_t state);
 int ccci_modem_resume(struct platform_device *dev);
@@ -162,7 +165,7 @@ int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 		 irq_of_parse_and_map(dev_ptr->dev.of_node, 3);
 
 		hw_info->md_pcore_pccif_base =
-		 ioremap_nocache(MD_PCORE_PCCIF_BASE, 0x20);
+		 ioremap(MD_PCORE_PCCIF_BASE, 0x20);
 		CCCI_BOOTUP_LOG(dev_cfg->index, TAG,
 		 "pccif:%x\n", MD_PCORE_PCCIF_BASE);
 
@@ -226,7 +229,7 @@ int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 			hw_info->ap_topclkgen_base = of_iomap(node, 0);
 		else
 			hw_info->ap_topclkgen_base =
-				ioremap_nocache(0x10000000, 4);
+				ioremap(0x10000000, 4);
 		if (!hw_info->ap_topclkgen_base) {
 			CCCI_ERROR_LOG(-1, TAG,
 			"%s:ioremap topclkgen base address fail\n",
@@ -279,13 +282,13 @@ static int md_cd_io_remap_md_side_register(struct ccci_modem *md)
 	struct md_sys1_info *md_info = (struct md_sys1_info *)md->private_data;
 
 	md_info->md_boot_slave_En =
-	 ioremap_nocache(md->hw_info->md_boot_slave_En, 0x4);
+	 ioremap(md->hw_info->md_boot_slave_En, 0x4);
 	md_info->md_rgu_base =
-	 ioremap_nocache(md->hw_info->md_rgu_base, 0x300);
+	 ioremap(md->hw_info->md_rgu_base, 0x300);
 	md_info->l1_rgu_base =
-	 ioremap_nocache(md->hw_info->l1_rgu_base, 0x40);
+	 ioremap(md->hw_info->l1_rgu_base, 0x40);
 	md_info->md_global_con0 =
-	 ioremap_nocache(MD_GLOBAL_CON0, 0x4);
+	 ioremap(MD_GLOBAL_CON0, 0x4);
 
 
 	md_reg = kzalloc(sizeof(struct md_pll_reg), GFP_KERNEL);
@@ -296,23 +299,23 @@ static int md_cd_io_remap_md_side_register(struct ccci_modem *md)
 	}
 	/*needed by bootup flow start*/
 	md_reg->md_top_Pll =
-		ioremap_nocache(MDTOP_PLLMIXED_BASE, MDTOP_PLLMIXED_LENGTH);
+		ioremap(MDTOP_PLLMIXED_BASE, MDTOP_PLLMIXED_LENGTH);
 	md_reg->md_top_clkSW =
-		ioremap_nocache(MDTOP_CLKSW_BASE, MDTOP_CLKSW_LENGTH);
+		ioremap(MDTOP_CLKSW_BASE, MDTOP_CLKSW_LENGTH);
 	/*needed by bootup flow end*/
 
-	md_reg->md_boot_stats0 = ioremap_nocache(MD1_CFG_BOOT_STATS0, 4);
-	md_reg->md_boot_stats1 = ioremap_nocache(MD1_CFG_BOOT_STATS1, 4);
+	md_reg->md_boot_stats0 = ioremap(MD1_CFG_BOOT_STATS0, 4);
+	md_reg->md_boot_stats1 = ioremap(MD1_CFG_BOOT_STATS1, 4);
 	/*just for dump end*/
 
 	md_info->md_pll_base = md_reg;
 
 	md_sram_pd_psmcusys_base =
-		ioremap_nocache(MD_SRAM_PD_PSMCUSYS_SRAM_BASE,
+		ioremap(MD_SRAM_PD_PSMCUSYS_SRAM_BASE,
 			MD_SRAM_PD_PSMCUSYS_SRAM_LEN);
 
 #ifdef MD_PEER_WAKEUP
-	md_info->md_peer_wakeup = ioremap_nocache(MD_PEER_WAKEUP, 0x4);
+	md_info->md_peer_wakeup = ioremap(MD_PEER_WAKEUP, 0x4);
 #endif
 	return 0;
 }
@@ -452,7 +455,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 	/* 1. pre-action */
 	if (per_md_data->md_dbg_dump_flag &
 		 (MD_DBG_DUMP_ALL & ~(1 << MD_DBG_DUMP_SMEM))) {
-		dump_reg0 = ioremap_nocache(MD1_OPEN_DEBUG_APB_CLK, 0x1000);
+		dump_reg0 = ioremap(MD1_OPEN_DEBUG_APB_CLK, 0x1000);
 		ccci_write32(dump_reg0, 0x430, 0x1);
 		udelay(1000);
 		CCCI_MEM_LOG_TAG(md->index, TAG,
@@ -470,7 +473,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			"common: 0x%X\n", (MD_PC_MONITOR_BASE + 0x800));
 		/* Stop all PCMon */
 		dump_reg0 =
-		 ioremap_nocache(MD_PC_MONITOR_BASE, MD_PC_MONITOR_LEN);
+		 ioremap(MD_PC_MONITOR_BASE, MD_PC_MONITOR_LEN);
 		ccci_write32(dump_reg0, 0x800, 0x22); /* stop MD PCMon */
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, (dump_reg0 + 0x800), 0x100);
@@ -501,7 +504,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			"CLKSW: [0]0x%X, [1]0x%X, [2]0x%X\n",
 			MD_CLKSW_BASE, (MD_CLKSW_BASE + 0x100),
 			(MD_CLKSW_BASE + 0xF00));
-		dump_reg0 = ioremap_nocache(MD_CLKSW_BASE, MD_CLKSW_LEN);
+		dump_reg0 = ioremap(MD_CLKSW_BASE, MD_CLKSW_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0xD4);
 		ccci_util_mem_dump(md->index,
@@ -523,7 +526,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			(MD_PLL_MIXED_BASE + 0xD00),
 			(MD_PLL_MIXED_BASE + 0xF00));
 		dump_reg0 =
-		 ioremap_nocache(MD_PLL_MIXED_BASE, MD_PLL_MIXED_LEN);
+		 ioremap(MD_PLL_MIXED_BASE, MD_PLL_MIXED_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0x68);
 		ccci_util_mem_dump(md->index,
@@ -548,7 +551,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 		/* MD CLKCTL */
 		CCCI_MEM_LOG_TAG(md->index, TAG, "CLKCTL: [0]0x%X, [1]0x%X\n",
 			MD_CLKCTL_BASE, (MD_CLKCTL_BASE + 0x100));
-		dump_reg0 = ioremap_nocache(MD_CLKCTL_BASE, MD_CLKCTL_LEN);
+		dump_reg0 = ioremap(MD_CLKCTL_BASE, MD_CLKCTL_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0x1C);
 		ccci_util_mem_dump(md->index,
@@ -567,7 +570,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			(MD_GLOBALCON_BASE + 0xD00),
 			(MD_GLOBALCON_BASE + 0xF00));
 		dump_reg0 =
-		 ioremap_nocache(MD_GLOBALCON_BASE, MD_GLOBALCON_LEN);
+		 ioremap(MD_GLOBALCON_BASE, MD_GLOBALCON_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0xA0);
 		ccci_util_mem_dump(md->index,
@@ -596,7 +599,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			"Dump MD Bus status: [0]0x%X, [1]0x%X, [2]0x%X, [3]0x%X\n",
 			MD_BUS_REG_BASE0, MD_BUS_REG_BASE1,
 			MD_BUS_REG_BASE2, MD_BUS_REG_BASE3);
-		dump_reg0 = ioremap_nocache(MD_BUS_REG_BASE0, MD_BUS_REG_LEN0);
+		dump_reg0 = ioremap(MD_BUS_REG_BASE0, MD_BUS_REG_LEN0);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_BUS_REG_LEN0);
 		iounmap(dump_reg0);
@@ -606,15 +609,15 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			MD_BUS_REG_BASE1, MD_BUS_REG_BASE2,
 			MD_BUS_REG_BASE3);
 #endif
-		dump_reg0 = ioremap_nocache(MD_BUS_REG_BASE1, MD_BUS_REG_LEN1);
+		dump_reg0 = ioremap(MD_BUS_REG_BASE1, MD_BUS_REG_LEN1);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_BUS_REG_LEN1);
 		iounmap(dump_reg0);
-		dump_reg0 = ioremap_nocache(MD_BUS_REG_BASE2, MD_BUS_REG_LEN2);
+		dump_reg0 = ioremap(MD_BUS_REG_BASE2, MD_BUS_REG_LEN2);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_BUS_REG_LEN2);
 		iounmap(dump_reg0);
-		dump_reg0 = ioremap_nocache(MD_BUS_REG_BASE3, MD_BUS_REG_LEN3);
+		dump_reg0 = ioremap(MD_BUS_REG_BASE3, MD_BUS_REG_LEN3);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_BUS_REG_LEN3);
 		iounmap(dump_reg0);
@@ -633,7 +636,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			MD_MCU_MO_BUSREC_BASE, MD_INFRA_BUSREC_BASE);
 #endif
 		dump_reg0 =
-		 ioremap_nocache(MD_MCU_MO_BUSREC_BASE, MD_MCU_MO_BUSREC_LEN);
+		 ioremap(MD_MCU_MO_BUSREC_BASE, MD_MCU_MO_BUSREC_LEN);
 		ccci_write32(dump_reg0, 0x10, 0x0); /* stop */
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, (dump_reg0 + 0x0), 0x104);
@@ -650,7 +653,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 		ccci_write32(dump_reg0, 0x10, 0x1); /* re-start */
 		iounmap(dump_reg0);
 		dump_reg0 =
-		 ioremap_nocache(MD_INFRA_BUSREC_BASE, MD_INFRA_BUSREC_LEN);
+		 ioremap(MD_INFRA_BUSREC_BASE, MD_INFRA_BUSREC_LEN);
 		ccci_write32(dump_reg0, 0x10, 0x0); /* stop */
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, (dump_reg0 + 0x0), 0x104);
@@ -668,7 +671,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 		iounmap(dump_reg0);
 #if defined(CONFIG_ARCH_MT6765)
 		dump_reg0 =
-		 ioremap_nocache(MD_BUSREC_LAY_BASE, MD_BUSREC_LAY_LEN);
+		 ioremap(MD_BUSREC_LAY_BASE, MD_BUSREC_LAY_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0x8);
 		iounmap(dump_reg0);
@@ -682,17 +685,17 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			MD_ECT_REG_BASE0, MD_ECT_REG_BASE1,
 			(MD_ECT_REG_BASE2 + 0x14), (MD_ECT_REG_BASE2 + 0x0C));
 		dump_reg0 =
-		 ioremap_nocache(MD_ECT_REG_BASE0, MD_ECT_REG_LEN0);
+		 ioremap(MD_ECT_REG_BASE0, MD_ECT_REG_LEN0);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_ECT_REG_LEN0);
 		iounmap(dump_reg0);
 		dump_reg0 =
-		 ioremap_nocache(MD_ECT_REG_BASE1, MD_ECT_REG_LEN1);
+		 ioremap(MD_ECT_REG_BASE1, MD_ECT_REG_LEN1);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_ECT_REG_LEN1);
 		iounmap(dump_reg0);
 		dump_reg0 =
-		 ioremap_nocache(MD_ECT_REG_BASE2, MD_ECT_REG_LEN2);
+		 ioremap(MD_ECT_REG_BASE2, MD_ECT_REG_LEN2);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, (dump_reg0 + 0x14), 0x4);
 		ccci_util_mem_dump(md->index,
@@ -746,7 +749,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 		CCCI_MEM_LOG_TAG(md->index, TAG,
 			"Dump MD TOPSM status: 0x%X\n", MD_TOPSM_REG_BASE);
 		dump_reg0 =
-		 ioremap_nocache(MD_TOPSM_REG_BASE, MD_TOPSM_REG_LEN);
+		 ioremap(MD_TOPSM_REG_BASE, MD_TOPSM_REG_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_TOPSM_REG_LEN);
 		iounmap(dump_reg0);
@@ -758,7 +761,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			"Dump MD RGU: [0]0x%X, [1]0x%X\n",
 			MD_RGU_REG_BASE, (MD_RGU_REG_BASE + 0x200));
 		dump_reg0 =
-		 ioremap_nocache(MD_RGU_REG_BASE, MD_RGU_REG_LEN);
+		 ioremap(MD_RGU_REG_BASE, MD_RGU_REG_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0xCC);
 		ccci_util_mem_dump(md->index,
@@ -772,7 +775,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 			"Dump MD OST status: [0]0x%X, [1]0x%X\n",
 			MD_OST_STATUS_BASE, (MD_OST_STATUS_BASE + 0x200));
 		dump_reg0 =
-		 ioremap_nocache(MD_OST_STATUS_BASE, 0x300);
+		 ioremap(MD_OST_STATUS_BASE, 0x300);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0xF0);
 		ccci_util_mem_dump(md->index,
@@ -782,7 +785,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 		CCCI_MEM_LOG_TAG(md->index, TAG,
 			"Dump MD CSC: 0x%X\n", MD_CSC_REG_BASE);
 		dump_reg0 =
-		 ioremap_nocache(MD_CSC_REG_BASE, MD_CSC_REG_LEN);
+		 ioremap(MD_CSC_REG_BASE, MD_CSC_REG_LEN);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, MD_CSC_REG_LEN);
 		iounmap(dump_reg0);
@@ -790,7 +793,7 @@ static void md_cd_dump_debug_register(struct ccci_modem *md)
 		CCCI_MEM_LOG_TAG(md->index, TAG,
 			"Dump MD ELM: 0x%X\n", MD_ELM_REG_BASE);
 		dump_reg0 =
-		 ioremap_nocache(MD_ELM_REG_BASE, 0x480);
+		 ioremap(MD_ELM_REG_BASE, 0x480);
 		ccci_util_mem_dump(md->index,
 			CCCI_DUMP_MEM_DUMP, dump_reg0, 0x480);
 		iounmap(dump_reg0);
@@ -999,6 +1002,21 @@ static void md1_pll_init(struct ccci_modem *md)
 
 
 
+#ifndef X652_CCCI_MTK_PM_QOS
+/*
+ * X652: 4.9 (md_sys1_platform.c:1132-1159) holds VCORE_OPP_0 with
+ * pm_qos_add_request(PM_QOS_VCORE_OPP); 4.19 the same through mtk_pm_qos.
+ * Neither class exists on 6.12 (the MT6765 vcore DVFS is dvfsrc there), so
+ * this is not ported yet. Reached only from a modem boot, which
+ * x652_ccci_power_on_allowed() refuses.
+ */
+int md_cd_vcore_config(unsigned int md_id, unsigned int hold_req)
+{
+	CCCI_ERROR_LOG(md_id, TAG, "%s(%u): X652 vcore hold not ported\n",
+		__func__, hold_req);
+	return -ENODEV;
+}
+#else
 int md_cd_vcore_config(unsigned int md_id, unsigned int hold_req)
 {
 	int ret = 0;
@@ -1027,6 +1045,7 @@ int md_cd_vcore_config(unsigned int md_id, unsigned int hold_req)
 
 	return ret;
 }
+#endif
 
 static int md_cd_soft_power_off(struct ccci_modem *md, unsigned int mode)
 {
@@ -1046,6 +1065,9 @@ static int md_cd_power_on(struct ccci_modem *md)
 	unsigned int reg_value;
 	struct md_sys1_info *md_info = (struct md_sys1_info *)md->private_data;
 	struct md_hw_info *hw_info = md->hw_info;
+
+	if (!x652_ccci_power_on_allowed(md->index, __func__))
+		return -EPERM;
 
 	/* step 1: modem clock setting */
 	reg_value = ccci_read32(hw_info->ap_topclkgen_base, 0);
@@ -1199,9 +1221,9 @@ int ccci_modem_plt_suspend(struct ccci_modem *md)
 	return 0;
 }
 
-int ccci_modem_remove(struct platform_device *dev)
+/* X652: 6.12 platform_driver.remove returns void */
+void ccci_modem_remove(struct platform_device *dev)
 {
-	return 0;
 }
 
 void ccci_modem_shutdown(struct platform_device *dev)

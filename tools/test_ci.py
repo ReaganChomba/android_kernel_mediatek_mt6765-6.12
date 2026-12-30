@@ -374,12 +374,41 @@ class ModuleClosureTest(unittest.TestCase):
         board = json.loads((ci.SOURCE / "board/x652/providers.json").read_text())
         self.assertNotIn("ccci_util_lib", json.dumps(board))
         build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
-        for src in re.findall(r'"(ccci_util/[\w.]+\.c)"', build):
+        for src in re.findall(r'"((?:ccci_util|eccci|ccmni|x652)/[\w./]+\.c)"', build):
             self.assertTrue((ci.SOURCE / "platform/drivers/modem/ccci" / src).is_file(), src)
             code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (ci.SOURCE / "platform/drivers/modem/ccci" / src).read_text(),
                           flags=re.S)
             self.assertFalse("MODULE_DEVICE_TABLE" in code, src)
             self.assertFalse("of_scan_flat_dt" in code, src)
+
+    def test_eccci_skeleton_cannot_start_the_modem(self):
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        outs = {p["out"]: p for p in manifest["providers"]}
+        for name in ["ccci_util_lib.ko", "ccmni.ko", "ccci_md_all.ko"]:
+            self.assertIs(outs[name]["autoload"], False, name)
+        build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
+        self.assertNotIn("X652_CCCI_PROBE_HW", build)
+        self.assertNotIn("X652_CCCI_RPC_TRNG", build)
+        self.assertNotIn("X652_CCCI_UDC", build)
+        root = ci.SOURCE / "platform/drivers/modem/ccci"
+        main = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "x652/x652_ccci_main.c").read_text(), flags=re.S)
+        gate = main[main.index("bool x652_ccci_power_on_allowed"):]
+        gate = gate[:gate.index("\n}\n")]
+        self.assertIn("return false;", gate)
+        self.assertNotIn("return true", gate)
+        # platform drivers are registered only under X652_CCCI_PROBE_HW
+        init = main[main.index("static int __init x652_ccci_init"):]
+        self.assertLess(init.index("#ifdef X652_CCCI_PROBE_HW"), init.index("x652_ccci_modem_register"))
+        for src, fn in [("eccci/modem_sys1.c", "static int md_cd_start("),
+                        ("eccci/mt6765/md_sys1_platform.c", "static int md_cd_power_on(")]:
+            code = (root / src).read_text()
+            body = code[code.index(fn + "struct ccci_modem *md)\n{"):]
+            body = body[:body.index("\n}\n")]
+            self.assertIn("x652_ccci_power_on_allowed(", body, src)
+        for src in re.findall(r'"((?:eccci|ccmni|x652)/[\w./]+\.c)"', build):
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / src).read_text(), flags=re.S)
+            for line in code.splitlines():
+                self.assertFalse(re.search(r"\bmodule_init\s*\(", line) and src != "x652/x652_ccci_main.c", src)
 
     def test_load_after_orders_without_adding_a_dependency(self):
         import module_closure as mc

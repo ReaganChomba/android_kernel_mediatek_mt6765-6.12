@@ -208,9 +208,14 @@ static struct port_t md1_ccci_ports[] = {
 	{CCCI_DISP_TX, CCCI_DISP_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
 		&char_port_ops, 29, "ttyC6",},
+#ifdef X652_CCCI_UDC
+	/* X652: 4.19 addition; 4.9 port_cfg.c has no UDC port and the
+	 * udc compression library is not ported.
+	 */
 	{CCCI_UDC_TX, CCCI_UDC_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, 0,
 		&ccci_udc_port_ops, 30, "ccci_udc",},
+#endif
 #if (MD_GENERATION >= 6297)
 	{CCCI_WIFI_TX, CCCI_WIFI_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,

@@ -468,6 +468,7 @@ int get_nc_smem_region_info(unsigned int id, unsigned int *ap_off,
 	}
 	return 0;
 }
+EXPORT_SYMBOL(get_nc_smem_region_info); /* X652: used by ccci_md_all.ko */
 
 static void cshare_memory_info_parsing(void)
 {

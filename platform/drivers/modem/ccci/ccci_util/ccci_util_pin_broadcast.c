@@ -71,6 +71,7 @@ void inject_pin_status_event(int pin_value, const char pin_name[])
 	wake_up_interruptible(&pin_event_wait);
 	spin_unlock_irqrestore(&pin_event_update_lock,flags);
 }
+EXPORT_SYMBOL(inject_pin_status_event); /* X652: used by ccci_md_all.ko */
 
 static int ccci_util_pin_bc_open(struct inode *inode, struct file *filp)
 {

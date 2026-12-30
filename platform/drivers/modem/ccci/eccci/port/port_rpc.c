@@ -23,8 +23,10 @@
 #include <linux/of_irq.h>
 #include <linux/of_gpio.h>
 #include <linux/of_address.h>
+#ifdef X652_CCCI_RPC_TRNG
 #include <linux/arm-smccc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
+#endif
 #include "ccci_config.h"
 #include "ccci_common_config.h"
 
@@ -1149,6 +1151,11 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 		CCCI_NORMAL_LOG(md_id, RPC,
 			"enter QUERY CARD_TYPE operation in ccci_rpc_work\n");
 		break;
+#ifdef X652_CCCI_RPC_TRNG
+	/* X652: 4.19 addition: an ATF SMC (MTK_SIP_KERNEL_GET_RND). 4.9
+	 * port_rpc.c has no IPC_RPC_TRNG case (the op falls to default), and the
+	 * X652 ATF call is not checked; not built.
+	 */
 	case IPC_RPC_TRNG:
 		{
 			struct arm_smccc_res res = {0};
@@ -1176,6 +1183,7 @@ static void ccci_rpc_work_helper(struct port_t *port, struct rpc_pkt *pkt,
 			pkt[pkt_num++].buf = (void *)&tmp_data[1];
 			break;
 		}
+#endif
 	case IPC_RPC_IT_OP:
 		{
 			int i;

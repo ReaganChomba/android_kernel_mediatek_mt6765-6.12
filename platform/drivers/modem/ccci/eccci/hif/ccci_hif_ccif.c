@@ -1925,8 +1925,8 @@ void scp_set_clk_off(void)
 	void __iomem *ap_ccif2_base;
 	void __iomem *md_ccif2_base;
 
-	ap_ccif2_base = ioremap_nocache(0x1023c000, 0x20);
-	md_ccif2_base = ioremap_nocache(0x1023d000, 0x20);
+	ap_ccif2_base = ioremap(0x1023c000, 0x20);
+	md_ccif2_base = ioremap(0x1023d000, 0x20);
 	if (ap_ccif2_base != NULL && md_ccif2_base != NULL) {
 		ccci_write32(ap_ccif2_base, APCCIF_ACK, 0xFFFF);
 		ccci_write32(md_ccif2_base, APCCIF_ACK, 0xFFFF);
@@ -1996,7 +1996,7 @@ static void set_md_ccif5_dummy(void)
 		pericfg_addr = 0x1000330c;
 #endif
 
-	pericfg_dummy = ioremap_nocache(pericfg_addr, 0x10);
+	pericfg_dummy = ioremap(pericfg_addr, 0x10);
 	if (pericfg_dummy == NULL) {
 		CCCI_NORMAL_LOG(MD_SYS1, TAG,
 			"%s failed ioremap 0x10 bytes from 0x%x\n", __func__, pericfg_addr);
@@ -2191,7 +2191,7 @@ static int ccif_hif_hw_init(struct device *dev, struct md_ccif_ctrl *md_ctrl)
 	md_ctrl->ap_ccif_irq1_id = irq_of_parse_and_map(node, 1);
 
 	md_ctrl->md_pcore_pccif_base =
-		ioremap_nocache(MD_PCORE_PCCIF_BASE, 0x20);
+		ioremap(MD_PCORE_PCCIF_BASE, 0x20);
 	CCCI_BOOTUP_LOG(-1, TAG, "pccif:%x\n", MD_PCORE_PCCIF_BASE);
 
 	/* Device tree using none flag to register irq,
@@ -2408,7 +2408,8 @@ static struct platform_driver ccci_hif_ccif_driver = {
 	.probe = ccci_hif_ccif_probe,
 };
 
-static int __init ccci_hif_ccif_init(void)
+/* X652: one module; called from x652/x652_ccci_main.c, not module_init */
+int x652_ccci_ccif_register(void)
 {
 	int ret;
 
@@ -2421,12 +2422,10 @@ static int __init ccci_hif_ccif_init(void)
 	return 0;
 }
 
-static void __exit ccci_hif_ccif_exit(void)
+void x652_ccci_ccif_unregister(void)
 {
+	platform_driver_unregister(&ccci_hif_ccif_driver);
 }
-
-module_init(ccci_hif_ccif_init);
-module_exit(ccci_hif_ccif_exit);
 
 MODULE_AUTHOR("ccci");
 MODULE_DESCRIPTION("ccci hif ccif driver");

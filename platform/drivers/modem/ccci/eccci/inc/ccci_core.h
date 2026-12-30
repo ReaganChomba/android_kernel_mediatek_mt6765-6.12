@@ -614,5 +614,6 @@ extern void fsm_scp_init0(void);
 #endif
 #ifdef CCCI_KMODULE_ENABLE
 int ccci_init(void);
+void ccci_exit(void);
 #endif
 #endif	/* __CCCI_CORE_H__ */

@@ -73,6 +73,7 @@ struct ccci_skb_queue {
 };
 
 int ccci_subsys_bm_init(void);
+void ccci_subsys_bm_exit(void);
 
 struct sk_buff *ccci_alloc_skb(int size, unsigned char from_pool,
 	unsigned char blocking);

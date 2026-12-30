@@ -3295,7 +3295,8 @@ static struct platform_driver ccci_cldma_driver = {
 	.probe = ccci_hif_cldma_probe,
 };
 
-static int __init ccci_cldma_init(void)
+/* X652: one module; called from x652/x652_ccci_main.c, not module_init */
+int x652_ccci_cldma_register(void)
 {
 	int ret;
 
@@ -3308,14 +3309,10 @@ static int __init ccci_cldma_init(void)
 	return 0;
 }
 
-static void __exit ccci_cldma_exit(void)
+void x652_ccci_cldma_unregister(void)
 {
-	CCCI_NORMAL_LOG(-1, TAG,
-		"[%S] CLDMA driver is exit.", __func__);
+	platform_driver_unregister(&ccci_cldma_driver);
 }
-
-module_init(ccci_cldma_init);
-module_exit(ccci_cldma_exit);
 
 MODULE_AUTHOR("ccci");
 MODULE_DESCRIPTION("ccci hif ccif driver");

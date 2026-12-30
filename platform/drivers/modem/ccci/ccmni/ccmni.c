@@ -40,7 +40,7 @@
 #include <linux/stacktrace.h>
 #include "ccmni.h"
 #include "ccci_debug.h"
-#include "rps_perf.h"
+/* X652: rps_perf.h (MTK rps module) is not ported; see set_ccmni_rps */
 
 #if defined(CCMNI_MET_DEBUG)
 #include <mt-plat/met_drv.h>
@@ -63,6 +63,10 @@ static unsigned long timeout_flush_num, clear_flush_num;
 
 static u64 g_cur_dl_speed;
 
+#ifdef X652_CCMNI_RPS
+/* X652: 4.19 addition (no 4.9 equivalent), needs the MTK rps module's
+ * set_rps_map(); no caller in ccci. Not built.
+ */
 void set_ccmni_rps(unsigned long value)
 {
 	int i = 0;
@@ -75,6 +79,7 @@ void set_ccmni_rps(unsigned long value)
 		set_rps_map(ctlb->ccmni_inst[i]->dev->_rx, value);
 }
 EXPORT_SYMBOL(set_ccmni_rps);
+#endif
 
 void ccmni_set_cur_speed(u64 cur_dl_speed)
 {
@@ -203,7 +208,7 @@ static inline int arp_reply(int md_id, struct net_device *dev,
 	new_skb->protocol = htons(ETH_P_ARP);
 
 	if (!in_interrupt())
-		netif_rx_ni(new_skb);
+		netif_rx(new_skb);
 	else
 		netif_rx(new_skb);
 
@@ -246,17 +251,17 @@ static int is_skb_gro(struct sk_buff *skb)
 
 static void ccmni_gro_flush(struct ccmni_instance *ccmni)
 {
-	struct timespec curr_time, diff;
+	struct timespec64 curr_time, diff;
 
 	if (!gro_flush_timer)
 		return;
 
-	getnstimeofday(&curr_time);
-	diff = timespec_sub(curr_time, ccmni->flush_time);
+	ktime_get_real_ts64(&curr_time);
+	diff = timespec64_sub(curr_time, ccmni->flush_time);
 	if ((diff.tv_sec > 0) || (diff.tv_nsec > gro_flush_timer)) {
 		napi_gro_flush(ccmni->napi, false);
 		timeout_flush_num++;
-		getnstimeofday(&ccmni->flush_time);
+		ktime_get_real_ts64(&ccmni->flush_time);
 	}
 }
 #endif
@@ -357,7 +362,7 @@ static inline int ccmni_forward_rx(struct ccmni_instance *ccmni,
 			skb_set_mac_header(skb, -ETH_HLEN);
 
 			if (!in_interrupt())
-				netif_rx_ni(skb);
+				netif_rx(skb);
 			else
 				netif_rx(skb);
 			return NETDEV_TX_OK;
@@ -369,8 +374,9 @@ static inline int ccmni_forward_rx(struct ccmni_instance *ccmni,
 
 
 /********************netdev register function********************/
+/* X652: 6.12 ndo_select_queue has no fallback argument */
 static u16 ccmni_select_queue(struct net_device *dev, struct sk_buff *skb,
-		struct net_device *sb_dev, select_queue_fallback_t fallback)
+		struct net_device *sb_dev)
 {
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(dev);
@@ -419,7 +425,7 @@ static int ccmni_open(struct net_device *dev)
 	}
 
 	if (gro_flush_timer)
-		getnstimeofday(&ccmni->flush_time);
+		ktime_get_real_ts64(&ccmni->flush_time);
 
 	netif_carrier_on(dev);
 
@@ -676,7 +682,7 @@ static int ccmni_change_mtu(struct net_device *dev, int new_mtu)
 	return 0;
 }
 
-static void ccmni_tx_timeout(struct net_device *dev)
+static void ccmni_tx_timeout(struct net_device *dev, unsigned int txqueue)
 {
 	struct ccmni_instance *ccmni =
 		(struct ccmni_instance *)netdev_priv(dev);
@@ -984,10 +990,19 @@ static const struct net_device_ops ccmni_netdev_ops = {
 	.ndo_stop		= ccmni_close,
 	.ndo_start_xmit	= ccmni_start_xmit,
 	.ndo_tx_timeout	= ccmni_tx_timeout,
-	.ndo_do_ioctl   = ccmni_ioctl,
+	/* X652: 6.12 sends SIOCDEVPRIVATE+n only to ndo_siocdevprivate; the
+	 * ifreq is already in kernel memory there, as ndo_do_ioctl had it.
+	 */
+	.ndo_siocdevprivate = ccmni_siocdevprivate,
 	.ndo_change_mtu = ccmni_change_mtu,
 	.ndo_select_queue = ccmni_select_queue,
 };
+
+static int ccmni_siocdevprivate(struct net_device *dev, struct ifreq *ifr,
+	void __user *data, int cmd)
+{
+	return ccmni_ioctl(dev, ifr, cmd);
+}
 
 static int ccmni_napi_poll(struct napi_struct *napi, int budget)
 {
@@ -1099,12 +1114,12 @@ static inline int ccmni_inst_init(int md_id, struct ccmni_instance *ccmni,
 		//ccmni->timer->function = ccmni_napi_poll_timeout;
 		//ccmni->timer->data = (unsigned long)ccmni;
 		timer_setup(ccmni->timer, ccmni_napi_poll_timeout, 0);
-		netif_napi_add(dev, ccmni->napi, ccmni_napi_poll,
+		netif_napi_add_weight(dev, ccmni->napi, ccmni_napi_poll,
 			ctlb->ccci_ops->napi_poll_weigh);
 	}
 #ifdef ENABLE_WQ_GRO
 	if (dev)
-		netif_napi_add(dev, ccmni->napi, ccmni_napi_poll,
+		netif_napi_add_weight(dev, ccmni->napi, ccmni_napi_poll,
 			ctlb->ccci_ops->napi_poll_weigh);
 #endif
 
@@ -1166,7 +1181,7 @@ static inline void ccmni_dev_init(int md_id, struct net_device *dev)
 	dev->addr_len = 0;        /* hasn't ethernet header */
 	dev->priv_destructor = free_netdev;
 	dev->netdev_ops = &ccmni_netdev_ops;
-	random_ether_addr((u8 *) dev->dev_addr);
+	eth_hw_addr_random(dev); /* X652: dev_addr is const on 6.12 */
 }
 
 static int ccmni_init(int md_id, struct ccmni_ccci_ops *ccci_info)
@@ -1509,11 +1524,11 @@ static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 			spin_unlock_bh(ccmni->spinlock);
 			preempt_enable();
 		} else {
-			netif_rx_ni(skb);
+			netif_rx(skb);
 		}
 #else
 		if (!in_interrupt())
-			netif_rx_ni(skb);
+			netif_rx(skb);
 		else
 			netif_rx(skb);
 #endif

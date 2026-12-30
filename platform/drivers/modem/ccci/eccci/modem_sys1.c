@@ -39,6 +39,7 @@
 #include "md_sys1_platform.h"
 #include "modem_reg_base.h"
 #include "ccci_debug.h"
+#include "x652_ccci.h"
 #include "hif/ccci_hif_cldma.h"
 #include "hif/ccci_hif_ccif.h"
 
@@ -346,6 +347,12 @@ static int ccci_md_hif_start(struct ccci_modem *md, int stage)
 static int md_cd_start(struct ccci_modem *md)
 {
 	int ret = 0;
+
+	/* X652: nothing below may run until the power-on sequence is ported
+	 * and checked against 4.9; see x652/x652_ccci_main.c.
+	 */
+	if (!x652_ccci_power_on_allowed(md->index, __func__))
+		return -EPERM;
 
 	if (md->per_md_data.config.setting & MD_SETTING_FIRST_BOOT) {
 		if (md->hw_info->plat_ptr->remap_md_reg)
@@ -1482,7 +1489,8 @@ static struct platform_driver ccci_modem_driver = {
 	.resume = ccci_modem_resume,
 };
 
-static int __init modem_cd_init(void)
+/* X652: one module; called from x652/x652_ccci_main.c, not module_init */
+int x652_ccci_modem_register(void)
 {
 	int ret;
 
@@ -1496,7 +1504,10 @@ static int __init modem_cd_init(void)
 	return 0;
 }
 
-module_init(modem_cd_init);
+void x652_ccci_modem_unregister(void)
+{
+	platform_driver_unregister(&ccci_modem_driver);
+}
 
 MODULE_AUTHOR("CCCI");
 MODULE_DESCRIPTION("CCCI modem driver v0.1");

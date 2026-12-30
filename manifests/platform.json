@@ -351,15 +351,26 @@
           "source": "platform/drivers/modem/ccci",
           "exclude": [
             "SOURCES.motorola",
-            "ccci_util/Makefile"
+            "ccci_util/Makefile",
+            "eccci/Kconfig",
+            "eccci/Makefile",
+            "eccci/fsm/Makefile",
+            "eccci/hif/Makefile",
+            "eccci/port/Makefile",
+            "eccci/mt6765/Makefile",
+            "eccci/udc",
+            "ccmni/Kconfig",
+            "ccmni/Makefile"
           ],
           "upstream": [
             {"repo": "LineageOS/android_kernel_motorola_mt6765", "commit": "2e297cee4cafc9f2028ebd259316c36bee13927f",
-             "path": "drivers/misc/mediatek/ccci_util and include/mt-plat/mtk_ccci_common.h", "use": "verbatim import (SOURCES.motorola), then 6.12 API changes, module init/exit, carve-out mapping checked against the DT, LK tag list read only by default, no kernel image load"}
+             "path": "drivers/misc/mediatek/ccci_util and include/mt-plat/mtk_ccci_common.h", "use": "verbatim import (SOURCES.motorola), then 6.12 API changes, module init/exit, carve-out mapping checked against the DT, LK tag list read only by default, no kernel image load"},
+            {"repo": "LineageOS/android_kernel_motorola_mt6765", "commit": "2e297cee4cafc9f2028ebd259316c36bee13927f",
+             "path": "drivers/misc/mediatek/eccci and drivers/misc/mediatek/ccmni", "use": "verbatim import (SOURCES.motorola), then 6.12 API changes, one module init for eccci, UDC and the RPC TRNG SMC left out (not in 4.9), MD1 power-on refused, MTK headers shimmed in x652/"}
           ]
         }
       ],
-      "reason": "Own package. X652 CCCI (modem) stage M1/M2 on Motorola's MT6765 4.19 CCCI (the ABI of the Lineage motorola mt6765-common userspace): ccci_util_lib parses the LK hand-off and creates /sys/kernel/ccci, /proc/ccci_dump. Provider autoload false: built for manual insmod only; it powers nothing and binds no device."
+      "reason": "Own package. X652 CCCI (modem) stage M1/M2 on Motorola's MT6765 4.19 CCCI (the ABI of the Lineage motorola mt6765-common userspace): ccci_util_lib parses the LK hand-off and creates /sys/kernel/ccci, /proc/ccci_dump. Stage M2 skeleton: ccmni.ko (network devices, exports ccmni_ops only) and ccci_md_all.ko (eccci core, fsm, CLDMA/CCIF hif, ports, mt6765 platform layer as one module; init creates the ccci_node class and skb pools, registers no platform driver, refuses MD1 power-on). Providers autoload false: built for manual insmod only; they power nothing and bind no device."
     }
   ],
   "modifications": [
@@ -1025,6 +1036,24 @@
     {
       "label": "//kernel_device_modules-6.12/drivers/misc/x652/ccci:ccci_util_lib.mgk_64_k612.6.12.user",
       "out": "ccci_util_lib.ko",
+      "registration": "new_native_ddk",
+      "autoload": false,
+      "source_files": [
+        "platform/drivers/modem/ccci"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/x652/ccci:ccmni.mgk_64_k612.6.12.user",
+      "out": "ccmni.ko",
+      "registration": "new_native_ddk",
+      "autoload": false,
+      "source_files": [
+        "platform/drivers/modem/ccci"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/x652/ccci:ccci_md_all.mgk_64_k612.6.12.user",
+      "out": "ccci_md_all.ko",
       "registration": "new_native_ddk",
       "autoload": false,
       "source_files": [

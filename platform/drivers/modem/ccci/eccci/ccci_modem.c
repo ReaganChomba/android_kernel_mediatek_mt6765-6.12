@@ -1258,11 +1258,12 @@ static const struct sysfs_ops ccci_md_sysfs_ops = {
 static struct attribute *ccci_md_default_attrs[] = {
 	NULL
 };
+ATTRIBUTE_GROUPS(ccci_md_default); /* X652: 6.12 kobj_type has groups only */
 
 static struct kobj_type ccci_md_ktype = {
 	.release = ccci_md_obj_release,
 	.sysfs_ops = &ccci_md_sysfs_ops,
-	.default_attrs = ccci_md_default_attrs
+	.default_groups = ccci_md_default_groups
 };
 
 void ccci_sysfs_add_md(int md_id, void *kobj)
@@ -2029,7 +2030,7 @@ int ccci_md_prepare_runtime_data(unsigned char md_id, unsigned char *data,
 	struct md_query_ap_feature md_feature_ap;
 	struct ccci_runtime_boot_info boot_info;
 	unsigned int random_seed = 0;
-	struct timeval t;
+	struct timespec64 t; /* X652: tv_sec is 64-bit as timeval's was on arm64 */
 	unsigned int c2k_flags = 0;
 
 	CCCI_BOOTUP_LOG(md->index, TAG,
@@ -2295,7 +2296,7 @@ int ccci_md_prepare_runtime_data(unsigned char md_id, unsigned char *data,
 			case MISC_INFO_CLIB_TIME:
 				rt_feature.data_len =
 				sizeof(struct ccci_misc_info_element);
-				do_gettimeofday(&t);
+				ktime_get_real_ts64(&t);
 
 				/*set seconds information */
 				rt_f_element.feature[0] =

@@ -98,14 +98,36 @@ MODULE_DESCRIPTION("Evolved CCCI driver");
 MODULE_LICENSE("GPL");
 
 #else
+/* X652: called from the combined module init (x652/x652_ccci_main.c) */
 int ccci_init(void)
 {
+	int ret;
+
 	CCCI_INIT_LOG(-1, CORE, "ccci core init\n");
-	dev_class = class_create(THIS_MODULE, "ccci_node");
-	ccci_subsys_bm_init();
+	dev_class = class_create("ccci_node");
+	if (IS_ERR(dev_class)) {
+		ret = PTR_ERR(dev_class);
+		dev_class = NULL;
+		return ret;
+	}
+	ret = ccci_subsys_bm_init();
+	if (ret) {
+		class_destroy(dev_class);
+		dev_class = NULL;
+		return ret;
+	}
 #ifdef FEATURE_SCP_CCCI_SUPPORT
 	scp_A_register_notify(&apsync_notifier);
 #endif
 	return 0;
+}
+
+/* X652: undoes ccci_init(); only valid while no modem was registered */
+void ccci_exit(void)
+{
+	ccci_subsys_bm_exit();
+	if (dev_class)
+		class_destroy(dev_class);
+	dev_class = NULL;
 }
 #endif
