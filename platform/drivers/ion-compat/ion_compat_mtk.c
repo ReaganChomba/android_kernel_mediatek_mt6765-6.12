@@ -192,8 +192,15 @@ static int ion_sync_buffer_dma(struct ion_buffer *buffer,
 {
 	int ret;
 
-	if (!buffer->backing_dmabuf)
-		return 0;
+	if (!buffer->backing_dmabuf) {
+		/* X652: CMA buffers sync through their own dma-buf ops */
+		if (!buffer->fb_pages)
+			return 0;
+		ret = dma_buf_begin_cpu_access(buffer->ion_dmabuf, dir);
+		if (!ret)
+			ret = dma_buf_end_cpu_access(buffer->ion_dmabuf, dir);
+		return ret;
+	}
 
 	ret = dma_buf_begin_cpu_access(buffer->backing_dmabuf, dir);
 	if (!ret)

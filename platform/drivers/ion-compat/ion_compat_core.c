@@ -20,6 +20,7 @@
 #include <linux/platform_device.h>
 #include <linux/scatterlist.h>
 #include <linux/sched/task.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
@@ -404,6 +405,52 @@ static int ion_buffer_attach_sg(struct ion_buffer *buf)
 	return 0;
 }
 
+/*
+ * X652: one physically contiguous CMA allocation below 4 GiB.  The display reads
+ * physical addresses (LK leaves its IOMMU off), so only such buffers can be scanned
+ * out: gralloc's FB buffers and its large multimedia buffers (SurfaceFlinger's client
+ * target comes from the multimedia heap, device run 42).  Cache lines from the
+ * zeroing are cleaned here; a cached buffer is synced in begin/end_cpu_access.
+ */
+static int ion_cma_alloc(struct ion_buffer *buf, size_t len)
+{
+	int ret;
+
+	if (!ion_fb_dma_dev)
+		return -ENODEV;
+	buf->fb_pages = dma_alloc_pages(ion_fb_dma_dev, len, &buf->fb_dma,
+					DMA_BIDIRECTIONAL, GFP_KERNEL | __GFP_NOWARN);
+	if (!buf->fb_pages)
+		return -ENOMEM;
+	buf->fb_phys = page_to_phys(buf->fb_pages);
+	ret = -ENOMEM;
+	if (buf->fb_phys != buf->fb_dma || buf->fb_phys + len - 1 > DMA_BIT_MASK(32))
+		goto err_pages;
+	dma_sync_single_for_device(ion_fb_dma_dev, buf->fb_dma, len, DMA_BIDIRECTIONAL);
+	buf->sg_table = kzalloc(sizeof(*buf->sg_table), GFP_KERNEL);
+	if (!buf->sg_table)
+		goto err_pages;
+	ret = sg_alloc_table(buf->sg_table, 1, GFP_KERNEL);
+	if (ret)
+		goto err_sgt;
+	sg_set_page(buf->sg_table->sgl, buf->fb_pages, len, 0);
+	sg_dma_address(buf->sg_table->sgl) = buf->fb_phys;
+	sg_dma_len(buf->sg_table->sgl) = len;
+	return 0;
+
+err_sgt:
+	kfree(buf->sg_table);
+	buf->sg_table = NULL;
+err_pages:
+	dma_free_pages(ion_fb_dma_dev, len, buf->fb_pages, buf->fb_dma, DMA_BIDIRECTIONAL);
+	buf->fb_pages = NULL;
+	buf->fb_phys = 0;
+	return ret;
+}
+
+/* X652: multimedia buffers this large (full-screen layers) are tried in CMA first */
+#define ION_MM_CMA_MIN	SZ_1M
+
 static struct ion_buffer *ion_buffer_create(struct ion_device *dev,
 					    struct ion_heap *heap,
 					    size_t len, unsigned int flags)
@@ -426,36 +473,11 @@ static struct ion_buffer *ion_buffer_create(struct ion_device *dev,
 	if ((unsigned int)heap->type == ION_HEAP_TYPE_FB && !heap->base) {
 		/*
 		 * X652: no FB carveout is registered (nothing calls ion_drv_create_FB_heap),
-		 * and the display reads physical addresses (LK leaves its IOMMU off), so each
-		 * FB buffer (gralloc's scanout buffers, device run 39) is one contiguous CMA
-		 * allocation below 4 GiB.  Cache lines from the zeroing are cleaned here.
+		 * so each FB buffer is its own contiguous CMA allocation (ion_cma_alloc).
 		 */
-		buf->fb_pages = dma_alloc_pages(ion_fb_dma_dev, len, &buf->fb_dma,
-						DMA_BIDIRECTIONAL, GFP_KERNEL | __GFP_NOWARN);
-		if (!buf->fb_pages) {
-			ret = -ENOMEM;
+		ret = ion_cma_alloc(buf, len);
+		if (ret)
 			goto err_free;
-		}
-		buf->fb_phys = page_to_phys(buf->fb_pages);
-		if (buf->fb_phys != buf->fb_dma || buf->fb_phys + len - 1 > DMA_BIT_MASK(32)) {
-			ret = -ENOMEM;
-			goto err_fb_pages;
-		}
-		dma_sync_single_for_device(ion_fb_dma_dev, buf->fb_dma, len, DMA_BIDIRECTIONAL);
-		buf->sg_table = kzalloc(sizeof(*buf->sg_table), GFP_KERNEL);
-		if (!buf->sg_table) {
-			ret = -ENOMEM;
-			goto err_fb_pages;
-		}
-		ret = sg_alloc_table(buf->sg_table, 1, GFP_KERNEL);
-		if (ret) {
-			kfree(buf->sg_table);
-			buf->sg_table = NULL;
-			goto err_fb_pages;
-		}
-		sg_set_page(buf->sg_table->sgl, buf->fb_pages, len, 0);
-		sg_dma_address(buf->sg_table->sgl) = buf->fb_phys;
-		sg_dma_len(buf->sg_table->sgl) = len;
 	} else if ((unsigned int)heap->type == ION_HEAP_TYPE_FB) {
 		if (len > heap->size) {
 			ret = -ENOMEM;
@@ -479,6 +501,9 @@ static struct ion_buffer *ion_buffer_create(struct ion_device *dev,
 	} else if ((unsigned int)heap->type == ION_HEAP_TYPE_MULTIMEDIA_SEC) {
 		ret = -EOPNOTSUPP;
 		goto err_free;
+	} else if (ion_is_mm_heap(heap->type) && len >= ION_MM_CMA_MIN &&
+		   !ion_cma_alloc(buf, len)) {
+		/* contiguous; otherwise the system heap below, as before */
 	} else {
 		buf->backing_dmabuf = ion_alloc_from_dma_heap(len, flags);
 		if (IS_ERR(buf->backing_dmabuf)) {
@@ -534,7 +559,7 @@ err_detach:
 err_put_backing:
 	if (buf->backing_dmabuf)
 		dma_buf_put(buf->backing_dmabuf);
-err_fb_pages:
+	/* falls through: CMA pages (FB or large multimedia buffer) */
 	if (buf->fb_pages)
 		dma_free_pages(ion_fb_dma_dev, len, buf->fb_pages, buf->fb_dma,
 			       DMA_BIDIRECTIONAL);
