@@ -54,8 +54,13 @@ void cldma_plat_hw_reset(unsigned char md_id)
 
 	CCCI_NORMAL_LOG(md_id, TAG, "%s:rst cldma\n", __func__);
 
+	/*
+	 * X652: Motorola assigned regmap_read()'s return code (0) to reg_value,
+	 * so INFRA_CLDMA_CTRL_REG got only CLDMA_IP_BUSY_MASK instead of 4.9's
+	 * read-modify-write (md_sys1_platform.c:102-104). Read into reg_value.
+	 */
 	/* reset cldma hw: AO Domain */
-	reg_value = regmap_read(cldma_ctrl->plat_val.infra_ao_base,
+	regmap_read(cldma_ctrl->plat_val.infra_ao_base,
 		INFRA_RST0_REG_AO, &reg_value);
 	reg_value &= ~(CLDMA_AO_RST_MASK); /* the bits in reg is WO, */
 	reg_value |= (CLDMA_AO_RST_MASK);/* so only this bit effective */
@@ -64,7 +69,7 @@ void cldma_plat_hw_reset(unsigned char md_id)
 	CCCI_BOOTUP_LOG(md_id, TAG, "%s:clear reset\n", __func__);
 
 	/* reset cldma clr */
-	reg_value = regmap_read(cldma_ctrl->plat_val.infra_ao_base,
+	regmap_read(cldma_ctrl->plat_val.infra_ao_base,
 		INFRA_RST1_REG_AO, &reg_value);
 	reg_value &= ~(CLDMA_AO_RST_MASK);/* read no use, maybe a time delay */
 	reg_value |= (CLDMA_AO_RST_MASK);
@@ -73,7 +78,7 @@ void cldma_plat_hw_reset(unsigned char md_id)
 	CCCI_BOOTUP_LOG(md_id, TAG, "%s:done\n", __func__);
 
 	/* reset cldma hw: PD Domain */
-	reg_value = regmap_read(cldma_ctrl->plat_val.infra_ao_base,
+	regmap_read(cldma_ctrl->plat_val.infra_ao_base,
 		INFRA_RST0_REG_PD, &reg_value);
 	reg_value &= ~(CLDMA_PD_RST_MASK);
 	reg_value |= (CLDMA_PD_RST_MASK);
@@ -82,7 +87,7 @@ void cldma_plat_hw_reset(unsigned char md_id)
 	CCCI_BOOTUP_LOG(md_id, TAG, "%s:clear reset\n", __func__);
 
 	/* reset cldma clr */
-	reg_value = regmap_read(cldma_ctrl->plat_val.infra_ao_base,
+	regmap_read(cldma_ctrl->plat_val.infra_ao_base,
 		INFRA_RST1_REG_PD, &reg_value);
 	reg_value &= ~(CLDMA_PD_RST_MASK);
 	reg_value |= (CLDMA_PD_RST_MASK);
@@ -91,7 +96,7 @@ void cldma_plat_hw_reset(unsigned char md_id)
 	CCCI_DEBUG_LOG(md_id, TAG, "%s:done\n", __func__);
 
 	/* set cldma wakeup source mask */
-	reg_value = regmap_read(cldma_ctrl->plat_val.infra_ao_base,
+	regmap_read(cldma_ctrl->plat_val.infra_ao_base,
 		INFRA_CLDMA_CTRL_REG, &reg_value);
 	reg_value |= (CLDMA_IP_BUSY_MASK);
 	regmap_write(cldma_ctrl->plat_val.infra_ao_base,
