@@ -24,6 +24,7 @@
  ****************************************************************************/
 #include <linux/uaccess.h> /* X652: explicit on 6.12 */
 #include <linux/netdevice.h>
+#include <linux/if_arp.h> /* X652: ARPHRD_*, arp_hdr_len (6.12: no longer transitive) */
 #include <linux/etherdevice.h>
 #include <linux/ip.h>
 #include <linux/tcp.h>
@@ -696,6 +697,26 @@ static void ccmni_tx_timeout(struct net_device *dev, unsigned int txqueue)
 	dev->stats.tx_errors++;
 	if (atomic_read(&ccmni->usage) > 0)
 		netif_tx_wake_all_queues(dev);
+}
+
+static int ccmni_siocdevprivate(struct net_device *dev, struct ifreq *ifr,
+	void __user *data, int cmd);
+
+/*
+ * X652: 6.12 has no atomic dev->rx_dropped; the core drop counters are
+ * per-CPU dev->core_stats. Sum them for the debug log below.
+ */
+static long ccmni_core_rx_dropped(struct net_device *dev)
+{
+	struct net_device_core_stats __percpu *p = READ_ONCE(dev->core_stats);
+	unsigned long sum = 0;
+	int cpu;
+
+	if (!p)
+		return 0;
+	for_each_possible_cpu(cpu)
+		sum += READ_ONCE(per_cpu_ptr(p, cpu)->rx_dropped);
+	return (long)sum;
 }
 
 static int ccmni_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
@@ -1798,7 +1819,7 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->stats.tx_dropped, qdisc->qstats.drops,
 				  ack_qdisc->qstats.drops,
 			      dev->stats.rx_dropped,
-				  atomic_long_read(&dev->rx_dropped),
+				  ccmni_core_rx_dropped(dev),
 			      ccmni->tx_busy_cnt[0], ccmni->tx_busy_cnt[1],
 			      dev->state, dev->flags, dev_queue->state,
 				  ack_queue->state);
@@ -1814,7 +1835,7 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->qdisc->q.qlen, dev->stats.tx_dropped,
 				  dev->qdisc->qstats.drops,
 			      dev->stats.rx_dropped,
-				  atomic_long_read(&dev->rx_dropped),
+				  ccmni_core_rx_dropped(dev),
 				  ccmni->tx_busy_cnt[0],
 			      ccmni->tx_busy_cnt[1], dev->state, dev->flags,
 				  dev_queue->state);
