@@ -15,3 +15,13 @@ define_mgk_ddk_ko(
         "x652-camera-tables.h",
     ],
 )
+
+# X652: SMI common + larb2 (IMGSYS) + larb3 (CAMSYS) as runtime-PM devices in their scpsys
+# domains, with the 4.9 smi_legacy golden settings and /dev/MTK_SMI (libbwc). Larbs stay in
+# physical mode (no M4U). No device table: loaded by hand, never at boot.
+define_mgk_ddk_ko(
+    name = "x652-smi",
+    srcs = [
+        "x652-smi.c",
+    ],
+)

@@ -58,6 +58,7 @@
   "flashlight_layer": "mt6765-x652-flashlight.dtsi",
   "modem_layer": "mt6765-x652-modem.dtsi",
   "sensors_layer": "mt6765-x652-sensors.dtsi",
+  "camera_layer": "mt6765-x652-camera.dtsi",
   "reserved_memory_exceptions": {
     "wifi-reserve-memory": {
       "compatible": "6.12 consys binding uses shared-dma-pool; X652 size 0x300000 is kept"

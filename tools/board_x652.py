@@ -227,7 +227,7 @@ def generate_base(dm):
                                                                 "panel_layer", "keys_layer", "charger_layer", "display_layer",
                                                                 "gauge_layer", "cpufreq_layer", "gpu_layer",
                                                                 "connectivity_layer", "flashlight_layer",
-                                                                "modem_layer", "sensors_layer"))
+                                                                "modem_layer", "sensors_layer", "camera_layer"))
     layer += thermistor_layer()
     return head + includes + "\n/* ---- X652 SoC layer: board/x652/%s ---- */\n" % spec["x652_layer"] + layer
 
@@ -1363,6 +1363,39 @@ def gate_camera(merged):
             "supplies": sorted(used_supplies & set(CAMERA_SUPPLIES))}
 
 
+# Nodes x652-smi.ko binds, with the clock names it asks for (x652-smi.c), and the camera engines
+# that must not wait for an IOMMU (4.9 stock: no iommus on any camera node; M4U stays off).
+SMI_NODES = {"smi_common": ("mediatek,mt6765-smi-common", ["apb", "smi", "gals0"], None),
+             "smi_larb2": ("mediatek,smi_larb2", ["apb", "smi"], 2),
+             "smi_larb3": ("mediatek,smi_larb3", ["apb", "smi"], 3)}
+CAMERA_ENGINE_COMPATIBLES = {"mediatek,imgsys", "mediatek,dip1", "mediatek,camsys", "mediatek,cam1",
+                             "mediatek,cam2", "mediatek,cam3", "mediatek,camsv1", "mediatek,camsv2",
+                             "mediatek,camsv3", "mediatek,camsv4", "mediatek,dpe", "mediatek,fdvt",
+                             "mediatek,ccu", "mediatek,cam_mem", "mediatek,camera_hw",
+                             "mediatek,seninf1", "mediatek,seninf2", "mediatek,seninf3",
+                             "mediatek,seninf4", "mediatek,smi_larb2", "mediatek,smi_larb3"}
+
+
+def gate_camera_smi(merged):
+    """SMI common/larb2/larb3 carry what x652-smi.ko needs (clock names, larb id, power domain),
+    and no camera node has an iommus property."""
+    failures = []
+    for label, (compat, clocks, larb_id) in SMI_NODES.items():
+        path, node = merged.label(label)
+        if compat not in strings(node.get("compatible", b"")):
+            failures.append("%s is not %s" % (label, compat))
+        names = strings(node.get("clock-names", b""))
+        failures += ["%s: clock %s missing" % (label, c) for c in clocks if c not in names]
+        if not node.get("power-domains"):
+            failures.append("%s has no power domain" % label)
+        if larb_id is not None and u32s(node.get("mediatek,larb-id", b"")) != [larb_id]:
+            failures.append("%s: mediatek,larb-id is not %d" % (label, larb_id))
+    with_iommu = sorted(p for p, n in merged.nodes.items() if "iommus" in n
+                        and CAMERA_ENGINE_COMPATIBLES & set(strings(n.get("compatible", b""))))
+    failures += ["%s still has iommus" % p for p in with_iommu]
+    return {"passed": not failures, "failures": failures, "smi_nodes": sorted(SMI_NODES)}
+
+
 # i2s2_adc2: the module adds its own device (mtk-soc-pcm-i2s2-adc2.c:330-346), no DT node in
 # stock either. btcvsd_rx/tx_pcm: 4.9 nodes of the old BTCVSD driver; 6.12 mtk-btcvsd.c is one
 # mediatek,mtk-btcvsd-snd node for both directions, checked below.
@@ -1665,6 +1698,7 @@ def check(dm, out, cpp):
         "gpu": gate_gpu(merged, stock),
         "modem": gate_modem(merged, stock),
         "camera": gate_camera(merged),
+        "camera_smi": gate_camera_smi(merged),
         "sensors": gate_sensors(merged, stock),
         "audio": gate_audio(merged, stock),
         "i2c": gate_i2c(merged, stock),

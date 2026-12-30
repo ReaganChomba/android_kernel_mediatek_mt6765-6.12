@@ -497,11 +497,20 @@ class ModuleClosureTest(unittest.TestCase):
             good_alias = "# Aliases|alias of:N*T*Cx,mmcC* mmc|"
             env = {"FAKE_DEP": good_dep, "FAKE_ALIAS": good_alias, "FAKE_MSG": ""}
             with patch.dict(os.environ, env):
-                staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod)
+                staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod, manual_load=[])
             self.assertTrue(staged["passed"], staged["failures"])
             release = Path(tmp) / "out/lib/modules/0.0"
             self.assertEqual((release / "modules.load").read_bytes(), b"base.ko\ncore.ko\nmmc.ko\n")
             self.assertEqual(sorted(p.name for p in release.glob("*.ko")), ["base.ko", "core.ko", "mmc.ko"])
+            with patch.dict(os.environ, env):
+                staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod, manual_load=["mmc"])
+            self.assertTrue(staged["passed"], staged["failures"])
+            self.assertEqual(staged["manual_load"], ["mmc.ko"])
+            self.assertEqual((release / "modules.load").read_bytes(), b"base.ko\ncore.ko\n")
+            self.assertTrue((release / "mmc.ko").is_file())
+            with patch.dict(os.environ, env):
+                staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod, manual_load=["core"])
+            self.assertIn("needs manual-load modules", " ".join(staged["failures"]))
             cases = {
                 "FAKE_DEP": "base.ko:|core.ko: base.ko|mmc.ko: core.ko|",  # misses transitive base
                 "FAKE_ALIAS": "# Aliases|",
@@ -509,11 +518,11 @@ class ModuleClosureTest(unittest.TestCase):
             }
             for key, value in cases.items():
                 with patch.dict(os.environ, dict(env, **{key: value})):
-                    staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod)
+                    staged = mc.stage_modules(root, report, Path(tmp) / "out", depmod, manual_load=[])
                 self.assertFalse(staged["passed"], key)
             _fake_module(root / "d/core.ko", ["name=other", "depends=", vm])
             clash = dict(report, load_order=report["load_order"] + [{"name": "other", "path": "d/core.ko", "depends": []}])
-            self.assertIn("share a file name", mc.stage_modules(root, clash, Path(tmp) / "out", depmod)["failures"][0])
+            self.assertIn("share a file name", mc.stage_modules(root, clash, Path(tmp) / "out", depmod, manual_load=[])["failures"][0])
 
     def test_enabled_compatibles_skips_disabled_nodes(self):
         import module_closure as mc

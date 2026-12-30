@@ -1,0 +1,41 @@
+camera_isp_4_c.c and inc/ imported unchanged from the MediaTek 6.12 device modules
+(MGK), then adapted for the X652 in later commits:
+  repo   oppo-source/android_kernel_modules_and_devicetree_oppo_mt6993 (blobless reference
+         clone, references/oppo_build)
+  commit 4d505a4292dab3176a45fec66dc85debc362e24c (MTK tag t-alps-release-b0.mp1.cs1-pre33)
+  path   kernel/kernel_device_modules-6.12/drivers/misc/mediatek/cameraisp/src/isp_4/
+         {camera_isp_4_c.c, inc/camera_isp.h, inc/mtk_typedefs.h}
+cam_qos_4.c and inc/cam_qos.h (mmqos/icc bandwidth) are not imported: X652 6.12 has no
+mmqos/mmdvfs, the DFS/PM QoS ioctls are handled in camera_isp_4_c.c instead.
+
+The ABI root of truth is the X652 4.9 driver (not copied):
+  repo   ReaganChomba/android_kernel_mediatek_mt6761-62-4.9 (local checkout on branch
+         x652/touch-rt-20261224), commit 01af30d8ee286a3362db93a04227f111b9cd5bf1
+  path   drivers/misc/mediatek/cameraisp/src/mt6765/{camera_isp.c, inc/camera_isp.h}
+
+sha256 (imported file) path:
+45d50ea15a98187de7b4214047e2d0af499d724f738f5e972b87524abdb72d4e camera_isp_4_c.c
+7c75a908e8f3466b322400f4a32678204ad11e7044c074e902082ba7fe25fbf3 inc/camera_isp.h
+59e65c7b080d169020f82236eb71989e7aba4b2093181f11db446124feade984 inc/mtk_typedefs.h
+sha256 (4.9 reference) path:
+5921b12f563ee0d395cf4a882115f656001620d20b49ff0b99c1b333dcbf7958 camera_isp.c
+d70d80bbd724a28fa1f81508a6cf6f0e1deb96691868919147ba559ae28dc70a inc/camera_isp.h
+
+X652 changes after the import (commit after bb88031), all marked "X652" in the code:
+- includes: no smi/iommu/cmdq/cam_qos/ccu/timesync headers; mt_reg_sync_writel()
+  as in 4.9 include/mt-plat/sync_write.h:25-29.
+- x652_isp49.inc (new): 4.9 ISP_TRANSFOR_CCU_REG (isp:8034-8052, timesync
+  archcounter_timesync.c:21-119), DFS/PM QoS without mmdvfs/mmqos
+  (isp:8081-8240, 5244-5279), ION_IMPORT/FREE/FREE_BY_HWMODULE keep table
+  (isp:729-768, 6866-6997, 8277-8505) with dma-buf references.
+- inc/camera_isp.h: ISP_PM_QOS_INFO_STRUCT_49 + ISP_SET_PM_QOS_INFO_49 (the
+  4.9 12-byte layout, 4.9 inc/camera_isp.h:595-599, 769-770).
+- no cmdq/MDP callback registration, no cam_qos bandwidth requests, no
+  mtk_smi_dbg_hang_detect().
+- probe: DT-order check, waits for bound larbs (x652-smi), keeps and drops
+  its device links, isp_devs sized for every node; remove() per node;
+  ISP_Init registers the driver last and undoes itself on failure; ISP_Exit
+  removes /proc/isp_p2 and the mappings; open() fails if power-on fails;
+  last release drops kept buffers; RT buffer size kept in pages.
+- mmap ranges unchanged from 4.9 isp:9698-9760 (GPIO kept: the stock
+  libcam.halsensor.so uses 0x10002000, 0x11c10000 and 0x1a040000).
