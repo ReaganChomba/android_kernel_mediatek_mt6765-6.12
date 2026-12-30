@@ -1048,6 +1048,12 @@ class BazelDiskCacheTest(unittest.TestCase):
                          ["build", "--disk_cache=/c/cache", "--remote_download_outputs=all", "--jobs=2", "//x:y"])
         self.assertEqual(ci.bazel_args(["query", "//x:y"], env), ["query", "//x:y"])
         self.assertEqual(ci.bazel_args(["build", "//x:y"], {}), ["build", "//x:y"])
+        self.assertEqual(ci.bazel_args(["build", "//x:y"], {"X652_MAKE_KEEP_GOING": "true"}),
+                         ["build", "--make_keep_going", "//x:y"])
+        self.assertEqual(ci.bazel_args(["query", "//x:y"], {"X652_MAKE_KEEP_GOING": "true"}),
+                         ["query", "//x:y"])
+        self.assertEqual(ci.bazel_args(["build", "//x:y"], {"X652_MAKE_KEEP_GOING": "false"}),
+                         ["build", "//x:y"])
 
 if __name__ == "__main__":
     unittest.main()

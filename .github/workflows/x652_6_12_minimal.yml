@@ -10,6 +10,10 @@ name: X652 6.12 bootstrap and platform gates
         - bootstrap
         - full_experiment
         - platform
+      make_keep_going:
+        description: Pass --make_keep_going to Kleaf (make -k in every kbuild step) so one failed build reports all compile errors. Volatile status only; cache keys are unchanged.
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -34,6 +38,7 @@ jobs:
       CORE: ${{ github.workspace }}/repo/kernel-6.12
       INTEGRATION: ${{ github.workspace }}/integration
       BUILD_MODE: ${{ inputs.build_mode || 'bootstrap' }}
+      X652_MAKE_KEEP_GOING: ${{ inputs.make_keep_going && 'true' || 'false' }}
       KERNEL_VERSION: kernel-6.12
       MODE: user
       KERNEL_BUILD_VARIANT: user
