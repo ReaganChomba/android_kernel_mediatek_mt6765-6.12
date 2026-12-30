@@ -94,7 +94,7 @@ uint8_t bss_id;
 uint8_t wmmset;
 uint8_t aucMacAddr[MAC_ADDR_LEN];
 uint8_t txd_length;
-uint8_t txd[0];
+uint8_t txd[];
 } __packed;
 
 struct tag_bootmode {

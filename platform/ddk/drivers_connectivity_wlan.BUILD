@@ -181,6 +181,16 @@ define_mgk_ddk_ko(
         "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat",
         "-Wno-error",
         "-ferror-limit=0",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible), so with
+        # UBSAN_BOUNDS (trap) any access past a 4.9-style trailing [0]/[1]
+        # "variable part" member traps (phone run 3: brk #0x5512 in
+        # nicCmdEventQueryNicCapabilityV2 on aucBuffer[0]). The [0] members
+        # are converted to [] (size-neutral, as in the MTK 6.12 gen4m); the
+        # ~87 trailing [1] members are still sized into wire structs via
+        # sizeof, so until each is audited, level 1 treats trailing [0]/[1]
+        # as flexible for this module only (later -fstrict-flex-arrays wins).
+        # All other array bounds checks stay on.
+        "-fstrict-flex-arrays=1",
         "-Wno-format",
         "-Wno-parentheses",
         "-Wno-unused-result",
