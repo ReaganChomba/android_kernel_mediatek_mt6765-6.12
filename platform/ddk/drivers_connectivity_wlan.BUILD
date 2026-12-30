@@ -174,6 +174,9 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat",
+        # "wireless/core.h" for CFG_SUPPORT_SCAN_CACHE_RESULT (kalUpdateBssTimestamp);
+        # the 4.9 Makefile used -I$(srctree)/net, as MTK's 6.12 gen4m DDK does.
+        "-I$(srctree)/net",
         "-Wno-error",
         "-Wno-format",
         "-Wno-parentheses",

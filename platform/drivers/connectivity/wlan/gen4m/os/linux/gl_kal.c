@@ -73,6 +73,16 @@
  *******************************************************************************
  */
 #include "gl_os.h"
+/* X652 6.12: struct rps_map / rps_needed moved to <net/rps.h> (6.9) and
+ * struct netdev_rx_queue to <net/netdev_rx_queue.h> (6.6), as MTK's 6.12
+ * gen4m gl_kal.c includes them; used by wlan_set_rps_map().
+ */
+#if KERNEL_VERSION(6, 9, 0) <= LINUX_VERSION_CODE
+#include <net/rps.h>
+#endif
+#if KERNEL_VERSION(6, 6, 0) <= LINUX_VERSION_CODE
+#include <net/netdev_rx_queue.h>
+#endif
 #include "gl_kal.h"
 #include "gl_wext.h"
 #include "precomp.h"
