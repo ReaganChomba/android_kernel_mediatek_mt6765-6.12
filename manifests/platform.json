@@ -1827,6 +1827,14 @@
       "evidence": "4.9 drivers/misc/mediatek/pmic/mt6357/v1/pmic_efuse.c:24-28,45-49 (enable/disable efuse ctrl engine clock), mt-plat/mt6765/include/mach/upmu_hw.h:99-101,114-116 (CKPDN_CON0 0x10c, CKHWEN_CON0 0x12a, SET +2, CLR +4), :2534-2537 (RG_EFUSE_CK_PDN shift 4), :2726-2729 (RG_EFUSE_CK_PDN_HWEN shift 2), :166-179 (OTP_CON0/8/11/12/13 = donor EFUSE_V0_*); donor mt635x-efuse.c:94-102 (reg_v0, no masks), :104-114 (reg_v1 masks), :465-471 (mt6357_efuse_data -> reg_v0), :193-232 (mt635x_efuse_read); stock 4.9 dmesg 'accdet_get_efuse efuse=0xf7f6,auxadc_val=-5mv' (android_module_bootloop_20261210) vs 6.12 device run 30 'efuse=0x82,auxadc_val=-63mv' with rows 82, 85 and 86 all 0x82 (smoke612_device_20261220/run30_a17/final/dmesg.txt:665-667)"
     },
     {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "a4ff57b1cdd214027f66a9d4c760ff3ae7b8e04a70e2503529176e09a53557de",
+      "before": "\t\taccdet_update_bit(ACCDET_EINT0_EN_ADDR,\n\t\t\t\tACCDET_EINT0_EN_SFT);\n\t\t/* select VTH to 2v and 500k, use internal resitance,\n\t\t * 219C bit[10][11][12] = 1\n\t\t */\n\t\taccdet_write(RG_AUDACCDETMICBIAS0PULLLOW_ADDR,\n\t\t\taccdet_read(RG_AUDACCDETMICBIAS0PULLLOW_ADDR) | 0x1C00);\n",
+      "after": "\t\taccdet_update_bit(ACCDET_EINT0_EN_ADDR,\n\t\t\t\tACCDET_EINT0_EN_SFT);\n\t\t/*\n\t\t * X652: no extra 0x219C bits here. 4.9 (accdet/mt6357/accdet.c accdet_init_once)\n\t\t * writes only the mic-mode value (ACC mode 0x0807) to AUDENC_ANA_CON10; bits 10\n\t\t * (RG_EINTCOMPVTH) and 12 (RG_EINTHIRENB) stay as reset.\n\t\t */\n",
+      "reason": "The donor ORs 0x1C00 into AUDENC_ANA_CON10 (0x219C) when it arms PMIC EINT0; 4.9 MT6357 never does (it writes the ACC mode value 0x0807, which already holds bit 11). Bits 10 (RG_EINTCOMPVTH) and 12 (RG_EINTHIRENB) set the plug comparator threshold and pull-up, so this keeps the 4.9 plug-detect analog setting. Run 30 read 0x219C = 0x1c07 after the donor write.",
+      "evidence": "4.9 drivers/misc/mediatek/accdet/mt6357/accdet.c:1699-1849 (accdet_init_once, EINT0 block :1777-1797 has no 0x219C write), reg_accdet.h:124-127 (RG_ACCDET_MODE_ANA10_MODE1 0x0807); mt-plat/mt6765/include/mach/upmu_hw.h:17673,17677,17681 (AUDENC_ANA_CON10: RG_EINTCOMPVTH shift 10, RG_EINTCONFIGACCDET 11, RG_EINTHIRENB 12); stock running.config CONFIG_ACCDET_EINT_IRQ=y, CONFIG_ACCDET_SUPPORT_EINT0=y, no moisture; donor mt6357-accdet.c:1819-1838; device run 30 dmesg.txt:785 'config_eint_init_by_mode: register 0x219c=0x1c07'"
+    },
+    {
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-soc-pcm-dummy.c",
       "source_text_sha256_lf": "e3f3af516a9076cb96f130fde8a0a9f704b94ddb0a3a2c708ac8367fd085aabb",
       "before": "static int mtk_pcm_prepare(struct snd_pcm_substream *substream)\n",
