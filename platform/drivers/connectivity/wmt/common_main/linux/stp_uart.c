@@ -191,7 +191,12 @@ static INT32 stp_uart_tty_open(struct tty_struct *tty)
 	UART_PR_DBG("stp_uart_tty_opentty: %p\n", tty);
 
 	tty->receive_room = 65536;
+#if KERNEL_VERSION(5, 12, 0) > LINUX_VERSION_CODE
+	/* tty_port.low_latency no longer exists on 6.12 (X652: SOC chip, this
+	 * combo UART path is built but not used).
+	 */
 	tty->port->low_latency = 1;
+#endif
 
 	/* Flush any pending characters in the driver and line discipline. */
 
@@ -564,7 +569,9 @@ static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, UINT32 cmd, ULONG arg)
 	switch (cmd) {
 	case HCIUARTSETPROTO:
 		UART_PR_DBG("<!!> Set low_latency to TRUE <!!>\n");
+#if KERNEL_VERSION(5, 12, 0) > LINUX_VERSION_CODE
 		tty->port->low_latency = 1;
+#endif
 
 		break;
 	default:
