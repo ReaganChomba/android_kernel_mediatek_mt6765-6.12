@@ -331,6 +331,8 @@ static long x652_isp_qos_ioctl(unsigned int Cmd, unsigned long Param)
  * The MGK driver dropped these ioctls. Same table, counts and errors, with
  * a dma-buf reference in place of the 4.9 ion handle (no ion on 6.12).
  */
+MODULE_IMPORT_NS(DMA_BUF);
+
 #define _ion_keep_max_   (64)/*32*/
 static signed int G_WRDMA_IonCt[2][_dma_max_wr_*_ion_keep_max_] = { {0}, {0} };
 static signed int G_WRDMA_IonFd[2][_dma_max_wr_*_ion_keep_max_] = { {0}, {0} };
