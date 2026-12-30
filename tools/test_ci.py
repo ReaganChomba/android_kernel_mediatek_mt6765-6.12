@@ -343,6 +343,100 @@ class ModuleClosureTest(unittest.TestCase):
             mmc = [c for c in report["compatible_coverage"] if c["label"] == "mmc0"][0]
             self.assertEqual(mmc["modules"], ["mtk_mmc"])
 
+    def test_manual_modules_stay_out_of_the_closure(self):
+        import module_closure as mc
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vm = "vermagic=6.12.0 SMP preempt mod_unload aarch64"
+            _fake_module(root / "x652-display.ko", ["name=x652_display", "depends=", vm])
+            _fake_module(root / "ccci_util_lib.ko", ["name=ccci_util_lib", "depends=", vm])
+            _fake_module(root / "ccci_md_all.ko", ["name=ccci_md_all", "depends=ccci_util_lib,x652_display", vm])
+            products = [{"built_path": "x652-display.ko"},
+                        {"built_path": "ccci_util_lib.ko", "autoload": False},
+                        {"built_path": "ccci_md_all.ko", "autoload": False}]
+            auto, manual = mc.split_autoload(products)
+            self.assertEqual([p["built_path"] for p in auto], ["x652-display.ko"])
+            report = mc.closure(root, [p["built_path"] for p in auto], board=[], load_after={})
+            self.assertEqual([m["name"] for m in report["load_order"]], ["x652_display"])
+            rep = mc.manual_report(root, ["ccci_md_all.ko", "ccci_util_lib.ko"], report)
+            self.assertTrue(rep["passed"], rep["failures"])
+            self.assertEqual(rep["insmod_order"], ["ccci_util_lib", "ccci_md_all"])
+            _fake_module(root / "bad.ko", ["name=bad", "depends=absent", vm, "alias=of:N*T*Cx,yC*"])
+            rep = mc.manual_report(root, ["bad.ko"], report)
+            self.assertFalse(rep["passed"])
+            self.assertEqual(len(rep["failures"]), 2)
+
+    def test_ccci_util_is_built_but_never_autoloaded(self):
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        ccci = [p for p in manifest["providers"] if p["out"] == "ccci_util_lib.ko"]
+        self.assertEqual(len(ccci), 1)
+        self.assertIs(ccci[0]["autoload"], False)
+        board = json.loads((ci.SOURCE / "board/x652/providers.json").read_text())
+        self.assertNotIn("ccci_util_lib", json.dumps(board))
+        build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
+        for src in re.findall(r'"((?:ccci_util|eccci|ccmni|x652)/[\w./]+\.c)"', build):
+            self.assertTrue((ci.SOURCE / "platform/drivers/modem/ccci" / src).is_file(), src)
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (ci.SOURCE / "platform/drivers/modem/ccci" / src).read_text(),
+                          flags=re.S)
+            self.assertFalse("MODULE_DEVICE_TABLE" in code, src)
+            self.assertFalse("of_scan_flat_dt" in code, src)
+
+    def test_eccci_skeleton_cannot_start_the_modem(self):
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        outs = {p["out"]: p for p in manifest["providers"]}
+        for name in ["ccci_util_lib.ko", "ccmni.ko", "ccci_md_all.ko"]:
+            self.assertIs(outs[name]["autoload"], False, name)
+        build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
+        self.assertNotIn("X652_CCCI_RPC_TRNG", build)
+        self.assertNotIn("X652_CCCI_UDC", build)
+        root = ci.SOURCE / "platform/drivers/modem/ccci"
+        main = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "x652/x652_ccci_main.c").read_text(), flags=re.S)
+        gate = main[main.index("bool x652_ccci_power_on_allowed"):]
+        gate = gate[:gate.index("\n}\n")]
+        self.assertIn("return false;", gate)
+        self.assertNotIn("return true", gate)
+        # platform drivers are registered only under X652_CCCI_PROBE_HW and only with probe_hw=1
+        self.assertIn("static bool probe_hw;", main)
+        self.assertEqual(main.count("x652_ccci_probe_hw()"), 1)
+        init = main[main.index("static int __init x652_ccci_init"):]
+        self.assertLess(init.index("#ifdef X652_CCCI_PROBE_HW"), init.index("if (probe_hw)"))
+        self.assertLess(init.index("if (probe_hw)"), init.index("x652_ccci_probe_hw()"))
+        self.assertNotIn("_register()", init)
+        # CLDMA/CCIF only after the modem probed (4.9 inits the HIFs from the modem probe)
+        probe = main[main.index("static int x652_ccci_probe_hw"):]
+        probe = probe[:probe.index("\n}\n")]
+        order = [probe.index(f) for f in ["x652_ccci_rtc_register", "x652_ccci_modem_register",
+                                          "ccci_md_get_modem_by_id(MD_SYS1)", "x652_ccci_cldma_register",
+                                          "x652_ccci_ccif_register"]]
+        self.assertEqual(order, sorted(order))
+        for src, fn in [("eccci/modem_sys1.c", "static int md_cd_start(struct ccci_modem *md)\n{"),
+                        ("eccci/mt6765/md_sys1_platform.c", "static int md_cd_power_on(struct ccci_modem *md)\n{"),
+                        ("eccci/fsm/ccci_fsm.c", "static void fsm_routine_start(struct ccci_fsm_ctl *ctl,\n"),
+                        ("eccci/ccci_modem.c", "int ccci_md_force_assert(unsigned char md_id,")]:
+            code = (root / src).read_text()
+            body = code[code.index(fn):]
+            body = body[:body.index("\n}\n")]
+            self.assertIn("x652_ccci_power_on_allowed(", body, src)
+        # the FSM refuses before vcore is held or the MD is started
+        fsm = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "eccci/fsm/ccci_fsm.c").read_text(), flags=re.S)
+        start = fsm[fsm.index("static void fsm_routine_start("):]
+        self.assertLess(start.index("x652_ccci_power_on_allowed("), start.index("ccci_md_pre_start("))
+        # no 4.19-only APCCIF_CON write at system resume while the CCIF is off
+        ccif = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "eccci/hif/ccci_hif_ccif.c").read_text(), flags=re.S)
+        resume = ccif[ccif.index("static void ccci_ccif_sysresume(void)"):]
+        resume = resume[:resume.index("\n}\n")]
+        self.assertLess(resume.index("HIFCCIF_STATE_PWRON"), resume.index("APCCIF_CON"))
+        # eccci never binds x652-md-probe's node
+        for src in re.findall(r'"((?:eccci|ccci_util|ccmni|x652)/[\w./]+\.c)"', build):
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / src).read_text(), flags=re.S)
+            self.assertNotIn("mediatek,mddriver", code, src)
+        self.assertIn('#define X652_CCCI_MD_COMPAT "mediatek,mdcldma"',
+                      (root / "include/mt-plat/mtk_ccci_common.h").read_text())
+        for src in re.findall(r'"((?:eccci|ccmni|x652)/[\w./]+\.c)"', build):
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / src).read_text(), flags=re.S)
+            for line in code.splitlines():
+                self.assertFalse(re.search(r"\bmodule_init\s*\(", line) and src != "x652/x652_ccci_main.c", src)
+
     def test_load_after_orders_without_adding_a_dependency(self):
         import module_closure as mc
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,40 @@
+X652 CCCI stage M2 (ccci_md_all_m2.sh), expected output, normal Android boot
+(lines in <> vary). ccci_util_lib lines are as in ccci_util_m1.expected.
+
+== before: lsmod
+(none)
+== insmod ccci_util_lib / ccmni / ccci_md_all      each returns 0
+ccci_md_all <size> 0 - Live ...
+ccmni <size> 1 ccci_md_all, Live ...
+ccci_util_lib <size> 1 ccci_md_all, Live ...         (ccmni does not use util)
+== parameters
+N                                                    power_on
+N                                                    probe_hw
+== class
+(empty directory: no device node is created without a modem)
+== platform drivers (must not exist)
+ls: .../driver_modem: No such file or directory      (all four)
+== ccmni devices (must be none)
+(none)
+== ccci char devices (must be none)
+(none)
+== util sysfs
+LK Load MD:[Enabled](0x00000001) ...
+E-D-D-D-D (1->5)
+== dmesg since insmod
+<ccci_util_lib lines as in M1>
+[ccci0/cor]ccci core init
+[ccci0/bfm]MTU=3456/1500, pool size 256/64           (CCCI_INIT_LOG: pr_info at the default
+                                                     CCCI_LOG_CRITICAL_UART level)
+x652-ccci: eccci core ready (MD_GENERATION 6293), no platform driver registered, power_on=0 (refused)
+== after: md probe (must equal before)              no FAIL line
+== rmmod ccci_md_all / ccmni / ccci_util_lib        each returns 0
+x652-ccci: unloaded (in dmesg)
+== dmesg warnings
+(none)                                               in particular no "refused":
+                                                     nothing asks for a modem start
+
+Fail criteria: any FAIL line; a driver directory under /sys/bus/platform/drivers
+for driver_modem, ccci_hif_cldma, ccci_hif_ccif or md_ccci_rtc; any ccmni netdev;
+a changed md probe snapshot; WARNING/Oops; rmmod refusing (module refcount).
+Free memory drops by about 2 MB while loaded (skb pools: 256 x SKB_4K (3584 B) and 64 x 16 B).
