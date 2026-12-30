@@ -51,14 +51,30 @@
 #define BT_LOG_ERR              1
 #define RAW_MAX_BYTES           30
 
-static uint8_t raw_buf[RAW_MAX_BYTES * 5 + 10];
+static uint8_t raw_buf[RAW_MAX_BYTES * 5 + 10] __maybe_unused;
 extern UINT32 gBtDbgLevel;
 
-#define BT_LOG_PRT_DBG(fmt, arg...)	((void)0)
-#define BT_LOG_PRT_INFO(fmt, arg...)	((void)0)
-#define BT_LOG_PRT_WARN(fmt, arg...)	((void)0)
-#define BT_LOG_PRT_ERR(fmt, arg...)	((void)0)
-#define BT_LOG_PRT_INFO_RATELIMITED(fmt, arg...)	((void)0)
+/*
+ * X652 6.12: the reference compiles every log to nothing; the stock X652
+ * bt_drv.ko (sha256 cea50b67...) prints "[MTK-BT] %s: ..." at err (3), warn
+ * (4) and info (6) level and has no debug strings, so do the same: info and
+ * up are printed (gated by gBtDbgLevel, default BT_LOG_INFO), debug is
+ * compiled out (format still checked).
+ */
+#define BT_LOG_PRT_DBG(fmt, arg...) \
+	no_printk(PFX " %s: " fmt, __func__, ##arg)
+#define BT_LOG_PRT_INFO(fmt, arg...) \
+	do { if (gBtDbgLevel >= BT_LOG_INFO) \
+		pr_info(PFX " %s: " fmt, __func__, ##arg); } while (0)
+#define BT_LOG_PRT_WARN(fmt, arg...) \
+	do { if (gBtDbgLevel >= BT_LOG_WARN) \
+		pr_warn(PFX " %s: " fmt, __func__, ##arg); } while (0)
+#define BT_LOG_PRT_ERR(fmt, arg...) \
+	do { if (gBtDbgLevel >= BT_LOG_ERR) \
+		pr_err(PFX " %s: " fmt, __func__, ##arg); } while (0)
+#define BT_LOG_PRT_INFO_RATELIMITED(fmt, arg...) \
+	do { if (gBtDbgLevel >= BT_LOG_INFO) \
+		pr_info_ratelimited(PFX " %s: " fmt, __func__, ##arg); } while (0)
 
 #define BT_LOG_PRT_DBG_RAW(p, l, fmt, ...)	((void)0)
 
@@ -85,6 +101,22 @@ struct pm_qos_ctrl {
  * Driver will not check its range so we can provide capability of extention.
  ******************************************************************************************/
 #define DEFAULT_LEVEL 0x02 /* 0x00:OFF, 0x01: LOW POWER, 0x02: SQC, 0x03: DEBUG */
+
+/*
+ * X652 6.12: optional parts of the reference that the stock X652 bt_drv.ko
+ * does not have (no bt_dbg/register_pm_notifier/ioremap/pm_qos imports,
+ * no "bt_dbg" strings) are off: /proc/driver/bt_dbg (dbg_bt.c, not
+ * imported), the suspend-time HOST_MAILBOX register read and trace_printk.
+ */
+#ifndef BT_DBG_PROC_SUPPORT
+#define BT_DBG_PROC_SUPPORT 0
+#endif
+#ifndef BT_PM_NOTIFY_SUPPORT
+#define BT_PM_NOTIFY_SUPPORT 0
+#endif
+#ifndef BT_FTRACE_SUPPORT
+#define BT_FTRACE_SUPPORT 0
+#endif
 
 extern int  fw_log_bt_init(void);
 extern void fw_log_bt_exit(void);

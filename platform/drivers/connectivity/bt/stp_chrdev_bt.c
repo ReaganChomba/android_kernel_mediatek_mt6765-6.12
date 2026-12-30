@@ -17,7 +17,6 @@
 #include <linux/version.h>
 #include <linux/pm_qos.h>
 #include <linux/notifier.h>
-#include <linux/fb.h>
 #include <linux/suspend.h>
 
 MODULE_LICENSE("Dual BSD/GPL");
@@ -39,7 +38,6 @@ MODULE_LICENSE("Dual BSD/GPL");
 
 #define BT_BUFFER_SIZE              2048
 #define FTRACE_STR_LOG_SIZE         256
-#define REG_READL(addr) readl((volatile uint32_t *)(addr))
 
 /*******************************************************************************
 *                            P U B L I C   D A T A
@@ -51,7 +49,7 @@ MODULE_LICENSE("Dual BSD/GPL");
 ********************************************************************************
 */
 static INT32 BT_devs = 1;
-static INT32 BT_major = BT_DEV_MAJOR;
+static UINT32 BT_major = BT_DEV_MAJOR;
 module_param(BT_major, uint, 0);
 static struct cdev BT_cdev;
 #if CREATE_NODE_DYNAMIC
@@ -71,7 +69,7 @@ static INT32 flag;
 static INT32 bt_ftrace_flag;
 static bool btonflag = 0;
 UINT32 gBtDbgLevel = BT_LOG_INFO;
-#ifndef CONFIG_MTK_ENABLE_GMO
+#if BT_DBG_PROC_SUPPORT
 struct bt_dbg_st g_bt_dbg_st;
 #endif
 #if (PM_QOS_CONTROL == 1)
@@ -94,7 +92,7 @@ static loff_t rd_offset;
 *                              F U N C T I O N S
 ********************************************************************************
 */
-#ifndef CONFIG_MTK_ENABLE_GMO
+#if BT_DBG_PROC_SUPPORT
 extern int bt_dev_dbg_init(void);
 extern int bt_dev_dbg_deinit(void);
 extern int bt_dev_dbg_set_state(bool turn_on);
@@ -115,9 +113,9 @@ static inline int bt_dev_dbg_set_state(bool turn_on)
 }
 #endif
 
-static INT32 ftrace_print(const PINT8 str, ...)
+static __printf(1, 2) INT32 ftrace_print(const PINT8 str, ...)
 {
-#ifdef CONFIG_TRACING
+#if BT_FTRACE_SUPPORT && defined(CONFIG_TRACING)
 	va_list args;
 	int ret = 0;
 	INT8 temp_string[FTRACE_STR_LOG_SIZE];
@@ -151,15 +149,16 @@ static size_t bt_report_hw_error(char *buf, size_t count, loff_t *f_pos)
 	return bytes_read;
 }
 
-static uint32_t inline bt_read_cr(unsigned char *cr_name, uint32_t addr)
+#if BT_PM_NOTIFY_SUPPORT
+static inline uint32_t bt_read_cr(unsigned char *cr_name, uint32_t addr)
 {
 	uint32_t value = 0;
-	uint8_t *base = ioremap_nocache(addr, 0x10);
+	void __iomem *base = ioremap(addr, 0x10);	/* 6.12: no ioremap_nocache */
 
 	if (base == NULL) {
 		BT_LOG_PRT_WARN("remapping 0x%08x fail\n", addr);
 	} else {
-		value = REG_READL(base);
+		value = readl(base);
 		iounmap(base);
 		BT_LOG_PRT_INFO("%s[0x%08x], read[0x%08x]\n", cr_name, addr, value);
 	}
@@ -252,6 +251,10 @@ static void bt_pm_notify_unregister(void)
 {
 	unregister_pm_notifier(&bt_pm_notifier);
 }
+#else
+static inline int bt_pm_notify_register(void) { return 0; }
+static inline void bt_pm_notify_unregister(void) { }
+#endif /* BT_PM_NOTIFY_SUPPORT */
 
 /*******************************************************************
 *  WHOLE CHIP RESET message handler
@@ -347,9 +350,9 @@ static VOID BT_event_cb(VOID)
 	ftrace_print("%s wake_up triggered", __func__);
 }
 
-unsigned int BT_poll(struct file *filp, poll_table *wait)
+static __poll_t BT_poll(struct file *filp, poll_table *wait)
 {
-	UINT32 mask = 0;
+	__poll_t mask = 0;
 
 	if ((mtk_wcn_stp_is_rxqueue_empty(BT_TASK_INDX) && rstflag == 0) ||
 	    (rstflag == 1) || (rstflag == 3)) {
@@ -365,14 +368,14 @@ unsigned int BT_poll(struct file *filp, poll_table *wait)
 		 */
 		if (!((mtk_wcn_stp_is_rxqueue_empty(BT_TASK_INDX) && rstflag == 0) ||
 		      (rstflag == 1) || (rstflag == 3)))
-			mask |= POLLIN | POLLRDNORM;	/* Readable */
+			mask |= EPOLLIN | EPOLLRDNORM;	/* Readable */
 	} else {
 		/* BT rx queue has valid data, or whole chip reset end, have not sent Hardware Error event yet */
-		mask |= POLLIN | POLLRDNORM;	/* Readable */
+		mask |= EPOLLIN | EPOLLRDNORM;	/* Readable */
 	}
 
 	/* Do we need condition here? */
-	mask |= POLLOUT | POLLWRNORM;	/* Writable */
+	mask |= EPOLLOUT | EPOLLWRNORM;	/* Writable */
 	ftrace_print("%s: return mask = 0x%04x", __func__, mask);
 
 	return mask;
@@ -398,6 +401,23 @@ static ssize_t __bt_write(const PUINT8 buffer, size_t count)
 	return retval;
 }
 
+/*
+ * X652 6.12: the 4.9 reader sleeps in wait_event(BT_wq, flag != 0), i.e. a
+ * blocking read() with no rx data is unkillable (D state) until the chip
+ * sends something. Same condition and flag handling, but a signal now ends
+ * the wait with -ERESTARTSYS, so a stuck reader (a HAL being killed, a test
+ * shell under timeout) can exit and release /dev/stpbt (= BT func off).
+ * Readers that open O_NONBLOCK (stock libbluetooth_mtk init_uart: O_RDWR |
+ * O_NOCTTY | O_NONBLOCK) never get here.
+ */
+static int bt_wait_rx(void)
+{
+	if (wait_event_interruptible(BT_wq, flag != 0))
+		return -ERESTARTSYS;
+	flag = 0;
+	return 0;
+}
+
 ssize_t send_hci_frame(const PUINT8 buff, size_t count)
 {
 	ssize_t retval = 0;
@@ -419,7 +439,7 @@ ssize_t send_hci_frame(const PUINT8 buff, size_t count)
 	return retval;
 }
 
-ssize_t BT_write_iter(struct kiocb *iocb, struct iov_iter *from)
+static ssize_t BT_write_iter(struct kiocb *iocb, struct iov_iter *from)
 {
 	INT32 retval = 0;
 	size_t count = iov_iter_count(from);
@@ -456,7 +476,7 @@ OUT:
 	return retval;
 }
 
-ssize_t BT_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t BT_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
 	INT32 retval = 0;
 
@@ -492,7 +512,7 @@ OUT:
 	return retval;
 }
 
-ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 {
 	INT32 retval = 0;
 
@@ -513,8 +533,11 @@ ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos
 				goto OUT;
 			}
 
-			wait_event(BT_wq, flag != 0);
-			flag = 0;
+			/* X652 6.12: interruptible (4.9: wait_event), see bt_wait_rx() */
+			if (bt_wait_rx()) {
+				retval = -ERESTARTSYS;
+				goto OUT;
+			}
 		}
 		/*
 		 * Reset end, send Hardware Error event to stack only once.
@@ -557,10 +580,12 @@ ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos
 				goto OUT;
 			}
 
-			wait_event(BT_wq, flag != 0);
-			flag = 0;
+			if (bt_wait_rx()) {
+				retval = -ERESTARTSYS;
+				goto OUT;
+			}
 		} else {	/* Got something from STP driver */
-#ifndef CONFIG_MTK_ENABLE_GMO
+#if BT_DBG_PROC_SUPPORT
 			// for bt_dbg user trx function
 			if (g_bt_dbg_st.trx_enable) {
 				g_bt_dbg_st.trx_cb(i_buf, retval);
@@ -598,7 +623,7 @@ OUT:
 }
 
 /* int BT_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg) */
-long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	INT32 retval = 0;
 	UINT32 reason;
@@ -607,6 +632,7 @@ long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	BT_LOG_PRT_DBG("cmd: 0x%08x\n", cmd);
 
 	switch (cmd) {
+	case 0x4001b000: /* stock legacy one-byte assert encoding (X652 4.9 adapt_radio_x652.py) */
 	case COMBO_IOCTL_FW_ASSERT:
 		/* Trigger FW assert for debug */
 		reason = (UINT32)arg & 0xFFFF;
@@ -650,7 +676,7 @@ long BT_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	return retval;
 }
 
-long BT_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long BT_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	return BT_unlocked_ioctl(filp, cmd, arg);
 }
@@ -767,7 +793,7 @@ static int BT_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
-const struct file_operations BT_fops = {
+static const struct file_operations BT_fops = {
 	.open = BT_open,
 	.release = BT_close,
 	.read = BT_read,
@@ -784,6 +810,8 @@ static int BT_init(void)
 	dev_t dev;
 	INT32 alloc_ret = 0;
 	INT32 cdv_err = 0;
+	int cdev_added = 0;
+
 	dev = MKDEV(BT_major, 0);
 
 	/* Initialize wait queue */
@@ -803,6 +831,7 @@ static int BT_init(void)
 	alloc_ret = register_chrdev_region(dev, BT_devs, BT_DRIVER_NAME);
 	if (alloc_ret) {
 		BT_LOG_PRT_ERR("Failed to register device numbers\n");
+		wakeup_source_unregister(bt_wakelock);
 		return alloc_ret;
 	}
 
@@ -812,14 +841,19 @@ static int BT_init(void)
 	cdv_err = cdev_add(&BT_cdev, dev, BT_devs);
 	if (cdv_err)
 		goto error;
+	cdev_added = 1;
 
 #if CREATE_NODE_DYNAMIC /* mknod replace */
-	stpbt_class = class_create(THIS_MODULE, "stpbt");
-	if (IS_ERR(stpbt_class))
+	stpbt_class = class_create("stpbt");	/* 6.4: no owner argument */
+	if (IS_ERR(stpbt_class)) {
+		cdv_err = PTR_ERR(stpbt_class);
 		goto error;
+	}
 	stpbt_dev = device_create(stpbt_class, NULL, dev, NULL, "stpbt");
-	if (IS_ERR(stpbt_dev))
+	if (IS_ERR(stpbt_dev)) {
+		cdv_err = PTR_ERR(stpbt_dev);
 		goto error;
+	}
 #endif
 
 	BT_LOG_PRT_INFO("%s driver(major %d) installed\n", BT_DRIVER_NAME, BT_major);
@@ -847,13 +881,19 @@ error:
 		stpbt_class = NULL;
 	}
 #endif
-	if (cdv_err == 0)
+	/* X652 6.12: 4.9 tested cdv_err == 0 here, which skipped cdev_del()
+	 * after a class/device failure, and returned -1; now the cdev is removed
+	 * whenever it was added, the wake source is released and the error code
+	 * is passed on.
+	 */
+	if (cdev_added)
 		cdev_del(&BT_cdev);
 
 	if (alloc_ret == 0)
 		unregister_chrdev_region(dev, BT_devs);
 
-	return -1;
+	wakeup_source_unregister(bt_wakelock);
+	return cdv_err ? cdv_err : -ENODEV;
 }
 
 static void BT_exit(void)
