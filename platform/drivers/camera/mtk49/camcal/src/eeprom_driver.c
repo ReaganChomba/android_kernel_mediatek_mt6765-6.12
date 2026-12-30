@@ -219,8 +219,7 @@ static struct stCAM_CAL_CMD_INFO_STRUCT *EEPROM_get_cmd_info_ex
 /**************************************************
  * EEPROM_HW_i2c_probe
  **************************************************/
-static int EEPROM_HW_i2c_probe
-	(struct i2c_client *client, const struct i2c_device_id *id)
+static int EEPROM_HW_i2c_probe(struct i2c_client *client)
 {
 	/* get sensor i2c client */
 	spin_lock(&g_spinLock);
@@ -244,16 +243,14 @@ static int EEPROM_HW_i2c_probe
 /**********************************************
  * CAMERA_HW_i2c_remove
  **********************************************/
-static int EEPROM_HW_i2c_remove(struct i2c_client *client)
+static void EEPROM_HW_i2c_remove(struct i2c_client *client)
 {
-	return 0;
 }
 
 /***********************************************
  * EEPROM_HW_i2c_probe2
  ***********************************************/
-static int EEPROM_HW_i2c_probe2
-	(struct i2c_client *client, const struct i2c_device_id *id)
+static int EEPROM_HW_i2c_probe2(struct i2c_client *client)
 {
 	/* get sensor i2c client */
 	spin_lock(&g_spinLock);
@@ -275,16 +272,14 @@ static int EEPROM_HW_i2c_probe2
 /********************************************************
  * CAMERA_HW_i2c_remove2
  ********************************************************/
-static int EEPROM_HW_i2c_remove2(struct i2c_client *client)
+static void EEPROM_HW_i2c_remove2(struct i2c_client *client)
 {
-	return 0;
 }
 
 /********************************************************
  * EEPROM_HW_i2c_probe3
  ********************************************************/
-static int EEPROM_HW_i2c_probe3
-	(struct i2c_client *client, const struct i2c_device_id *id)
+static int EEPROM_HW_i2c_probe3(struct i2c_client *client)
 {
 	/* get sensor i2c client */
 	spin_lock(&g_spinLock);
@@ -306,9 +301,8 @@ static int EEPROM_HW_i2c_probe3
 /*************************************************************
  * CAMERA_HW_i2c_remove3
  *************************************************************/
-static int EEPROM_HW_i2c_remove3(struct i2c_client *client)
+static void EEPROM_HW_i2c_remove3(struct i2c_client *client)
 {
-	return 0;
 }
 
 /*************************************************************
@@ -404,23 +398,19 @@ static int EEPROM_HW_probe(struct platform_device *pdev)
 /*******************************************************
  * EEPROM_HW_remove()
  *******************************************************/
-static int EEPROM_HW_remove(struct platform_device *pdev)
+/* X652 6.12: i2c probe has one argument; remove callbacks return void */
+static void EEPROM_HW_remove(struct platform_device *pdev)
 {
 	i2c_del_driver(&EEPROM_HW_i2c_driver);
 	i2c_del_driver(&EEPROM_HW_i2c_driver2);
 	i2c_del_driver(&EEPROM_HW_i2c_driver3);
-	return 0;
 }
 
 /******************************************************
  *
  ******************************************************/
-static struct platform_device g_platDev = {
-	.name = CAM_CAL_DRV_NAME,
-	.id = 0,
-	.dev = {
-		}
-};
+/* X652 6.12: a registered device needs a release(); _simple() has one */
+static struct platform_device *g_platDev;
 
 
 static struct platform_driver g_stEEPROM_HW_Driver = {
@@ -435,118 +425,12 @@ static struct platform_driver g_stEEPROM_HW_Driver = {
 
 /************************************************/
 
-#ifdef CONFIG_COMPAT
-static int compat_put_cal_info_struct
-	(struct COMPAT_stCAM_CAL_INFO_STRUCT __user *data32,
-		struct stCAM_CAL_INFO_STRUCT __user *data)
-{
-	compat_uptr_t p;
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data->u4Offset);
-	err |= put_user(i, &data32->u4Offset);
-	err |= get_user(i, &data->u4Length);
-	err |= put_user(i, &data32->u4Length);
-	err |= get_user(i, &data->sensorID);
-	err |= put_user(i, &data32->sensorID);
-	err |= get_user(i, &data->deviceID);
-	err |= put_user(i, &data32->deviceID);
-
-	/* Assume pointer is not change */
-#if 1
-	err |= get_user(p, (compat_uptr_t *) &data->pu1Params);
-	err |= put_user(p, &data32->pu1Params);
-#endif
-	return err;
-}
-
-static int EEPROM_compat_get_info
-	(struct COMPAT_stCAM_CAL_INFO_STRUCT __user *data32,
-		struct stCAM_CAL_INFO_STRUCT __user *data)
-{
-	compat_uptr_t p;
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data32->u4Offset);
-	err |= put_user(i, &data->u4Offset);
-	err |= get_user(i, &data32->u4Length);
-	err |= put_user(i, &data->u4Length);
-	err |= get_user(i, &data32->sensorID);
-	err |= put_user(i, &data->sensorID);
-	err |= get_user(i, &data32->deviceID);
-	err |= put_user(i, &data->deviceID);
-
-	err |= get_user(p, &data32->pu1Params);
-	err |= put_user(compat_ptr(p), &data->pu1Params);
-
-	return err;
-}
-
-/*************************************************
- * ioctl
- *************************************************/
-
-static long EEPROM_drv_compat_ioctl
-	(struct file *filp, unsigned int cmd, unsigned long arg)
-{
-	long ret;
-
-	struct COMPAT_stCAM_CAL_INFO_STRUCT __user *data32;
-	struct stCAM_CAL_INFO_STRUCT __user *data;
-	int err;
-
-	if (!filp->f_op || !filp->f_op->unlocked_ioctl)
-		return -ENOTTY;
-
-	switch (cmd) {
-
-	case COMPAT_CAM_CALIOC_G_READ:{
-			data32 = compat_ptr(arg);
-			data = compat_alloc_user_space(sizeof(*data));
-			if (data == NULL)
-				return -EFAULT;
-
-			err = EEPROM_compat_get_info(data32, data);
-			if (err)
-				return err;
-
-			ret = filp->f_op->unlocked_ioctl(filp,
-				CAM_CALIOC_G_READ, (unsigned long)data);
-			err = compat_put_cal_info_struct(data32, data);
-
-			if (err != 0)
-				pr_debug("getinfo_struct failed\n");
-
-			return ret;
-		}
-
-	case COMPAT_CAM_CALIOC_S_WRITE:{
-				/*Note: Write Command is Unverified! */
-			data32 = compat_ptr(arg);
-			data = compat_alloc_user_space(sizeof(*data));
-			if (data == NULL)
-				return -EFAULT;
-
-			err = EEPROM_compat_get_info(data32, data);
-			if (err)
-				return err;
-
-			ret = filp->f_op->unlocked_ioctl(filp,
-				CAM_CALIOC_S_WRITE, (unsigned long)data);
-			if (err != 0)
-				pr_debug("getinfo_struct failed\n");
-
-			return ret;
-		}
-	default:
-		return -ENOIOCTLCMD;
-	}
-
-}
-
-#endif
+/*
+ * X652 6.12: the 4.9 compat_ioctl rewrote the 32-bit struct into
+ * compat_alloc_user_space(), which no longer exists. The only user of
+ * /dev/CAM_CAL_DRV is the 64-bit vendor/lib64/libcameracustom.so (there is
+ * no 32-bit copy), so there is no .compat_ioctl.
+ */
 
 #define NEW_UNLOCK_IOCTL
 #ifndef NEW_UNLOCK_IOCTL
@@ -769,9 +653,6 @@ static const struct file_operations g_stCAM_CAL_fops1 = {
 	.open = EEPROM_drv_open,
 	.release = EEPROM_drv_release,
 	/*.ioctl = CAM_CAL_Ioctl */
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = EEPROM_drv_compat_ioctl,
-#endif
 	.unlocked_ioctl = EEPROM_drv_ioctl
 };
 
@@ -811,15 +692,19 @@ static inline int EEPROM_chrdev_register(void)
 
 	if (cdev_add(g_charDrv, g_devNum, 1)) {
 		pr_debug("Attatch file operation failed\n");
+		kobject_put(&g_charDrv->kobj);
 		unregister_chrdev_region(g_devNum, 1);
 		return -EAGAIN;
 	}
 
-	g_drvClass = class_create(THIS_MODULE, "CAM_CALdrv1");
+	/* X652 6.12: class_create() lost its owner argument */
+	g_drvClass = class_create("CAM_CALdrv1");
 	if (IS_ERR(g_drvClass)) {
 		int ret = PTR_ERR(g_drvClass);
 
 		pr_debug("Unable to create class, err = %d\n", ret);
+		cdev_del(g_charDrv);
+		unregister_chrdev_region(g_devNum, 1);
 		return ret;
 	}
 	device = device_create(g_drvClass, NULL, g_devNum, NULL,
@@ -831,11 +716,11 @@ static inline int EEPROM_chrdev_register(void)
 
 static void EEPROM_chrdev_unregister(void)
 {
-	/*Release char driver */
-
-	class_destroy(g_drvClass);
+	/*Release char driver (X652 6.12: the device before its class) */
 
 	device_destroy(g_drvClass, g_devNum);
+
+	class_destroy(g_drvClass);
 
 	cdev_del(g_charDrv);
 
@@ -855,12 +740,21 @@ static int __init EEPROM_drv_init(void)
 		return -ENODEV;
 	}
 
-	if (platform_device_register(&g_platDev)) {
+	g_platDev = platform_device_register_simple(CAM_CAL_DRV_NAME, 0,
+						    NULL, 0);
+	if (IS_ERR(g_platDev)) {
 		pr_debug("failed to register EEPROM device");
+		platform_driver_unregister(&g_stEEPROM_HW_Driver);
 		return -ENODEV;
 	}
 
-	EEPROM_chrdev_register();
+	/* X652 6.12: 4.9 ignored a failure here */
+	if (EEPROM_chrdev_register()) {
+		platform_device_unregister(g_platDev);
+		platform_driver_unregister(&g_stEEPROM_HW_Driver);
+		return -EAGAIN;
+	}
+	pr_info("x652-camcal: /dev/%s ready\n", CAM_CAL_DRV_NAME);
 
 	pr_debug("EEPROM_drv_init End!\n");
 	return 0;
@@ -869,7 +763,7 @@ static int __init EEPROM_drv_init(void)
 static void __exit EEPROM_drv_exit(void)
 {
 
-	platform_device_unregister(&g_platDev);
+	platform_device_unregister(g_platDev);
 	platform_driver_unregister(&g_stEEPROM_HW_Driver);
 
 	EEPROM_chrdev_unregister();

@@ -87,54 +87,17 @@ static int g_OisPosIdx;
 static struct stAF_OisPosInfo OisPosInfo;
 /* ------------------------- */
 
+/*
+ * X652 6.12: only the two actuators the X652 uses. The 4.9 table listed 20
+ * (all built in); the X652 libcameracustom names DW9714AF and FP5510E2AF
+ * only, and the 4.9 defconfig selects those two (x652_h627_defconfig:1672,
+ * 1680). Order as in 4.9.
+ */
 static struct stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
-	{1, AFDRV_AK7371AF, AK7371AF_SetI2Cclient, AK7371AF_Ioctl,
-	 AK7371AF_Release, AK7371AF_GetFileName, NULL},
-	{1, AFDRV_BU6424AF, BU6424AF_SetI2Cclient, BU6424AF_Ioctl,
-	 BU6424AF_Release, BU6424AF_GetFileName, NULL},
-	{1, AFDRV_BU6429AF, BU6429AF_SetI2Cclient, BU6429AF_Ioctl,
-	 BU6429AF_Release, BU6429AF_GetFileName, NULL},
-	{1, AFDRV_BU64748AF, bu64748af_SetI2Cclient_Main, bu64748af_Ioctl_Main,
-	 bu64748af_Release_Main, bu64748af_GetFileName_Main, NULL},
-	{1,
-#ifdef CONFIG_MTK_LENS_BU63165AF_SUPPORT
-	 AFDRV_BU63165AF, BU63165AF_SetI2Cclient, BU63165AF_Ioctl,
-	 BU63165AF_Release, BU63165AF_GetFileName, NULL
-#else
-	 AFDRV_BU63169AF, BU63169AF_SetI2Cclient, BU63169AF_Ioctl,
-	 BU63169AF_Release, BU63169AF_GetFileName, NULL
-#endif
-	},
 	{1, AFDRV_DW9714AF, DW9714AF_SetI2Cclient, DW9714AF_Ioctl,
 	 DW9714AF_Release, DW9714AF_GetFileName, NULL},
-	{1, AFDRV_DW9718SAF, DW9718SAF_SetI2Cclient, DW9718SAF_Ioctl,
-	 DW9718SAF_Release, DW9718SAF_GetFileName, NULL},
-	{1, AFDRV_DW9719TAF, DW9719TAF_SetI2Cclient, DW9719TAF_Ioctl,
-	 DW9719TAF_Release, DW9719TAF_GetFileName, NULL},
-	{1, AFDRV_LC898212XDAF, LC898212XDAF_SetI2Cclient, LC898212XDAF_Ioctl,
-	 LC898212XDAF_Release, LC898212XDAF_GetFileName, NULL},
-	{1, AFDRV_DW9814AF, DW9814AF_SetI2Cclient, DW9814AF_Ioctl,
-	 DW9814AF_Release, DW9814AF_GetFileName, NULL},
 	{1, AFDRV_FP5510E2AF, FP5510E2AF_SetI2Cclient, FP5510E2AF_Ioctl,
 	 FP5510E2AF_Release, FP5510E2AF_GetFileName, NULL},
-	{1, AFDRV_DW9718AF, DW9718AF_SetI2Cclient, DW9718AF_Ioctl,
-	 DW9718AF_Release, DW9718AF_GetFileName, NULL},
-	{1, AFDRV_LC898212AF, LC898212AF_SetI2Cclient, LC898212AF_Ioctl,
-	 LC898212AF_Release, LC898212AF_GetFileName, NULL},
-	{1, AFDRV_LC898214AF, LC898214AF_SetI2Cclient, LC898214AF_Ioctl,
-	 LC898214AF_Release, LC898214AF_GetFileName, NULL},
-	{1, AFDRV_LC898217AF, LC898217AF_SetI2Cclient, LC898217AF_Ioctl,
-	 LC898217AF_Release, LC898217AF_GetFileName, NULL},
-	{1, AFDRV_LC898217AFA, LC898217AFA_SetI2Cclient, LC898217AFA_Ioctl,
-	 LC898217AFA_Release, LC898217AFA_GetFileName, NULL},
-	{1, AFDRV_LC898217AFB, LC898217AFB_SetI2Cclient, LC898217AFB_Ioctl,
-	 LC898217AFB_Release, LC898217AFB_GetFileName, NULL},
-	{1, AFDRV_LC898217AFC, LC898217AFC_SetI2Cclient, LC898217AFC_Ioctl,
-	 LC898217AFC_Release, LC898217AFC_GetFileName, NULL},
-	{1, AFDRV_LC898122AF, LC898122AF_SetI2Cclient, LC898122AF_Ioctl,
-	 LC898122AF_Release, LC898122AF_GetFileName, NULL},
-	{1, AFDRV_WV511AAF, WV511AAF_SetI2Cclient, WV511AAF_Ioctl,
-	 WV511AAF_Release, WV511AAF_GetFileName, NULL},
 };
 
 static struct stAF_DrvList *g_pstAF_CurDrv;
@@ -171,7 +134,10 @@ void AFRegulatorCtrl(int Stage)
 				kd_node = lens_device->of_node;
 				lens_device->of_node = node;
 
-				#if defined(CONFIG_MACH_MT6765)
+				/* X652 6.12: the 4.9 MT6765 branch
+				 * (CONFIG_MACH_MT6765=y, defconfig:340)
+				 */
+				#if 1
 				regVCAMAF =
 					regulator_get(lens_device, "vldo28");
 				#else
@@ -180,6 +146,9 @@ void AFRegulatorCtrl(int Stage)
 				#endif
 
 				LOG_INF("[Init] regulator_get %p\n", regVCAMAF);
+				/* X652 6.12: the 4.9 code tested NULL only */
+				if (IS_ERR(regVCAMAF))
+					regVCAMAF = NULL;
 
 				lens_device->of_node = kd_node;
 			}
@@ -235,66 +204,18 @@ void AFRegulatorCtrl(int Stage)
 }
 #endif
 
-#ifdef CONFIG_MACH_MT6765
-static int DrvPwrDn1 = 1;
-static int DrvPwrDn2 = 1;
-static int DrvPwrDn3 = 1;
-#endif
-
+/*
+ * X652 6.12: on MT6765, 4.9 AF_PowerDown() sent the LC898217AF, DW9718SAF
+ * and BU64748AF standby sequences to this client and called
+ * MAIN2AF_PowerDown() (main_lens.c 4.9:238-298). None of those actuators is
+ * on the X652 (the HAL knows only DW9714AF and FP5510E2AF, and main2 has no
+ * AF here), and DW9718SAF shares DW9714AF's 0x0c address, so its standby
+ * write would land on the X652 actuator. Nothing is sent.
+ */
 void AF_PowerDown(void)
 {
-	if (g_pstAF_I2Cclient != NULL) {
-#if defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6771) ||              \
-	defined(CONFIG_MACH_MT6775)
-		LC898217AF_PowerDown(g_pstAF_I2Cclient, &g_s4AF_Opened);
-#endif
-
-#ifdef CONFIG_MTK_LENS_AK7371AF_SUPPORT
-		AK7371AF_PowerDown(g_pstAF_I2Cclient, &g_s4AF_Opened);
-#endif
-
-#ifdef CONFIG_MACH_MT6758
-		AK7371AF_PowerDown(g_pstAF_I2Cclient, &g_s4AF_Opened);
-
-		BU63169AF_PowerDown(g_pstAF_I2Cclient, &g_s4AF_Opened);
-#endif
-
-#ifdef CONFIG_MACH_MT6765
-		int Ret1 = 0, Ret2 = 0, Ret3 = 0;
-
-		if (DrvPwrDn1) {
-			Ret1 = LC898217AF_PowerDown(g_pstAF_I2Cclient,
-						&g_s4AF_Opened);
-		}
-
-		if (DrvPwrDn2) {
-			Ret2 = DW9718SAF_PowerDown(g_pstAF_I2Cclient,
-						&g_s4AF_Opened);
-		}
-
-		if (DrvPwrDn3) {
-			Ret3 = bu64748af_PowerDown_Main(g_pstAF_I2Cclient,
-						&g_s4AF_Opened);
-		}
-
-		if (DrvPwrDn1 && DrvPwrDn2 && DrvPwrDn3) {
-			if (Ret1 < 0)
-				DrvPwrDn1 = 0;
-			if (Ret2 < 0)
-				DrvPwrDn2 = 0;
-			if (Ret3 < 0)
-				DrvPwrDn3 = 0;
-
-		}
-			LOG_INF("%d/%d , %d/%d, %d/%d\n", Ret1, DrvPwrDn1,
-				Ret2, DrvPwrDn2, Ret3, DrvPwrDn3);
-#endif
-
-#ifdef CONFIG_MACH_MT6761
-		DW9718SAF_PowerDown(g_pstAF_I2Cclient, &g_s4AF_Opened);
-#endif
-	}
-	MAIN2AF_PowerDown();
+	if (g_pstAF_I2Cclient != NULL)
+		LOG_INF("no X652 actuator power-down sequence\n");
 }
 EXPORT_SYMBOL(AF_PowerDown);
 
@@ -328,14 +249,8 @@ static long AF_SetMotorName(__user struct stAF_MotorName *pstMotorName)
 
 static inline int64_t getCurNS(void)
 {
-	int64_t ns;
-	struct timespec time;
-
-	time.tv_sec = time.tv_nsec = 0;
-	get_monotonic_boottime(&time);
-	ns = time.tv_sec * 1000000000LL + time.tv_nsec;
-
-	return ns;
+	/* X652 6.12: get_monotonic_boottime(struct timespec) is gone */
+	return ktime_get_boottime_ns();
 }
 
 /* OIS/EIS Timer & Workqueue */
@@ -632,24 +547,33 @@ static inline int Register_AF_CharDrv(void)
 	if (cdev_add(g_pAF_CharDrv, g_AF_devno, 1)) {
 		LOG_INF("Attatch file operation failed\n");
 
+		kobject_put(&g_pAF_CharDrv->kobj);
 		unregister_chrdev_region(g_AF_devno, 1);
 
 		return -EAGAIN;
 	}
 
-	actuator_class = class_create(THIS_MODULE, AF_DRIVER_CLASS_NAME);
+	/* X652 6.12: class_create() lost its owner argument */
+	actuator_class = class_create(AF_DRIVER_CLASS_NAME);
 	if (IS_ERR(actuator_class)) {
 		int ret = PTR_ERR(actuator_class);
 
 		LOG_INF("Unable to create class, err = %d\n", ret);
+		cdev_del(g_pAF_CharDrv);
+		unregister_chrdev_region(g_AF_devno, 1);
 		return ret;
 	}
 
 	lens_device = device_create(actuator_class, NULL, g_AF_devno, NULL,
 				    AF_DRVNAME);
 
-	if (lens_device == NULL)
+	if (IS_ERR_OR_NULL(lens_device)) {
+		lens_device = NULL;
+		class_destroy(actuator_class);
+		cdev_del(g_pAF_CharDrv);
+		unregister_chrdev_region(g_AF_devno, 1);
 		return -EIO;
+	}
 
 	LOG_INF("End\n");
 	return 0;
@@ -659,23 +583,23 @@ static inline void Unregister_AF_CharDrv(void)
 {
 	LOG_INF("Start\n");
 
-	/* Release char driver */
-	cdev_del(g_pAF_CharDrv);
-
-	unregister_chrdev_region(g_AF_devno, 1);
-
+	/* Release char driver (X652 6.12: device first, then the number) */
 	device_destroy(actuator_class, g_AF_devno);
 
 	class_destroy(actuator_class);
+
+	cdev_del(g_pAF_CharDrv);
+
+	unregister_chrdev_region(g_AF_devno, 1);
 
 	LOG_INF("End\n");
 }
 
 /* //////////////////////////////////////////////////////////////////// */
 
-static int AF_i2c_probe(struct i2c_client *client,
-			const struct i2c_device_id *id);
-static int AF_i2c_remove(struct i2c_client *client);
+/* X652 6.12: i2c probe has one argument, remove returns void */
+static int AF_i2c_probe(struct i2c_client *client);
+static void AF_i2c_remove(struct i2c_client *client);
 static const struct i2c_device_id AF_i2c_id[] = {{AF_DRVNAME, 0}, {} };
 
 /* TOOL : kernel-3.10\tools\dct */
@@ -696,14 +620,24 @@ static struct i2c_driver AF_i2c_driver = {
 	.id_table = AF_i2c_id,
 };
 
-static int AF_i2c_remove(struct i2c_client *client)
+/* X652 6.12: a module must drop its char device (4.9 was built in) */
+static void AF_i2c_remove(struct i2c_client *client)
 {
-	return 0;
+	if (g_pstAF_I2Cclient != client)
+		return;
+#if !defined(CONFIG_MTK_LEGACY)
+	if (regVCAMAF) {
+		AFRegulatorCtrl(2);
+		regulator_put(regVCAMAF);
+		regVCAMAF = NULL;
+	}
+#endif
+	Unregister_AF_CharDrv();
+	g_pstAF_I2Cclient = NULL;
 }
 
 /* Kirby: add new-style driver {*/
-static int AF_i2c_probe(struct i2c_client *client,
-			const struct i2c_device_id *id)
+static int AF_i2c_probe(struct i2c_client *client)
 {
 	int i4RetValue = 0;
 
@@ -738,10 +672,9 @@ static int AF_probe(struct platform_device *pdev)
 	return i2c_add_driver(&AF_i2c_driver);
 }
 
-static int AF_remove(struct platform_device *pdev)
+static void AF_remove(struct platform_device *pdev)
 {
 	i2c_del_driver(&AF_i2c_driver);
-	return 0;
 }
 
 static int AF_suspend(struct platform_device *pdev, pm_message_t mesg)
@@ -764,8 +697,8 @@ static struct platform_driver g_stAF_Driver = {
 		.name = PLATFORM_DRIVER_NAME, .owner = THIS_MODULE,
 	} };
 
-static struct platform_device g_stAF_device = {
-	.name = PLATFORM_DRIVER_NAME, .id = 0, .dev = {} };
+/* X652 6.12: a registered device needs a release(); _simple() has one */
+static struct platform_device *g_pstAF_device;
 
 static int __init MAINAF_i2C_init(void)
 {
@@ -773,13 +706,16 @@ static int __init MAINAF_i2C_init(void)
 	i2c_register_board_info(LENS_I2C_BUSNUM, &kd_lens_dev, 1);
 #endif
 
-	if (platform_device_register(&g_stAF_device)) {
+	g_pstAF_device = platform_device_register_simple(
+				PLATFORM_DRIVER_NAME, 0, NULL, 0);
+	if (IS_ERR(g_pstAF_device)) {
 		LOG_INF("failed to register AF driver\n");
 		return -ENODEV;
 	}
 
 	if (platform_driver_register(&g_stAF_Driver)) {
 		LOG_INF("Failed to register AF driver\n");
+		platform_device_unregister(g_pstAF_device);
 		return -ENODEV;
 	}
 
@@ -789,6 +725,7 @@ static int __init MAINAF_i2C_init(void)
 static void __exit MAINAF_i2C_exit(void)
 {
 	platform_driver_unregister(&g_stAF_Driver);
+	platform_device_unregister(g_pstAF_device);
 }
 module_init(MAINAF_i2C_init);
 module_exit(MAINAF_i2C_exit);

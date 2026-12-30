@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Native storage and lock ownership for the recovered X652 camera slices. */
 #include <linux/spinlock.h>
+#include <linux/export.h>
 #include "samsung_timing.h"
 #include "main2_lifecycle.h"
 #include "gc5035_state.h"
@@ -10,6 +11,9 @@ u8 x652_gc5035_address_selector;
 u32 x652_gc5035_gain_ratio = 256; /* ELF word at 0xffffff80097ca1e0 */
 u8 x652_gc5035_otp_state[58];
 u16 x652_otp_word_at_1851, x652_otp_word_at_1853;
+/* X652 6.12: cam_cal (x652_sensorotp.c) is its own module, x652-camcal.ko */
+EXPORT_SYMBOL_GPL(x652_otp_word_at_1851);
+EXPORT_SYMBOL_GPL(x652_otp_word_at_1853);
 static DEFINE_SPINLOCK(gc5035_lock);
 void x652_gc5035_lock(void) { spin_lock(&gc5035_lock); }
 void x652_gc5035_unlock(void) { spin_unlock(&gc5035_lock); }

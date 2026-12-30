@@ -78,23 +78,25 @@
       "reason": "Own package, outside the donor imgsensor tree. Donor MT6765 imgsensor (isp4_c) has no DDK target and no X652 sensor drivers. x652-smi: SMI common/larb2/larb3 power and the 4.9 smi_legacy settings + /dev/MTK_SMI (the donor smi is the mmqos/iommu stack, not used)."
     },
     {
-      "path": "kernel_device_modules-6.12/drivers/media/platform/x652/imgsensor/BUILD.bazel",
+      "path": "kernel_device_modules-6.12/drivers/media/platform/x652/mtk49/BUILD.bazel",
       "create": true,
-      "append_file": "platform/ddk/drivers_camera_imgsensor.BUILD",
+      "append_file": "platform/ddk/drivers_camera_mtk49.BUILD",
       "copy_port_tree": [
         {
-          "source": "platform/drivers/camera/imgsensor",
+          "source": "platform/drivers/camera/mtk49",
           "exclude": [
-            "SOURCES.49"
+            "imgsensor/SOURCES.49",
+            "camcal/SOURCES.49",
+            "lens/SOURCES.49"
           ],
           "upstream": [
             {"repo": "ReaganChomba/android_kernel_mediatek_mt6761-62-4.9", "commit": "01af30d8ee286a3362db93a04227f111b9cd5bf1",
-             "path": "drivers/misc/mediatek/imgsensor (inc/, src/common/v1 framework, src/mt6765 imgsensor_clk, camera_hw gpio/mclk/regulator/cfg_table, camera_project/x652_h627)",
+             "path": "drivers/misc/mediatek/imgsensor (inc/, src/common/v1 framework, src/mt6765 imgsensor_clk, camera_hw gpio/mclk/regulator/cfg_table, camera_project/x652_h627) as imgsensor/; cam_cal (inc/, src/) as camcal/; lens/main (main_lens.c, inc/, common/dw9714af, common/fp5510e2af) as lens/main/",
              "use": "verbatim import (SOURCES.49), then the 6.12 changes marked X652 6.12"}
           ]
         }
       ],
-      "reason": "Own package. /dev/kd_camera_hw for the stock 64-bit camera HAL needs the 4.9 kd_imgsensor ABI; the donor MT6765 imgsensor (isp4_c) has Oplus-modified headers (more scenarios, 32 sensors) and no X652 sensors. Replaces the stage-1 x652-camera once proven on the phone."
+      "reason": "Own package. /dev/kd_camera_hw, /dev/CAM_CAL_DRV and /dev/MAINAF for the stock 64-bit camera HAL need the 4.9 kd_imgsensor/cam_cal/lens ABI; the donor MT6765 imgsensor (isp4_c) has Oplus-modified headers (more scenarios, 32 sensors) and no X652 sensors. x652-imgsensor replaces the stage-1 x652-camera once proven on the phone."
     },
     {
       "path": "kernel_device_modules-6.12/sound/x652/BUILD.bazel",
@@ -600,11 +602,30 @@
       ]
     },
     {
-      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652/imgsensor:x652-imgsensor.mgk_64_k612.6.12.user",
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652/mtk49:x652-imgsensor.mgk_64_k612.6.12.user",
       "out": "x652-imgsensor.ko",
       "registration": "new_native_ddk",
       "source_files": [
-        "platform/drivers/camera/imgsensor"
+        "platform/drivers/camera/mtk49/imgsensor",
+        "platform/drivers/camera/mtk49/x652_config.h"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652/mtk49:x652-camcal.mgk_64_k612.6.12.user",
+      "out": "x652-camcal.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/camera/mtk49/camcal",
+        "platform/drivers/camera/mtk49/x652_config.h"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652/mtk49:x652-mainaf.mgk_64_k612.6.12.user",
+      "out": "x652-mainaf.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/camera/mtk49/lens",
+        "platform/drivers/camera/mtk49/x652_config.h"
       ]
     },
     {

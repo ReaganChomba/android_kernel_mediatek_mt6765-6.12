@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * X652 6.12: the 4.9 build configuration of the imgsensor, forced into every
- * object of x652-imgsensor.ko (-include). The 6.12 kernel has none of these
+ * X652 6.12: the 4.9 build configuration of the imgsensor, cam_cal and lens
+ * ports, forced into every object of their modules (-include). 6.12 has none of these
  * Kconfig symbols; the values are the shipped 4.9 ones (tree 01af30d8e):
  *   arch/arm64/configs/x652_h627_defconfig (line numbers below)
  *   drivers/misc/mediatek/imgsensor/src/Makefile:39-41 (-D<SENSOR> per sensor)
  *   .../camera_project/x652_h627/recovered/Makefile:2 (UINT32_MAX)
  */
-#ifndef X652_IMGSENSOR_CONFIG_H
-#define X652_IMGSENSOR_CONFIG_H
+#ifndef X652_MTK49_CONFIG_H
+#define X652_MTK49_CONFIG_H
 
 #define CONFIG_X652_COMPAT 1					/* :1227 */
 #define CONFIG_MTK_CAM_MAX_NUMBER_OF_CAMERA 5			/* :1341 */
