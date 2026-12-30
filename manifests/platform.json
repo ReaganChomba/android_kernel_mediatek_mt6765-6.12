@@ -67,6 +67,29 @@
       "reason": "Own package below the donor connectivity directory; no donor BUILD or Kconfig changes. Stage-1a read-only CONNSYS probe."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_connectivity_wmt.BUILD",
+      "copy_port_tree": [
+        {
+          "source": "platform/drivers/connectivity/wmt",
+          "exclude": [
+            "Makefile.4.9-reference",
+            "README.md"
+          ],
+          "upstream": [
+            {
+              "repo": "danya2271/kuroneko_r_mt6765",
+              "commit": "9c94c431cb4bc0b184ab525bc1619c4b35b9782e",
+              "path": "drivers/misc/mediatek/connectivity/common",
+              "use": "verbatim import (wmt/README.md), then the X652 4.9 adaptations and the 6.12 API port"
+            }
+          ]
+        }
+      ],
+      "reason": "Own package below the donor connectivity directory; no donor BUILD or Kconfig changes. Stage-2 WMT (wmt_drv.ko) for manual loading only: listed under test_modules, not providers, so it is not in the boot module closure. Same compatible as x652-consys-probe."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/media/platform/x652/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_camera.BUILD",
@@ -98,10 +121,18 @@
             "SOURCES.1.13"
           ],
           "upstream": [
-            {"repo": "OnePlusOSS/android_kernel_4.19_oneplus_mt6765", "commit": "d178aca45689ff6438f0cf803c8a8978fab621bb",
-             "path": "drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728", "use": "verbatim import (SOURCES.1.13)"},
-            {"repo": "kelexine/android_kernel_cubot_mt6765-7.3", "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
-             "path": "drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728", "use": "Linux 7.3 port changes taken over, then adapted to 6.12"}
+            {
+              "repo": "OnePlusOSS/android_kernel_4.19_oneplus_mt6765",
+              "commit": "d178aca45689ff6438f0cf803c8a8978fab621bb",
+              "path": "drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728",
+              "use": "verbatim import (SOURCES.1.13)"
+            },
+            {
+              "repo": "kelexine/android_kernel_cubot_mt6765-7.3",
+              "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
+              "path": "drivers/gpu/mediatek/gpu_rgx/m1.13ED5776728",
+              "use": "Linux 7.3 port changes taken over, then adapted to 6.12"
+            }
           ]
         }
       ],
@@ -120,10 +151,18 @@
             "SOURCES.oneplus"
           ],
           "upstream": [
-            {"repo": "OnePlusOSS/android_kernel_4.19_oneplus_mt6765", "commit": "d178aca45689ff6438f0cf803c8a8978fab621bb",
-             "path": "drivers/gpu/mediatek (ged/, hal/mtk_gpu_utility.c, mt-plat/mtk_gpu_utility.h, gpufreq/include/mtk_gpufreq.h)", "use": "verbatim import (SOURCES.oneplus)"},
-            {"repo": "kelexine/android_kernel_cubot_mt6765-7.3", "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
-             "path": "drivers/gpu/mediatek (same files)", "use": "Linux 7.3 port changes taken over, then adapted to 6.12"}
+            {
+              "repo": "OnePlusOSS/android_kernel_4.19_oneplus_mt6765",
+              "commit": "d178aca45689ff6438f0cf803c8a8978fab621bb",
+              "path": "drivers/gpu/mediatek (ged/, hal/mtk_gpu_utility.c, mt-plat/mtk_gpu_utility.h, gpufreq/include/mtk_gpufreq.h)",
+              "use": "verbatim import (SOURCES.oneplus)"
+            },
+            {
+              "repo": "kelexine/android_kernel_cubot_mt6765-7.3",
+              "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
+              "path": "drivers/gpu/mediatek (same files)",
+              "use": "Linux 7.3 port changes taken over, then adapted to 6.12"
+            }
           ]
         }
       ],
@@ -142,8 +181,12 @@
             "SOURCES.cubot"
           ],
           "upstream": [
-            {"repo": "kelexine/android_kernel_cubot_mt6765-7.3", "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
-             "path": "drivers/misc/mediatek/ion-compat", "use": "verbatim import (SOURCES.cubot), KUnit file left out, then MODULE_IMPORT_NS for 6.12"}
+            {
+              "repo": "kelexine/android_kernel_cubot_mt6765-7.3",
+              "commit": "e09014fbab9d09cf92cb09993e1626fd0da63c92",
+              "path": "drivers/misc/mediatek/ion-compat",
+              "use": "verbatim import (SOURCES.cubot), KUnit file left out, then MODULE_IMPORT_NS for 6.12"
+            }
           ]
         }
       ],
@@ -1004,6 +1047,18 @@
       ]
     }
   ],
+  "test_modules": [
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt:wmt_drv.mgk_64_k612.6.12.user",
+      "out": "wmt_drv.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/connectivity/wmt"
+      ],
+      "load": "manual",
+      "note": "Built for manual insmod only (not in providers, not in the module closure or modules.load). Pulls btif_drv and connadp (+ mtk_low_battery_throttling, pmic_lbat_service, pmic_lvsys_notify) as ko_deps."
+    }
+  ],
   "required_config": {
     "CONFIG_DEVICE_MODULE_COMMON_CLK_MT6765": "m",
     "CONFIG_DEVICE_MODULES_PINCTRL_MT6765": "m",
@@ -1072,9 +1127,20 @@
       "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
       "source_text_sha256_lf": "72f42309dbe5a01cccb358fac8296804105f8a5b17376bf61320f283d334a014",
       "before": "ddk_headers(\n    name = \"x652_ufs_mtk_headers\",\n    hdrs = [\n        \"drivers/devfreq/governor.h\",\n        \"drivers/ufs/core/ufshcd-crypto.h\",\n        \"drivers/ufs/host/ufshcd-pltfrm.h\",\n    ],\n    includes = [\"drivers/devfreq\", \"drivers/ufs/core\", \"drivers/ufs/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/ufs:__pkg__\"],\n)\n",
-      "after": "ddk_headers(\n    name = \"x652_ufs_mtk_headers\",\n    hdrs = [\n        \"drivers/devfreq/governor.h\",\n        \"drivers/ufs/core/ufshcd-crypto.h\",\n        \"drivers/ufs/host/ufshcd-pltfrm.h\",\n    ],\n    includes = [\"drivers/devfreq\", \"drivers/ufs/core\", \"drivers/ufs/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/ufs:__pkg__\"],\n)\n\n# Private ACK regulator core header for the DVFSRC vcore regulator provider.\nddk_headers(\n    name = \"x652_regulator_headers\",\n    hdrs = [\"drivers/regulator/internal.h\"],\n    includes = [\"drivers/regulator\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/regulator:__pkg__\"],\n)\n",
-      "reason": "mtk-dvfsrc-regulator.c includes the ACK regulator core private header internal.h (run 50457625751: 'internal.h' file not found). Expose only that header, visible only to the vendor regulator package.",
+      "after": "ddk_headers(\n    name = \"x652_ufs_mtk_headers\",\n    hdrs = [\n        \"drivers/devfreq/governor.h\",\n        \"drivers/ufs/core/ufshcd-crypto.h\",\n        \"drivers/ufs/host/ufshcd-pltfrm.h\",\n    ],\n    includes = [\"drivers/devfreq\", \"drivers/ufs/core\", \"drivers/ufs/host\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/ufs:__pkg__\"],\n)\n\n# Private ACK regulator core header for the DVFSRC vcore regulator provider.\nddk_headers(\n    name = \"x652_regulator_headers\",\n    hdrs = [\"drivers/regulator/internal.h\"],\n    includes = [\"drivers/regulator\"],\n    visibility = [\"//kernel_device_modules-6.12/drivers/regulator:__pkg__\"],\n)\n\n# Private ACK MMC core header (sdio_ops.h, prototypes only) for MediaTek connadp\n# (connectivity_build_in_adapter.c) and the X652 WMT (hif_sdio.h).\nddk_headers(\n    name = \"x652_mmc_core_headers\",\n    hdrs = [\"drivers/mmc/core/sdio_ops.h\"],\n    includes = [\"drivers/mmc/core\"],\n    visibility = [\n        \"//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity:__pkg__\",\n        \"//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt:__pkg__\",\n    ],\n)\n",
+      "reason": "mtk-dvfsrc-regulator.c includes the ACK regulator core private header internal.h (run 50457625751: 'internal.h' file not found). Expose only that header, visible only to the vendor regulator package. Also x652_mmc_core_headers: connadp and the X652 WMT include drivers/mmc/core/sdio_ops.h (MTK BUILD copts -I$(srctree)/drivers/mmc/core, which does not stage the file).",
       "observed_in_run": 50457625751
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/BUILD.bazel",
+      "source_text_sha256_lf": "fb01359af80f5666486d838f68826303225aff4ca2d919a78124d9230e144903",
+      "before": "    header_deps = [\n        \"//kernel_device_modules-{}/drivers/misc/mediatek/power_throttling:power_throttling_headers\".format(kernel_version),\n    ],\n",
+      "after": "    header_deps = [\n        \"//kernel_device_modules-{}/drivers/misc/mediatek/power_throttling:power_throttling_headers\".format(kernel_version),\n        \"//kernel-6.12:x652_mmc_core_headers\",\n    ],\n",
+      "reason": "connadp (connectivity_build_in_adapter.c) includes the ACK MMC core private header sdio_ops.h; declare it so Bazel stages it. Needed by the X652 WMT (stage 2, manual-load test module).",
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "ack_reference_paths": [
+        "drivers/mmc/core/sdio_ops.h"
+      ]
     },
     {
       "path": "kernel_device_modules-6.12/drivers/misc/mediatek/usb/usb20/BUILD.bazel",

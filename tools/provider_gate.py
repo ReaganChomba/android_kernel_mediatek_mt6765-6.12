@@ -96,11 +96,14 @@ def apply(ci):
 
 
 def check_products(ci):
+    """Every provider and test module must be built. Test modules (manual insmod only) are
+    reported separately, so they stay out of the boot module closure and modules.load."""
     manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
-    expression = "set(" + " ".join(p["label"] for p in manifest["providers"] if "bin_path" not in p) + ")"
+    tests = manifest.get("test_modules", [])
+    expression = "set(" + " ".join(p["label"] for p in manifest["providers"] + tests if "bin_path" not in p) + ")"
     files = ci.query_files(expression, "platform-provider-files")
-    report, missing = [], []
-    for provider in manifest["providers"]:
+    report, test_report, missing = [], [], []
+    for provider in manifest["providers"] + tests:
         if "bin_path" in provider:   # one module out of a kernel_build, at its known output path
             candidates = {provider["bin_path"]: ci.WS / "bazel-bin" / provider["bin_path"]}
         else:
@@ -113,9 +116,11 @@ def check_products(ci):
             missing.append({"label": provider["label"], "out": provider["out"], "exists": False})
             continue
         ci.check_scope(path, ci.WS)
-        report.append({**provider, "built_path": str(path.resolve().relative_to(ci.WS.resolve())),
-                       "bytes": path.stat().st_size, "sha256": ci.digest(path)})
+        (test_report if provider in tests else report).append({
+            **provider, "built_path": str(path.resolve().relative_to(ci.WS.resolve())),
+            "bytes": path.stat().st_size, "sha256": ci.digest(path)})
     ci.write_json(ci.META / "platform-products.json", {"passed": not missing,
-                  "providers": report, "missing": missing, "hardware_validated": False})
+                  "providers": report, "test_modules": test_report, "missing": missing,
+                  "hardware_validated": False})
     if missing:
         raise RuntimeError("Selected platform provider objects were not produced: " + str(missing))

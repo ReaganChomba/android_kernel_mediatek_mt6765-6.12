@@ -198,9 +198,9 @@ static INT32 stp_uart_tty_open(struct tty_struct *tty)
 	/* FIXME: why is this needed. Note don't use ldisc_ref here as the */
 	/* open path is before the ldisc is referencable */
 
-	/* definition changed!! */
-	if (tty->ldisc->ops->flush_buffer)
-		tty->ldisc->ops->flush_buffer(tty);
+	/* 6.12: the ldisc is not referencable from open (MTK 6.12 WMT drops
+	 * this flush for >= 5.15 as well).
+	 */
 
 	tty_driver_flush_buffer(tty);
 
@@ -326,7 +326,7 @@ static VOID stp_uart_rx_handling(ULONG func_data)
 		UART_pr_info("finish, fifolen(%d)\n", kfifo_len(g_stp_uart_rx_fifo));
 }
 
-static VOID stp_uart_tty_receive(struct tty_struct *tty, const unsigned char *data, PINT8 flags, INT32 count)
+static VOID stp_uart_tty_receive(struct tty_struct *tty, const u8 *data, const u8 *flags, size_t count)
 {
 	UINT32 fifo_avail_len = LDISC_RX_FIFO_SIZE - kfifo_len(g_stp_uart_rx_fifo);
 	UINT32 how_much_put = 0;
@@ -342,7 +342,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const unsigned char *da
 /* write_lock(&g_stp_uart_rx_handling_lock); */
 	if (count > 2000) {
 		/*this is abnormal */
-		UART_pr_info("abnormal: buffer count = %d\n", count);
+		UART_pr_info("abnormal: buffer count = %zu\n", count);
 	}
 	/*How much empty seat? */
 	if (fifo_avail_len > 0) {
@@ -474,13 +474,13 @@ static VOID stp_uart_rx_worker(struct work_struct *work)
  *
  * Return Value:    None
  */
-static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT8 flags, INT32 count)
+static VOID stp_uart_tty_receive(struct tty_struct *tty, const u8 *data, const u8 *flags, size_t count)
 {
 	UINT32 written;
 
 	/* UART_LOUD_FUNC("URX:%d\n", count); */
 	if (unlikely(count > 2000))
-		UART_pr_info("abnormal: buffer count = %d\n", count);
+		UART_pr_info("abnormal: buffer count = %zu\n", count);
 
 	if (unlikely(!g_stp_uart_rx_fifo || !g_stp_uart_rx_work || !g_stp_uart_rx_wq)) {
 		UART_pr_info
@@ -504,7 +504,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT
 
 #else
 
-static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT8 flags, INT32 count)
+static VOID stp_uart_tty_receive(struct tty_struct *tty, const u8 *data, const u8 *flags, size_t count)
 {
 
 #if 0
@@ -513,7 +513,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT
 
 	if (count > 2000) {
 		/*this is abnormal */
-		UART_pr_info("stp_uart_tty_receive buffer count = %d\n", count);
+		UART_pr_info("stp_uart_tty_receive buffer count = %zu\n", count);
 	}
 #if 0
 	{
@@ -557,7 +557,7 @@ static VOID stp_uart_tty_receive(struct tty_struct *tty, const PUINT8 data, PINT
  *
  * Return Value:    Command dependent
  */
-static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, struct file *file, UINT32 cmd, ULONG arg)
+static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, UINT32 cmd, ULONG arg)
 {
 	INT32 err = 0;
 
@@ -569,7 +569,7 @@ static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, struct file *file, UINT3
 		break;
 	default:
 		UART_PR_DBG("<!!> n_tty_ioctl_helper <!!>\n");
-		err = n_tty_ioctl_helper(tty, file, cmd, arg);
+		err = n_tty_ioctl_helper(tty, cmd, arg);
 		break;
 	};
 
@@ -580,18 +580,18 @@ static INT32 stp_uart_tty_ioctl(struct tty_struct *tty, struct file *file, UINT3
  * We don't provide read/write/poll interface for user space.
  */
 static ssize_t stp_uart_tty_read(struct tty_struct *tty, struct file *file,
-				 unsigned char __user *buf, size_t nr)
+				 u8 *buf, size_t nr, void **cookie, unsigned long offset)
 {
 	return 0;
 }
 
 static ssize_t stp_uart_tty_write(struct tty_struct *tty, struct file *file,
-				  const unsigned char *data, size_t count)
+				  const u8 *data, size_t count)
 {
 	return 0;
 }
 
-static UINT32 stp_uart_tty_poll(struct tty_struct *tty, struct file *filp, poll_table *wait)
+static __poll_t stp_uart_tty_poll(struct tty_struct *tty, struct file *filp, poll_table *wait)
 {
 	return 0;
 }
@@ -691,9 +691,11 @@ INT32 mtk_wcn_uart_tx(const PUINT8 data, const UINT32 size, PUINT32 written_size
 	return 0;
 }
 
+/* 6.12: tty_unregister_ldisc() takes the ops, so they are file scope */
+static struct tty_ldisc_ops stp_uart_ldisc;
+
 static INT32 mtk_wcn_stp_uart_init(VOID)
 {
-	static struct tty_ldisc_ops stp_uart_ldisc;
 	INT32 err;
 	INT32 fifo_init_done = 0;
 
@@ -738,7 +740,7 @@ static INT32 mtk_wcn_stp_uart_init(VOID)
 
 	/* Register the tty discipline */
 	memset(&stp_uart_ldisc, 0, sizeof(stp_uart_ldisc));
-	stp_uart_ldisc.magic = TTY_LDISC_MAGIC;
+	stp_uart_ldisc.num = N_MTKSTP;
 	stp_uart_ldisc.name = "n_mtkstp";
 	stp_uart_ldisc.open = stp_uart_tty_open;
 	stp_uart_ldisc.close = stp_uart_tty_close;
@@ -750,7 +752,7 @@ static INT32 mtk_wcn_stp_uart_init(VOID)
 	stp_uart_ldisc.write_wakeup = stp_uart_tty_wakeup;
 	stp_uart_ldisc.owner = THIS_MODULE;
 
-	err = tty_register_ldisc(N_MTKSTP, &stp_uart_ldisc);
+	err = tty_register_ldisc(&stp_uart_ldisc);
 	if (err) {
 		UART_pr_info("MTK STP line discipline registration failed. (%d)\n", err);
 		goto init_err;
@@ -787,14 +789,10 @@ init_err:
 
 static VOID mtk_wcn_stp_uart_exit(VOID)
 {
-	INT32 err;
-
 	mtk_wcn_stp_register_if_tx(STP_UART_IF_TX, NULL);	/* unregister if_tx function */
 
 	/* Release tty registration of line discipline */
-	err = tty_unregister_ldisc(N_MTKSTP);
-	if (err)
-		UART_pr_info("Can't unregister MTK STP line discipline (%d)\n", err);
+	tty_unregister_ldisc(&stp_uart_ldisc);
 
 #if (LDISC_RX == LDISC_RX_TASKLET)
 	tasklet_kill(&g_stp_uart_rx_fifo_tasklet);

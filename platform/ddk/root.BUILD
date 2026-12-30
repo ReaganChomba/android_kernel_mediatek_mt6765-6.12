@@ -87,5 +87,7 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/dma-buf/heaps/x652:x652-system-heap.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/x652/ion-compat:ion-compat.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/gpu/x652-ged:ged.mgk_64_k612.6.12.user',
+        # Test modules (manifest test_modules): built, never in the boot closure.
+        '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt:wmt_drv.mgk_64_k612.6.12.user',
     ],
 )
