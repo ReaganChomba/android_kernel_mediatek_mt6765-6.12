@@ -1552,6 +1552,14 @@
       "evidence": "4.9 sound/soc/mediatek/common_int/mtk-soc-afe-control.c:4746-4919 (mtk_mem_ulblk_copy), :4319-4420 (get_ulmem_frame_index, same as donor :4389-4498); donor mtk-soc-afe-control.c:4643-4653, :4816-4839; device run 23 kmsg: six 'get_ulmem_frame_index buffer overflow u4DMAReadIdx:0 ... DataRemained:4030, BufferSize:4000', smoke 'mic: read at 23608 frames: Broken pipe'"
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/nvmem/mt635x-efuse.c",
+      "source_text_sha256_lf": "1f0820a9058e8af799593c6041c518a69e051af3c0e5f385b03396aa8f354d8f",
+      "before": "static const struct efuse_reg reg_v0 = {\n\t.ck_pdn = EFUSE_V0_TOP_CKPDN_CON0,\n\t.ck_pdn_hwen = EFUSE_V0_TOP_CKHWEN_CON0,\n",
+      "after": "static const struct efuse_reg reg_v0 = {\n\t.ck_pdn = EFUSE_V0_TOP_CKPDN_CON0,\n\t/* X652 (MT6357): the 4.9 read sequence clears TOP_CKPDN_CON0 bit 4 (efuse clock) and\n\t * TOP_CKHWEN_CON0 bit 2 (its hardware control) through the _CLR registers first; with no\n\t * mask the read writes 0 there and the OTP engine runs without its clock.\n\t */\n\t.ck_pdn_mask = RG_EFUSE_CK_PDN_MASK,\n\t.ck_pdn_hwen = EFUSE_V0_TOP_CKHWEN_CON0,\n\t.ck_pdn_hwen_mask = RG_EFUSE_CK_PDN_HWEN_MASK,\n",
+      "reason": "MT6357 efuse reads ran with the efuse clock off: reg_v0 (used only by mt6357_efuse_data) has no ck_pdn_mask/ck_pdn_hwen_mask, so mt635x_efuse_read writes 0 to TOP_CKHWEN_CON0_CLR/TOP_CKPDN_CON0_CLR. 4.9 writes BIT(2) and BIT(4) there (same bits as the donor's reg_v1 masks). Every row then reads back the same stale value.",
+      "evidence": "4.9 drivers/misc/mediatek/pmic/mt6357/v1/pmic_efuse.c:24-28,45-49 (enable/disable efuse ctrl engine clock), mt-plat/mt6765/include/mach/upmu_hw.h:99-101,114-116 (CKPDN_CON0 0x10c, CKHWEN_CON0 0x12a, SET +2, CLR +4), :2534-2537 (RG_EFUSE_CK_PDN shift 4), :2726-2729 (RG_EFUSE_CK_PDN_HWEN shift 2), :166-179 (OTP_CON0/8/11/12/13 = donor EFUSE_V0_*); donor mt635x-efuse.c:94-102 (reg_v0, no masks), :104-114 (reg_v1 masks), :465-471 (mt6357_efuse_data -> reg_v0), :193-232 (mt635x_efuse_read); stock 4.9 dmesg 'accdet_get_efuse efuse=0xf7f6,auxadc_val=-5mv' (android_module_bootloop_20261210) vs 6.12 device run 30 'efuse=0x82,auxadc_val=-63mv' with rows 82, 85 and 86 all 0x82 (smoke612_device_20261220/run30_a17/final/dmesg.txt:665-667)"
+    },
+    {
       "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-soc-pcm-dummy.c",
       "source_text_sha256_lf": "e3f3af516a9076cb96f130fde8a0a9f704b94ddb0a3a2c708ac8367fd085aabb",
       "before": "static int mtk_pcm_prepare(struct snd_pcm_substream *substream)\n",
