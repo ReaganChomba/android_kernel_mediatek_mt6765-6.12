@@ -11,6 +11,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/module.h>
+#include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
@@ -116,11 +117,36 @@ static int ion_mm_ensure_mva_locked(struct ion_buffer *buffer,
 	info->mva_cnt++;
 	return 0;
 #else
-	if (buffer->sg_table && buffer->sg_table->nents >= 1) {
-		info->mva = lower_32_bits(sg_dma_address(buffer->sg_table->sgl));
+	/*
+	 * X652: no M4U, so the "MVA" handed to a multimedia engine is the physical address
+	 * it will DMA to (LK leaves the IOMMU off; larb ports stay in physical mode).  That
+	 * is only valid for a buffer that is one contiguous range below 4 GiB: the engines'
+	 * address registers are 32 bits wide, and system-heap buffers are scattered pages
+	 * under a 36-bit mask.  Returning the first page of a scattered buffer (or its
+	 * truncated address) would let the engine write over unrelated memory, so refuse.
+	 */
+	struct scatterlist *sg;
+	dma_addr_t start, next;
+	unsigned int i;
+
+	if (info->mva)
 		return 0;
+	if (!buffer->sg_table || !buffer->sg_table->nents)
+		return -ENODEV;
+	start = next = sg_dma_address(buffer->sg_table->sgl);
+	for_each_sgtable_dma_sg(buffer->sg_table, sg, i) {
+		if (sg_dma_address(sg) != next)
+			goto refuse;
+		next += sg_dma_len(sg);
 	}
-	return -ENODEV;
+	if (next - start < buffer->size || next - 1 > DMA_BIT_MASK(32))
+		goto refuse;
+	info->mva = lower_32_bits(start);
+	return 0;
+refuse:
+	pr_warn_ratelimited("ion-compat: module %d: %zu-byte buffer is not one range below 4 GiB (%u segments), no physical address\n",
+			    info->module_id, buffer->size, buffer->sg_table->nents);
+	return -EINVAL;
 #endif
 }
 
