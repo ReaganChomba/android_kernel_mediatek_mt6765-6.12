@@ -257,7 +257,21 @@ build per stage, root shell.
   *Status:* both are `test_modules` (8b9fc73, 6c2570c). `wlan_drv_gen4m.ko`
   builds on 6.12 from CI 52784479833 (4a4a93f, artifact 18255298307:
   depends=cfg80211,wmt_drv,wmt_chrdev_wifi,connadp; same vermagic as the
-  kernel). Not yet tested on the phone. gen4m: the 93 objects
+  kernel). Phone run 3 (2026-12-30): WMT power on, ROM patches, FW
+  download, FW_START and Ready bit all work; then UBSAN bounds (trap)
+  fired in nicCmdEventQueryNicCapabilityV2 on `aucBuffer[0] + offset`
+  (Kbuild `-fstrict-flex-arrays=3`). a907384: all 58 trailing `[0]` struct
+  members are `[]` (same size and offsets; the MTK 6.12 gen4m did the
+  same), and gen4m gets `-fstrict-flex-arrays=1`, so its 87 trailing `[1]`
+  "variable part" members (sized into wire structs via sizeof, e.g. mac.h
+  aucInfoElem[1]) are treated as flexible until each is audited against
+  the MTK 6.12 tree. Every other bounds check stays (541 trap sites in the
+  module, from 563). Built in CI 52793235270, artifact 18258902419.
+  EMI MPU: `kalSetEmiMpuProtection` is empty on 4.9 MT6765 too
+  (plat_priv.c:80-82); `kalSetDrvEmiMpuProtection` (axi.c:514) programmed
+  MPU region 29 over the Wi-Fi reservation on 4.9 (CONFIG_MTK_EMI=y;
+  plat_priv.c:84-101) and is not programmed on 6.12 (open question 2): no
+  protection is changed, but that 4.9 lock is missing. gen4m: the 93 objects
   of the 4.9 Makefile for MT6765 CONNAC AXI WMT plus `plat_priv.c`,
   `CFG_BUILT_IN_DRIVER=0`, no `CONFIG_MTK_EMI` (Wi-Fi EMI MPU region 29 not
   reprogrammed either; weak kalSetEmiMpuProtection). The 4.9 connadp exported
