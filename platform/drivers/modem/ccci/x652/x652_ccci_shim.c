@@ -19,6 +19,17 @@ void kicker_pbm_by_md(enum pbm_kicker kicker, bool status)
 	pr_err("x652-ccci: kicker_pbm_by_md(%d, %d) not ported\n", kicker, status);
 }
 
+/*
+ * 4.9: base/power/mdpm_v1/mtk_mdpm_common.c:49 reads the MD DBM share memory
+ * for the power meter. Called from md_cd_smem_sub_region_init()
+ * from md_cd_send_runtime_data_v2() (modem_sys1.c), i.e. only in a modem
+ * boot handshake.
+ */
+void init_md_section_level(enum pbm_kicker kicker)
+{
+	pr_err("x652-ccci: init_md_section_level(%d) not ported\n", kicker);
+}
+
 /* 4.9: base/power/clkbuf_v1 (mtk_clkbuf_ctl.h:61), MT6357 DCXO buffers. */
 void clk_buf_set_by_flightmode(bool is_flightmode_on)
 {
