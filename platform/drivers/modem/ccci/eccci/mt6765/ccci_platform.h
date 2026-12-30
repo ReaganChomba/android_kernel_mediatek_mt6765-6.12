@@ -40,7 +40,16 @@ static struct ccci_plat_val md_cd_plat_val_ptr;
 #define DBG_FLAG_JTAG		(1<<1)
 #define MD_DBG_JTAG_BIT		(1<<0)
 
-#ifndef CCCI_KMODULE_ENABLE
+/*
+ * X652: Motorola leaves these out with CCCI_KMODULE_ENABLE and defines them
+ * only in hif/ccci_hif_ccif.h:256 (token-identical bodies), so
+ * md_sys1_platform.c and hif/ccci_cldma_plat.c, which don't include that
+ * header, had no ccci_write32. Define them when nobody has yet. 4.9
+ * (mt6765/ccci_platform.h:39) also skipped the write while
+ * devapc_check_flag != 1 (cleared on a devapc violation,
+ * md_sys1_platform.c:314-316); that gate is not ported.
+ */
+#ifndef ccci_write32
 #define ccci_write32(b, a, v)  \
 do { \
 	writel(v, (b) + (a)); \

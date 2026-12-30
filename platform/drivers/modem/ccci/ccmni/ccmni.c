@@ -1813,8 +1813,10 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->stats.rx_packets,
 				  dev->stats.rx_bytes,
 				  ccmni->rx_gro_cnt,
-			      dev->stats.tx_packets, qdisc->bstats.packets,
-				  ack_qdisc->bstats.packets,
+			      dev->stats.tx_packets,
+				  /* X652: bstats.packets is u64_stats_t on 6.12 */
+				  (unsigned int)u64_stats_read(&qdisc->bstats.packets),
+				  (unsigned int)u64_stats_read(&ack_qdisc->bstats.packets),
 			      qdisc->q.qlen, ack_qdisc->q.qlen,
 			      dev->stats.tx_dropped, qdisc->qstats.drops,
 				  ack_qdisc->qstats.drops,
