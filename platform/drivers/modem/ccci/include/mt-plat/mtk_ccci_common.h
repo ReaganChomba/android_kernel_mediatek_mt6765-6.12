@@ -9,6 +9,18 @@
 #include <asm/setup.h>
 #include <linux/device.h>
 #include <linux/skbuff.h>
+
+/*
+ * X652: the MD1 node every eccci/ccci_util lookup uses. 4.9 (MD_GENERATION
+ * <= 6293) matches "mediatek,mdcldma" (eccci/modem_sys1.c:1563-1574,
+ * ccci_util/ccci_util_lib_fo.c:1627, hif/ccci_hif_cldma.c:3152; stock DT
+ * mdcldma@10014000, board/reference/mt6765-stock-reference.dts:1578-1588).
+ * Motorola's 4.19 tree renamed it "mediatek,mddriver"; in this port that
+ * name is the donor node bound by x652-md-probe, so eccci uses the 4.9 name
+ * and the two never bind the same node (board/x652/mt6765-x652-modem.dtsi).
+ */
+#define X652_CCCI_MD_COMPAT "mediatek,mdcldma"
+
 /*
  * all code owned by CCCI should use modem index starts from ZERO
  */

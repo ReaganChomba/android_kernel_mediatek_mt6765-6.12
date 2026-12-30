@@ -2,9 +2,10 @@
 # X652 CCCI stage M2 device test: load ccci_util_lib.ko, ccmni.ko and
 # ccci_md_all.ko by hand, check what the eccci skeleton creates, unload in
 # reverse order. READ ONLY:
-#  - ccci_md_all registers no platform driver in this build, so it binds
-#    nothing (mddriver stays with x652-md-probe) and maps no MD/CLDMA/CCIF
-#    register; its MD1 power-on is refused whatever power_on says;
+#  - ccci_md_all is loaded without probe_hw (default 0), so it registers no
+#    platform driver, binds nothing (mddriver stays with x652-md-probe) and
+#    maps no MD/CLDMA/CCIF register; its MD1 power-on is refused whatever
+#    power_on says (stage M3, ccci_md_all_m3.sh, loads it with probe_hw=1);
 #  - no sysfs/proc/dev file is written (never /sys/kernel/ccci/boot);
 #  - clear_lk_tags stays 0, LK's tag list is left as is.
 # It never touches nvdata/nvram/protect partitions.
@@ -21,7 +22,7 @@ mdprobe() {
 	done
 }
 bound() { ls /sys/bus/platform/drivers/driver_modem /sys/bus/platform/drivers/ccci_hif_cldma \
-	/sys/bus/platform/drivers/ccci_hif_ccif /sys/bus/platform/drivers/ccci_rtc 2>&1; }
+	/sys/bus/platform/drivers/ccci_hif_ccif /sys/bus/platform/drivers/md_ccci_rtc 2>&1; }
 
 say "kernel $(uname -r)"
 say "before: lsmod"; grep -E '^(ccci|ccmni)' /proc/modules || echo "(none)"
@@ -34,7 +35,7 @@ for m in ccci_util_lib ccmni ccci_md_all; do
 	say "insmod $m"; insmod "$D/$m.ko" || { say "FAIL: insmod $m rc $?"; exit 1; }
 done
 grep -E '^(ccci|ccmni)' /proc/modules
-say "parameters"; cat /sys/module/ccci_md_all/parameters/power_on
+say "parameters"; cat /sys/module/ccci_md_all/parameters/power_on /sys/module/ccci_md_all/parameters/probe_hw
 say "class"; ls -l /sys/class/ccci_node
 say "platform drivers (must not exist)"; bound
 say "ccmni devices (must be none)"; ls /sys/class/net | grep ccmni || echo "(none)"

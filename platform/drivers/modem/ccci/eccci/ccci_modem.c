@@ -39,6 +39,7 @@
 #if defined(ENABLE_32K_CLK_LESS)
 //#include <mt-plat/mtk_rtc.h>
 #include "ccci_rtc.h"
+#include "x652_ccci.h"
 #endif
 
 #define TAG "md"
@@ -1534,6 +1535,13 @@ int ccci_md_force_assert(unsigned char md_id, enum MD_FORCE_ASSERT_TYPE type,
 	struct ccci_smem_region *force_assert =
 		ccci_md_get_smem_by_user_id(md_id, SMEM_USER_RAW_FORCE_ASSERT);
 
+	/*
+	 * X652 (not in 4.9): md_cd_force_assert() writes the AP CCIF
+	 * (ccci_hif_send_data, ccif clocks off until ccif_start()); the
+	 * CCCI_IOC_FORCE_MD_ASSERT ioctl reaches it with the MD never powered.
+	 */
+	if (!x652_ccci_power_on_allowed(md_id, __func__))
+		return -EPERM;
 	if (md->is_force_asserted != 0)
 		return ret;
 	mdee_set_ex_time_str(md_id, type, param);

@@ -8,7 +8,8 @@ ccci_md_all <size> 0 - Live ...
 ccmni <size> 1 ccci_md_all, Live ...
 ccci_util_lib <size> 1 ccci_md_all, Live ...         (ccmni does not use util)
 == parameters
-N
+N                                                    power_on
+N                                                    probe_hw
 == class
 (empty directory: no device node is created without a modem)
 == platform drivers (must not exist)
@@ -34,6 +35,6 @@ x652-ccci: unloaded (in dmesg)
                                                      nothing asks for a modem start
 
 Fail criteria: any FAIL line; a driver directory under /sys/bus/platform/drivers
-for driver_modem, ccci_hif_cldma, ccci_hif_ccif or ccci_rtc; any ccmni netdev;
+for driver_modem, ccci_hif_cldma, ccci_hif_ccif or md_ccci_rtc; any ccmni netdev;
 a changed md probe snapshot; WARNING/Oops; rmmod refusing (module refcount).
 Free memory drops by about 2 MB while loaded (skb pools: 256 x SKB_4K (3584 B) and 64 x 16 B).

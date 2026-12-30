@@ -1,0 +1,135 @@
+X652 CCCI stage M3 (ccci_md_all_m3.sh), expected output, normal Android boot
+(LK loads MD1: lk_md "Enabled"). Lines in <> vary. ccci_util_lib lines are as
+in ccci_util_m1.expected, the M2 lines as in ccci_md_all_m2.expected.
+
+== before: lsmod
+(none)
+== before: interrupts
+(none)                                   no CCIF/CLDMA/MD_WDT handler yet
+== insmod ccci_util_lib / ccmni / ccci_md_all probe_hw=1   each returns 0
+ccci_md_all <size> 1 - Live ...          refcount 1: pinned (no probe teardown)
+== parameters
+N                                        power_on
+Y                                        probe_hw
+== util sysfs
+LK Load MD:[Enabled](0x00000001) ...
+E-D-D-D-D (1->5)
+== md state (read only)
+md1:1                                    1 = GATED (mtk_ccci_common.h enum MD_STATE)
+== platform drivers and bound devices
+driver_modem: mdcldma@10014000
+ccci_hif_cldma: cldmadriver@10014000
+ccci_hif_ccif: ccifdriver@10209000
+md_ccci_rtc:                             nothing bound: probe deferred, see below
+x652-md-probe: mddriver                  unchanged: eccci never binds it
+== deferred
+md_ccci_rtc ...                          nvmem cell "external-32k": the MT6357 RTC
+                                         driver (nvmem provider) is not in the
+                                         module closure yet; or "(none ...)" without
+                                         debugfs
+== interrupts
+<n>: 0 ... <sysirq> 148 Level CCIF_AP_DATA      exactly one line, count 0 (and
+                                         stays 0: the MD is off). No MD_WDT,
+                                         CCIF0_AP or CLDMA line: those are requested
+                                         only by md_sys1_sw_init()/cldma_sw_init()
+                                         in a modem start, which is refused.
+== ccmni devices (all DOWN)
+ccmni0 down flags 0x1002 ... ccmni7, ccmni9 ... ccmni20, ccmni-lan
+                                         (eccci/port/port_cfg.c:52-118); flags bit 0
+                                         (IFF_UP) clear on every one
+== ccci char devices
+ccci_mdx_sta ccci_md1_sta ccci_pin_sta (from ccci_util) plus the eccci port
+devices (ccci_fs, ccci_ioctl*, ttyC*, ...: port_cfg.c); none is opened
+== dmesg since insmod                    at least these, in this order:
+<ccci_util_lib lines as in M1>
+[ccci0/cor]ccci core init
+[ccci0/bfm]MTU=3456/1500, pool size 256/64
+[ccci1/...]register modem / CCCI: modem is initializing / infra_ao_base:<va>
+[ccci1/...]gpio pinctrl is not ready yet, use workaround.   (Motorola, harmless)
+[ccci1/...]ccci_modem_probe:md=<p>,md->private_data=<p>
+[ccci0/...][ccci_hif_cldma_probe] start
+[ccci1/...][ccci_cldma_hif_init]: md_gen: 6293; infra_ao_base: <p>
+[ccci0/...]ccif get infra-ccif4-md failed / infra-ccif5-md / infra-ccif2-ap /
+           infra-ccif2-md failed   (clocks the donor ccifdriver node does not
+           list; they are enabled only in a modem start, ccif_set_clk_on())
+[ccci0/ccci_rtc][ccci_get_rtc_info] nvmem_cell_get fail: <-517>  (may repeat)
+x652-ccci: eccci core ready (MD_GENERATION 6293), platform drivers registered (probe_hw), power_on=0 (refused)
+No "x652-ccci: ... refused" line: nothing asks for a modem start.
+No "AP2MD1 section level", "PBM MD1 switch", "clk_buf flight mode" or
+"vmd1_pmic_setting_off" line: those run only in a modem start/stop.
+== after: md probe (must equal before)    no FAIL line. The snapshot holds
+                                         every AP-side register the MD1 power-on
+                                         writes (SPM MD1 power, INFRA protect,
+                                         AP2MD dummy, MD srcclkena, TOPCKGEN
+                                         clk_mode).
+== rmmod ccci_md_all (must be refused)
+rmmod: ... Resource temporarily unavailable / in use
+refused (expected)
+== dmesg warnings
+(none)
+
+Recovery (TWRP): LK passes no MD image (run 26/27: modem_info_v2 all zero), so
+lk_md is not "Enabled" and the modem probe stops before mapping anything:
+  [ccci1/...]modem 1 not enable, exit
+  x652-ccci: no MD1 modem probed, CLDMA/CCIF not registered
+  driver_modem: (nothing bound) ccci_hif_cldma/ccci_hif_ccif: no directory
+  interrupts: (none); ccmni devices: none; md probe snapshot unchanged.
+
+Fail criteria: any FAIL line; eccci bound to mddriver or x652-md-probe unbound;
+a CCIF_AP_DATA count above 0; an MD_WDT/CCIF0_AP/CLDMA IRQ line; a ccmni
+interface UP; a changed md probe snapshot; WARNING/Oops/SError; any "refused"
+line; rmmod succeeding.
+
+Register accesses of the M3 probe (all in platform/drivers/modem/ccci; MD
+side = 0x2xxxxxxx / 0x0dxxxxxx addresses, AP side = 0x1xxxxxxx):
+
+ md_ccci_rtc (eccci/ccci_rtc.c ccci_get_rtc_info):
+  - nvmem_cell_get("external-32k"): defers (no provider). Once the MT6357 RTC
+    driver exists, nvmem_cell_read() reads RTC_SPAR0 over PWRAP (PMIC read).
+    No write.
+ modem (eccci/modem_sys1.c ccci_modem_probe, mt6765/md_sys1_platform.c
+ md_cd_get_modem_hw_info, ccci_modem.c ccci_md_register/ccci_md_config,
+ mt6765/ccci_platform.c ccci_platform_init):
+  - DT reads; get_modem_is_enabled() (LK tag copy in RAM).
+  - of_iomap mdcldma reg 2 (AP CCIF0 0x10209000) and reg 3 (MD CCIF0
+    0x1020a000); ioremap MD_PCORE_PCCIF_BASE 0x20510000 (0x20); of_iomap
+    INFRACFG_AO 0x10001000 (twice), APMIXED 0x1000c000, TOPCKGEN 0x10000000;
+    ioremap_wc of the LK ccci share-memory carve-outs. Mapping only, no access.
+  - irq_of_parse_and_map index 1, 2, 3 (SPI 148, 149, 261 via sysirq): the
+    IRQ core sets the trigger type, i.e. the sysirq polarity bit and GIC
+    ICFGR for those SPIs (AP interrupt controller, stock types). 4.9 maps the
+    same four at probe (4.9 md_sys1_platform.c:149-173).
+  - devm_clk_get scp-sys-md1-main (no prepare/enable); wakeup sources, sysfs,
+    syscore ops (suspend/resume only log), FSM kthreads, ccmni netdevs and
+    port char devices (memory only). No register read or write.
+ CLDMA HIF (eccci/hif/ccci_hif_cldma.c ccci_cldma_hif_init):
+  - DT reads; syscon lookup cldma-infracfg (existing regmap, no access);
+    irq_of_parse_and_map index 0 (SPI 165 via sysirq: polarity/ICFGR as
+    above; not requested); of_iomap AO 0x10014000 and PDN 0x1021b000;
+    devm_clk_get infra-cldma-bclk; tasklet/workqueue/timer init;
+    syscore resume returns unless cldma_state is PWRON. No register access.
+    Rings and request_irq(CLDMA) are in md_cd_late_init()/cldma_sw_init(),
+    called only from cldma_start() in a modem start.
+ CCIF HIF (eccci/hif/ccci_hif_ccif.c ccci_ccif_hif_init, ccif_hif_hw_init):
+  - DT reads (mdcldma md_generation, ccci-infracfg syscon lookup);
+    of_iomap AP CCIF 0x10209000 and MD CCIF 0x1020a000; irq_of_parse_and_map
+    0/1 (SPI 148/149, already mapped); ioremap PCCIF 0x20510000; devm_clk_get
+    of the CCIF/SCP clocks (no enable).
+  - request_irq(SPI 148, "CCIF_AP_DATA"): the IRQ core unmasks it in the GIC
+    (ISENABLER) and sysirq; same request at the same stage as 4.9
+    (4.9 hif/ccci_hif_ccif.c:1488, from the modem probe's ccci_hif_init()).
+    irq_set_irq_wake(SPI 148) is a 4.19 addition (no 4.9 equivalent); it
+    only flags the IRQ as a wake source.
+  - md_ccif_isr() would read APCCIF_RCHNUM and write APCCIF_ACK only if the
+    MD raised CCIF; with the MD off it cannot run.
+  - syscore resume: the 4.19-only APCCIF_CON = 1 write (not in 4.9) now
+    returns unless ccif_state is PWRON (X652 change).
+ No MD-side register (MD RGU 0x2xxxxxxx, boot slave 0x20000024, PCCIF,
+ L2SRAM 0x0d0cf000) and no AP CLDMA/CCIF register is read or written by the
+ probe. 4.9 writes none of them before power-on either.
+
+Paths that would touch the MD and are refused in this build
+(x652_ccci_power_on_allowed(), "refused" in dmesg):
+  fsm_routine_start() (before ccci_md_pre_start: no vcore hold, no boot-fail
+  dump of MD registers), md_cd_start(), md_cd_power_on(),
+  ccci_md_force_assert() (CCCI_IOC_FORCE_MD_ASSERT writes AP CCIF).

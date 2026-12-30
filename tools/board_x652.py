@@ -1275,6 +1275,65 @@ def gate_modem(merged, stock):
     return {"passed": not failures, "failures": failures, "node": path}
 
 
+# Stage M3 eccci (ccci_md_all probe_hw=1) node: 4.9/stock mdcldma@10014000
+# (mt6765-stock-reference.dts:1578-1588), supplies by regulator-name.
+ECCCI_STOCK = "/mdcldma@10014000"
+ECCCI_SUPPLIES = (("_vmodem-supply", "vmodem"), ("_vcore-supply", "vcore"), ("dvfsrc-vcore-supply", "dvfsrc-vcore"))
+ECCCI_U32 = (("mediatek,md_id", 0), ("mediatek,cldma_capability", 6), ("mediatek,md_generation", 6293),
+             ("mediatek,mdhif_type", 3), ("mediatek,ap_plat_info", 6765), ("mediatek,offset_apon_md1", 0x1C24))
+
+
+def gate_eccci(merged, stock):
+    """The eccci MD node is the stock mdcldma (reg, interrupts via sysirq), distinct from x652-md-probe's
+    mddriver; no genpd, no voltages in DT; the eccci sources never match "mediatek,mddriver"."""
+    failures = []
+    try:
+        path, node = merged.label("mdcldma")
+    except KeyError:
+        return {"passed": False, "failures": ["mdcldma label missing"]}
+    if strings(node.get("compatible", b"")) != ["mediatek,mdcldma"]:
+        failures.append("compatible %s" % strings(node.get("compatible", b"")))
+    others = [p for p, v in merged.nodes.items() if p != path and "mediatek,mdcldma" in strings(v.get("compatible", b""))]
+    if others:
+        failures.append("other mediatek,mdcldma nodes: %s" % others)
+    try:
+        if merged.label("mddriver")[0] == path:
+            failures.append("mdcldma is the mddriver node")
+    except KeyError:
+        pass
+    snode = stock.nodes.get(ECCCI_STOCK, {})
+    if u32s(node.get("reg", b"")) != u32s(snode.get("reg", b"")) or not snode:
+        failures.append("reg differs from stock %s" % ECCCI_STOCK)
+    if irq_parent(merged, path) != by_compatible(merged, SYSIRQ):
+        failures.append("interrupts do not go through sysirq")
+    if u32s(node.get("interrupts", b"")) != u32s(snode.get("interrupts", b"")):
+        failures.append("interrupts differ from stock %s" % ECCCI_STOCK)
+    for prop, value in ECCCI_U32:
+        if u32s(node.get(prop, b"")) != [value]:
+            failures.append("%s is %s, not %#x" % (prop, u32s(node.get(prop, b"")), value))
+    for prop, name in ECCCI_SUPPLIES:
+        ph = u32s(node.get(prop, b""))
+        target = merged.nodes.get(merged.by_phandle.get(ph[0])) if ph else None
+        if not target or strings(target.get("regulator-name", b"")) != [name]:
+            failures.append("%s does not point at regulator %s" % (prop, name))
+    ph = u32s(node.get("ccci-infracfg", b""))
+    infra = merged.by_phandle.get(ph[0]) if ph else None
+    if infra is None or u32s(merged.nodes[infra].get("reg", b""))[:2] != [0, 0x10001000]:
+        failures.append("ccci-infracfg does not point at INFRACFG_AO 0x10001000")
+    for bad in ("power-domains", "md-vmodem", "_vmodem", "_vcore"):
+        if bad in node:
+            failures.append("%s present" % bad)
+    root = SOURCE / "platform/drivers/modem/ccci"
+    for src in sorted(root.rglob("*.c")):
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src.read_text(errors="replace"), flags=re.S)
+        if "mediatek,mddriver" in code:
+            failures.append("%s matches mediatek,mddriver" % src.relative_to(root))
+    header = (root / "include/mt-plat/mtk_ccci_common.h").read_text()
+    if '#define X652_CCCI_MD_COMPAT "mediatek,mdcldma"' not in header:
+        failures.append("X652_CCCI_MD_COMPAT is not mediatek,mdcldma")
+    return {"passed": not failures, "failures": failures, "node": path}
+
+
 # Stock pins per state: x652-h627-stock-reference.dtso:738-1060 (pinmux = pin << 8 | mode).
 CAMERA_PINS = {
     "cam0_mclk_on": (100, 1, None), "cam0_mclk_off": (100, 0, None), "cam1_mclk_on": (99, 1, None),
@@ -1657,6 +1716,7 @@ def check(dm, out, cpp):
         "consys": gate_consys(merged, stock, "1b"),
         "gpu": gate_gpu(merged, stock),
         "modem": gate_modem(merged, stock),
+        "eccci": gate_eccci(merged, stock),
         "camera": gate_camera(merged),
         "sensors": gate_sensors(merged, stock),
         "audio": gate_audio(merged, stock),

@@ -59,7 +59,7 @@ static int fsm_md_data_ioctl(int md_id, unsigned int cmd, unsigned long arg)
 			= ccci_get_per_md_data(GET_OTHER_MD_ID(md_id));
 
 	node = of_find_compatible_node(NULL, NULL,
-		"mediatek,mddriver");
+		X652_CCCI_MD_COMPAT);
 	of_property_read_u32(node,
 		"mediatek,md_generation", &md_gen);
 

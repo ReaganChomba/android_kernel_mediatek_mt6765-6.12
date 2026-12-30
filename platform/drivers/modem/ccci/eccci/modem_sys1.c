@@ -1457,17 +1457,15 @@ static const struct dev_pm_ops ccci_modem_pm_ops = {
 };
 
 #ifdef CONFIG_OF
-/*#if (MD_GENERATION <= 6293)
+/*
+ * X652: the 4.9 MD_GENERATION <= 6293 match (4.9 modem_sys1.c:1563-1574),
+ * which Motorola had commented out in favour of "mediatek,mddriver". That
+ * node is x652-md-probe's here; see X652_CCCI_MD_COMPAT.
+ */
 static const struct of_device_id ccci_modem_of_ids[] = {
-	{.compatible = "mediatek,mdcldma",},
+	{.compatible = X652_CCCI_MD_COMPAT,},
 	{}
 };
-#else */
-static const struct of_device_id ccci_modem_of_ids[] = {
-	{.compatible = "mediatek,mddriver",},
-	{}
-};
-//#endif
 #endif
 
 static struct platform_driver ccci_modem_driver = {

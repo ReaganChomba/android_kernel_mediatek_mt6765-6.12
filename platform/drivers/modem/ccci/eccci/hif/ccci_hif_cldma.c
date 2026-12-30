@@ -201,7 +201,7 @@ static inline void cldma_write32_ao_misc(struct md_cd_ctrl *md_ctrl,
 	struct device_node *node = NULL;
 
 	node = of_find_compatible_node(NULL, NULL,
-		"mediatek,mddriver");
+		X652_CCCI_MD_COMPAT);
 	of_property_read_u32(node,
 		"mediatek,md_generation", &md_gen);
 

@@ -387,7 +387,6 @@ class ModuleClosureTest(unittest.TestCase):
         for name in ["ccci_util_lib.ko", "ccmni.ko", "ccci_md_all.ko"]:
             self.assertIs(outs[name]["autoload"], False, name)
         build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
-        self.assertNotIn("X652_CCCI_PROBE_HW", build)
         self.assertNotIn("X652_CCCI_RPC_TRNG", build)
         self.assertNotIn("X652_CCCI_UDC", build)
         root = ci.SOURCE / "platform/drivers/modem/ccci"
@@ -396,15 +395,43 @@ class ModuleClosureTest(unittest.TestCase):
         gate = gate[:gate.index("\n}\n")]
         self.assertIn("return false;", gate)
         self.assertNotIn("return true", gate)
-        # platform drivers are registered only under X652_CCCI_PROBE_HW
+        # platform drivers are registered only under X652_CCCI_PROBE_HW and only with probe_hw=1
+        self.assertIn("static bool probe_hw;", main)
+        self.assertEqual(main.count("x652_ccci_probe_hw()"), 1)
         init = main[main.index("static int __init x652_ccci_init"):]
-        self.assertLess(init.index("#ifdef X652_CCCI_PROBE_HW"), init.index("x652_ccci_modem_register"))
-        for src, fn in [("eccci/modem_sys1.c", "static int md_cd_start("),
-                        ("eccci/mt6765/md_sys1_platform.c", "static int md_cd_power_on(")]:
+        self.assertLess(init.index("#ifdef X652_CCCI_PROBE_HW"), init.index("if (probe_hw)"))
+        self.assertLess(init.index("if (probe_hw)"), init.index("x652_ccci_probe_hw()"))
+        self.assertNotIn("_register()", init)
+        # CLDMA/CCIF only after the modem probed (4.9 inits the HIFs from the modem probe)
+        probe = main[main.index("static int x652_ccci_probe_hw"):]
+        probe = probe[:probe.index("\n}\n")]
+        order = [probe.index(f) for f in ["x652_ccci_rtc_register", "x652_ccci_modem_register",
+                                          "ccci_md_get_modem_by_id(MD_SYS1)", "x652_ccci_cldma_register",
+                                          "x652_ccci_ccif_register"]]
+        self.assertEqual(order, sorted(order))
+        for src, fn in [("eccci/modem_sys1.c", "static int md_cd_start(struct ccci_modem *md)\n{"),
+                        ("eccci/mt6765/md_sys1_platform.c", "static int md_cd_power_on(struct ccci_modem *md)\n{"),
+                        ("eccci/fsm/ccci_fsm.c", "static void fsm_routine_start(struct ccci_fsm_ctl *ctl,\n"),
+                        ("eccci/ccci_modem.c", "int ccci_md_force_assert(unsigned char md_id,")]:
             code = (root / src).read_text()
-            body = code[code.index(fn + "struct ccci_modem *md)\n{"):]
+            body = code[code.index(fn):]
             body = body[:body.index("\n}\n")]
             self.assertIn("x652_ccci_power_on_allowed(", body, src)
+        # the FSM refuses before vcore is held or the MD is started
+        fsm = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "eccci/fsm/ccci_fsm.c").read_text(), flags=re.S)
+        start = fsm[fsm.index("static void fsm_routine_start("):]
+        self.assertLess(start.index("x652_ccci_power_on_allowed("), start.index("ccci_md_pre_start("))
+        # no 4.19-only APCCIF_CON write at system resume while the CCIF is off
+        ccif = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "eccci/hif/ccci_hif_ccif.c").read_text(), flags=re.S)
+        resume = ccif[ccif.index("static void ccci_ccif_sysresume(void)"):]
+        resume = resume[:resume.index("\n}\n")]
+        self.assertLess(resume.index("HIFCCIF_STATE_PWRON"), resume.index("APCCIF_CON"))
+        # eccci never binds x652-md-probe's node
+        for src in re.findall(r'"((?:eccci|ccci_util|ccmni|x652)/[\w./]+\.c)"', build):
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / src).read_text(), flags=re.S)
+            self.assertNotIn("mediatek,mddriver", code, src)
+        self.assertIn('#define X652_CCCI_MD_COMPAT "mediatek,mdcldma"',
+                      (root / "include/mt-plat/mtk_ccci_common.h").read_text())
         for src in re.findall(r'"((?:eccci|ccmni|x652)/[\w./]+\.c)"', build):
             code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / src).read_text(), flags=re.S)
             for line in code.splitlines():

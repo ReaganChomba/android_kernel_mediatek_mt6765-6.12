@@ -2302,6 +2302,18 @@ static void ccci_ccif_sysresume(void)
 {
 	struct ccci_modem *md;
 	struct md_sys1_info *md_info;
+	struct md_ccif_ctrl *ccif_ctrl =
+		(struct md_ccif_ctrl *)ccci_hif_get_by_id(CCIF_HIF_ID);
+
+	/*
+	 * X652: 4.9 never writes APCCIF_CON (it only reads it in dumps:
+	 * 4.9 hif/ccci_hif_ccif.c:181,199, modem_sys1.c:964,982). This 4.19
+	 * resume write would hit the AP CCIF with its clocks off (they are
+	 * enabled only in ccif_start()), so skip it unless the CCIF is up, as
+	 * cldma_plat_resume() does for CLDMA (HIF_CLDMA_STATE_PWRON).
+	 */
+	if (!ccif_ctrl || ccif_ctrl->ccif_state != HIFCCIF_STATE_PWRON)
+		return;
 
 	md = ccci_md_get_modem_by_id(0);
 	if (md) {
@@ -2345,7 +2357,7 @@ int ccci_ccif_hif_init(struct platform_device *pdev,
 	md_ctrl->md_id = md_id;
 	md_ctrl->hif_id = hif_id;
 	node_md = of_find_compatible_node(NULL, NULL,
-		"mediatek,mddriver");
+		X652_CCCI_MD_COMPAT);
 	of_property_read_u32(node_md,
 		"mediatek,md_generation", &md_ctrl->plat_val.md_gen);
 	md_ctrl->plat_val.infra_ao_base =

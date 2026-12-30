@@ -25,3 +25,94 @@
 &mddriver {
 	md-vmodem-supply = <&mt_pmic_vmodem_buck_reg>;
 };
+
+/*
+ * Stage M3: the nodes ccci_md_all (Motorola's MT6765 eccci, platform/drivers/
+ * modem/ccci) binds when loaded with probe_hw=1. They are separate from
+ * &mddriver above, so x652-md-probe and eccci never bind the same node:
+ * eccci matches the 4.9 name "mediatek,mdcldma" (X652_CCCI_MD_COMPAT,
+ * include/mt-plat/mtk_ccci_common.h), not "mediatek,mddriver".
+ *
+ * mdcldma: 4.9/stock node mdcldma@10014000 (board/reference/
+ * mt6765-stock-reference.dts:1578-1588; 4.9 modem_sys1.c:1563-1567 matches it
+ * for MD_GENERATION <= 6293): the same four reg blocks and four interrupts,
+ * all through sysirq with the stock types (the stock root interrupt-parent is
+ * sysirq). Index 0 (CLDMA 165) is unused by the modem driver; 1, 2, 3 are
+ * CCIF0 irq0/irq1 and MD WDT (md_sys1_platform.c md_cd_get_modem_hw_info(),
+ * reg 2/3 = AP/MD CCIF0). Properties the eccci reads, values from Motorola's
+ * mddriver@10014000 (mt6765.dts:1367-1415 at 2e297cee) and 4.9:
+ *  - md_id 0, cldma_capability 6: stock :1582-1583.
+ *  - md_generation 6293: 4.9 MD_GENERATION for MT6765 (Kconfig, eccci).
+ *  - mdhif_type 3 = CLDMA | CCIF: the 4.9 default when the property is absent
+ *    (4.9 modem_sys1.c:1536-1539, inc/ccci_hif.h:37-39 for 6293).
+ *  - ap_plat_info 6765: ccci_get_ap_platform() "MT6765", 4.9 AP_PLATFORM_INFO.
+ *  - offset_apon_md1 0x1c24: 4.9 mt6765/ccci_config.h:43
+ *    CCCI_EE_OFFSET_EPON_MD1.
+ *  - clocks: only "scp-sys-md1-main" is used by the modem driver
+ *    (md_sys1_platform.c clk_table), the same MTCMOS clock as &mddriver; the
+ *    CLDMA/CCIF clocks are on cldmadriver/ccifdriver.
+ *  - ccci-infracfg = <&infracfg_ao>: the CCIF HIF looks it up on this node
+ *    (ccci_hif_ccif.c ccci_ccif_hif_init()), as on Motorola's mddriver.
+ *  - _vmodem/_vcore supplies (Motorola names, md_start_platform(); without
+ *    _vcore it returns -ENODEV), and dvfsrc-vcore for the VCORE_OPP_0 hold
+ *    (md_cd_vcore_config()). Probing only gets them (devm_regulator_get_*);
+ *    voltages are set only in md_cd_power_on(), which is refused.
+ * No power-domains: genpd would power MD1 at bind (same rule as &mddriver).
+ */
+/ {
+	mdcldma: mdcldma@10014000 {
+		compatible = "mediatek,mdcldma";
+		reg = <0 0x10014000 0 0x1000>,	/* AP CLDMA AO */
+		      <0 0x1021b000 0 0x1000>,	/* AP CLDMA PDN */
+		      <0 0x10209000 0 0x1000>,	/* AP CCIF0 */
+		      <0 0x1020a000 0 0x1000>;	/* MD CCIF0 */
+		interrupt-parent = <&sysirq>;
+		interrupts = <0 165 4>, <0 148 8>, <0 149 8>, <0 261 2>;
+		mediatek,md_id = <0>;
+		mediatek,cldma_capability = <6>;
+		mediatek,md_generation = <6293>;
+		mediatek,mdhif_type = <3>;
+		mediatek,ap_plat_info = <6765>;
+		mediatek,offset_apon_md1 = <0x1c24>;
+		clocks = <&scpsys_clk SCP_SYS_MD1>;
+		clock-names = "scp-sys-md1-main";
+		ccci-infracfg = <&infracfg_ao>;
+		_vmodem-supply = <&mt_pmic_vmodem_buck_reg>;
+		_vcore-supply = <&mt_pmic_vcore_buck_reg>;
+		dvfsrc-vcore-supply = <&dvfsrc_vcore>;
+	};
+
+	/*
+	 * 32 kHz crystal status for ccci_rtc.c (DM binding as mt6833.dts:3246-3250).
+	 * ext_32k is MT6357 RTC spare byte 2 bit 6 (donor mt6357.dtsi:458-461) =
+	 * RTC_SPAR0 bit 6, the 4.9 RTC_32K_LESS bit that crystal_exist_status()
+	 * reads (4.9 rtc/mtk_rtc_common.c:258-271, mt6357/mtk_rtc_hal.c:84-88).
+	 * The MT6357 RTC driver is not in the module closure yet, so this node
+	 * defers (nvmem provider missing) and mtk_crystal_exist_status() stays 0
+	 * until it is; only the MD power-on path (ccci_modem.c, ENABLE_32K_CLK_LESS)
+	 * reads it.
+	 */
+	md_ccci_rtc: md_ccci_rtc {
+		compatible = "mediatek,md_ccci_rtc";
+		nvmem-cells = <&ext_32k>;
+		nvmem-cell-names = "external-32k";
+	};
+};
+
+/*
+ * CLDMA HIF (ccci_hif_cldma.c): SPI 165 goes through sysirq with the stock type
+ * 4 as on stock (mdcldma above uses it too, and an SPI may not be used both
+ * through sysirq and directly). md_generation in the underscore spelling the
+ * Motorola driver reads (Motorola mt6765.dts:1353-1365); it is only logged.
+ */
+&cldmadriver {
+	interrupt-parent = <&sysirq>;
+	interrupts = <0 165 4>;
+	mediatek,md_generation = <6293>;
+};
+
+/* The donor info node for the same SPI, routed as on stock (:1557-1561). No driver binds it. */
+&{/apcldmamisc@1021b800} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <0 165 4>;
+};

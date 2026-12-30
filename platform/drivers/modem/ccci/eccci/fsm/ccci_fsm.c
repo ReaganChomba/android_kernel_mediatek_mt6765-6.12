@@ -33,6 +33,7 @@
 
 #include "ccci_fsm_internal.h"
 #include "ccci_platform.h"
+#include "x652_ccci.h"
 
 
 static struct ccci_fsm_ctl *ccci_fsm_entries[MAX_MD_NUM];
@@ -352,6 +353,17 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		fsm_routine_zombie(ctl);
 		return;
 	}
+	/*
+	 * X652 (not in 4.9): refuse before step 3. md_cd_start() refuses too,
+	 * but by then ccci_md_pre_start() has held vcore, and its failure leads
+	 * to fsm_routine_exception(EXCEPTION_HS1_TIMEOUT), whose boot-fail dump
+	 * (fsm_md_bootup_timeout_handler, ccci_fsm_ee.c) reads MD and CLDMA
+	 * registers of an MD that was never powered. The state stays GATED.
+	 */
+	if (!x652_ccci_power_on_allowed(ctl->md_id, __func__)) {
+		fsm_finish_command(ctl, cmd, -1);
+		return;
+	}
 	ctl->last_state = ctl->curr_state;
 	ctl->curr_state = CCCI_FSM_STARTING;
 	__pm_stay_awake(ctl->wakelock);
@@ -582,7 +594,7 @@ static void fsm_routine_wdt(struct ccci_fsm_ctl *ctl,
 			struct md_pll_reg *md_reg = NULL;
 #endif
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,mddriver");
+	node = of_find_compatible_node(NULL, NULL, X652_CCCI_MD_COMPAT);
 	if (node) {
 		ret = of_property_read_u32(node,
 				"mediatek,offset_apon_md1", &offset_apon_md1);
@@ -593,7 +605,7 @@ static void fsm_routine_wdt(struct ccci_fsm_ctl *ctl,
 
 	} else
 		CCCI_ERROR_LOG(ctl->md_id, FSM,
-			"[%s] error: not found the mediatek,mddriver\n",
+			"[%s] error: not found the " X652_CCCI_MD_COMPAT "\n",
 			__func__);
 
 #ifdef CCCI_PLATFORM_MT6781

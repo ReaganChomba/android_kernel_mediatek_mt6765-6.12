@@ -842,9 +842,28 @@ static int md_start_platform(struct ccci_modem *md)
 	return ret;
 }
 
+/*
+ * X652: 4.9 md1_pmic_setting_on() (md_sys1_platform.c:992-995) is
+ * vmd1_pmic_setting_on() (pmic/mt6357/v1/pmic.c:41-58): it only logs if
+ * DA_VCORE_VOSEL != 0x2D, writes RG_BUCK_VMODEM_VOSEL = 0x30 and logs if
+ * DA_VMODEM_VOSEL then differs. 0x30 is 800000 uV on the 4.9 scale
+ * (regulator_codegen.c:3895-3896: 500000 + 48 * 6250) and on the 6.12 one
+ * (mt6357-regulator.c:568 buck_vmodem, same base/step, vsel_reg
+ * RG_BUCK_VMODEM_VOSEL = BUCK_VMODEM_ELR0 0x15aa as 4.9 upmu_hw.h:804), so
+ * regulator_set_voltage(800000) writes the same field with the same value;
+ * 0x2D is 800000 uV for VCORE (codegen :3897-3898, 518750 + 45 * 6250), and
+ * regulator_get_voltage() reads the DA_*_VOSEL field 4.9 checks. Neither
+ * function enables a buck: 4.9 leaves VMODEM on from the preloader
+ * (x652-md-probe run 26/27: "vmodem: 800000 uV enabled 1").
+ */
 static void md1_pmic_setting_on(void)
 {
 	int ret = 0;
+
+	if (!IS_ERR_OR_NULL(reg_vsram) &&
+			regulator_get_voltage(reg_vsram) != 800000)
+		CCCI_ERROR_LOG(-1, TAG, "md1_pmic_setting_on vcore %d uV, not 800000\n",
+			regulator_get_voltage(reg_vsram));
 
 	ret = regulator_set_voltage(reg_vmodem, 800000, 800000);
 	if (ret)
@@ -852,6 +871,9 @@ static void md1_pmic_setting_on(void)
 	ret = regulator_sync_voltage(reg_vmodem);
 	if (ret)
 		CCCI_ERROR_LOG(-1, TAG, "pmic_vmodem setting on fail\n");
+	if (regulator_get_voltage(reg_vmodem) != 800000)
+		CCCI_ERROR_LOG(-1, TAG, "md1_pmic_setting_on vmodem %d uV, not 800000\n",
+			regulator_get_voltage(reg_vmodem));
 
 //	ret = regulator_set_voltage(reg_vsram, 800000, 800000);
 //	if (ret)
@@ -860,6 +882,17 @@ static void md1_pmic_setting_on(void)
 //	if (ret)
 //		CCCI_ERROR_LOG(-1, TAG, "pmic_vsram setting on fail\n");
 
+}
+
+/*
+ * X652: 4.9 md1_pmic_setting_off() (md_sys1_platform.c:987-990) is
+ * vmd1_pmic_setting_off(), which on the MT6357 (CONFIG_MTK_PMIC_CHIP_MT6357=y,
+ * x652_h627_defconfig:1286) only logs (pmic/mt6357/v1/pmic.c:60-63): VMODEM
+ * stays on at 0.8 V after an MD power-off.
+ */
+static void md1_pmic_setting_off(void)
+{
+	CCCI_BOOTUP_LOG(-1, TAG, "vmd1_pmic_setting_off\n");
 }
 
 static void md1_pre_access_md_reg(struct ccci_modem *md)
@@ -1005,17 +1038,64 @@ static void md1_pll_init(struct ccci_modem *md)
 
 #ifndef X652_CCCI_MTK_PM_QOS
 /*
- * X652: 4.9 (md_sys1_platform.c:1132-1159) holds VCORE_OPP_0 with
- * pm_qos_add_request(PM_QOS_VCORE_OPP); 4.19 the same through mtk_pm_qos.
- * Neither class exists on 6.12 (the MT6765 vcore DVFS is dvfsrc there), so
- * this is not ported yet. Reached only from a modem boot, which
- * x652_ccci_power_on_allowed() refuses.
+ * X652: 4.9 (md_sys1_platform.c:1132-1159) holds VCORE_OPP_0 from
+ * ccci_md_pre_start() to ccci_md_post_start() (4.9 ccci_modem.c:721-734,
+ * the MD boot handshake) with pm_qos_add_request(PM_QOS_VCORE_OPP,
+ * VCORE_OPP_0). On MT6765 VCORE_OPP_0 is the 0.8 V level
+ * (devfreq/helio-dvfsrc-opp-mt6765.h:28, helio-dvfsrc-opp-mt6765.c:94).
+ * 6.12 has no PM_QOS_VCORE_OPP; the MT6765 vcore DVFS is the DVFSRC vcore
+ * regulator, whose top level is 800000 uV (mtk-dvfsrc-regulator.c:354-359),
+ * requested as a floor the way the donor mtk-mmc does (mtk-mmc.c:4845,
+ * :5135) and as the GPU layer does for its own VCORE_OPP_0 hold
+ * (board/x652/mt6765-x652-gpu.dtsi). Supply: "dvfsrc-vcore" on the mdcldma
+ * node (board/x652/mt6765-x652-modem.dtsi). Never reached while
+ * fsm_routine_start() refuses (x652_ccci_power_on_allowed()).
  */
+#define X652_VCORE_OPP_0_UV	800000
+
 int md_cd_vcore_config(unsigned int md_id, unsigned int hold_req)
 {
-	CCCI_ERROR_LOG(md_id, TAG, "%s(%u): X652 vcore hold not ported\n",
-		__func__, hold_req);
-	return -ENODEV;
+	int ret = 0;
+	static int is_hold;
+	static struct regulator *dvfsrc_vcore;
+	struct ccci_modem *md = ccci_md_get_modem_by_id(md_id);
+
+	CCCI_BOOTUP_LOG(md_id, TAG,
+		"%s: is_hold=%d, hold_req=%d\n",
+		__func__, is_hold, hold_req);
+	if (!dvfsrc_vcore) {
+		if (!md || !md->plat_dev)
+			return -ENODEV;
+		dvfsrc_vcore = devm_regulator_get_optional(&md->plat_dev->dev,
+			"dvfsrc-vcore");
+		if (IS_ERR(dvfsrc_vcore)) {
+			ret = PTR_ERR(dvfsrc_vcore);
+			dvfsrc_vcore = NULL;
+			CCCI_ERROR_LOG(md_id, TAG,
+				"%s: no dvfsrc-vcore supply (%d)\n", __func__, ret);
+			return ret;
+		}
+	}
+	if (hold_req && is_hold == 0) {
+		ret = regulator_set_voltage(dvfsrc_vcore, X652_VCORE_OPP_0_UV,
+			INT_MAX);
+		if (!ret)
+			is_hold = 1;
+	} else if (hold_req == 0 && is_hold) {
+		ret = regulator_set_voltage(dvfsrc_vcore, 0, INT_MAX);
+		if (!ret)
+			is_hold = 0;
+	} else
+		CCCI_ERROR_LOG(md_id, TAG,
+			"invalid hold_req: is_hold=%d, hold_req=%d\n",
+			is_hold, hold_req);
+
+	if (ret)
+		CCCI_ERROR_LOG(md_id, TAG,
+			"%s fail: ret=%d, hold_req=%d\n",
+			__func__, ret, hold_req);
+
+	return ret;
 }
 #else
 int md_cd_vcore_config(unsigned int md_id, unsigned int hold_req)
@@ -1184,8 +1264,8 @@ static int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 		CCCI_BOOTUP_LOG(md->index, TAG, "Call md1_pmic_setting_off\n");
 
 		clk_buf_set_by_flightmode(true);
-		/* 3. PMIC off */
-		//md1_pmic_setting_off();
+		/* 3. PMIC off (4.9 md_sys1_platform.c:1285-1286) */
+		md1_pmic_setting_off();
 
 		/* 4. gating md related clock */
 		reg_value = ccci_read32(hw_info->ap_topclkgen_base, 0);

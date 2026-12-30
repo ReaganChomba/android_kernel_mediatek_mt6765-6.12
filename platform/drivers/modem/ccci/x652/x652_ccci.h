@@ -9,10 +9,11 @@
 #include <linux/types.h>
 
 /*
- * True only if this build may run the MD1 power-on/start sequence. In this
- * stage it is always false: the sequence still depends on not-ported shims
- * (clkbuf, PBM, SPM, vcore), so loading the module can never start the modem.
- * Logs the refusal with the caller's name.
+ * True only if this build may start MD1 or touch it (start, power-on, force
+ * assert). In this stage it is always false: the power-on sequence and its
+ * helpers are ported from 4.9 but untested on the device, so loading the
+ * module, even with probe_hw=1, can never start the modem. Logs the refusal
+ * with the caller's name.
  */
 bool x652_ccci_power_on_allowed(int md_id, const char *what);
 

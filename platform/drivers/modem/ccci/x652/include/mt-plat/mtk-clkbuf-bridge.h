@@ -2,10 +2,8 @@
 /*
  * X652 shim for <mt-plat/mtk-clkbuf-bridge.h>. md_sys1_platform.c calls only
  * clk_buf_set_by_flightmode(), declared as 4.9
- * base/power/include/clkbuf_v1/mtk_clkbuf_ctl.h:61. The 6.12 port has no
- * clkbuf_v1 driver for the MT6357 DCXO yet; the function is a not-ported stub
- * in x652/x652_ccci_shim.c, reached only by a modem power-on/off or flight
- * mode change, which this build refuses.
+ * base/power/include/clkbuf_v1/mtk_clkbuf_ctl.h:61. On the X652 4.9 build it
+ * only stores a flag (no DCXO access); x652/x652_ccci_shim.c does the same.
  */
 #ifndef _X652_MTK_CLKBUF_BRIDGE_H
 #define _X652_MTK_CLKBUF_BRIDGE_H

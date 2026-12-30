@@ -101,7 +101,7 @@ char *ccci_get_ap_platform(void)
 
 	if (!s_ap_platform_info) {
 		node = of_find_compatible_node(NULL, NULL,
-				"mediatek,mddriver");
+				X652_CCCI_MD_COMPAT);
 		if (!node)
 			return NULL;
 

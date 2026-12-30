@@ -74,9 +74,12 @@ define_mgk_ddk_ko(
 # (=y) eccci build, minus the DPMAIF (6295+), mdee_dumper_v5 (6297+), UDC (a
 # 4.19 addition not in 4.9) and the md_clk/auxadc drivers, plus x652/ glue
 # (one module init, the power-on gate, not-ported MTK stubs) and x652/include
-# shims for MTK headers. Stage M2 skeleton: init creates the ccci_node class
-# and the skb pools only; no platform driver is registered and the MD1
-# power-on is refused (x652/x652_ccci_main.c). Manifest "autoload": false.
+# shims for MTK headers. Default load (stage M2): init creates the ccci_node
+# class and the skb pools only. X652_CCCI_PROBE_HW (stage M3): with the
+# module parameter probe_hw=1 init also registers the md_ccci_rtc, modem,
+# CLDMA and CCIF platform drivers, which probe without writing MD/CLDMA/CCIF
+# registers. The MD1 start is refused in both (x652/x652_ccci_main.c).
+# Manifest "autoload": false.
 # CCCI_KMODULE_ENABLE: Motorola's module build mode (ccci_init() callable,
 # exported ccci_hif_get_by_id(), no mt_irq_* GIC calls).
 define_mgk_ddk_ko(
@@ -135,6 +138,7 @@ define_mgk_ddk_ko(
     ],
     local_defines = [
         "CCCI_KMODULE_ENABLE",
+        "X652_CCCI_PROBE_HW",
     ],
     copts = [
         "-Wno-error",
