@@ -12,10 +12,7 @@
  */
 
 #include "regulator.h"
-#include "upmu_common.h"
 
-#include <mt-plat/aee.h>
-#include <asm/siginfo.h>
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
 
@@ -61,110 +58,25 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 
 static struct REGULATOR reg_instance;
 
-static void imgsensor_oc_handler1(void)
-{
-	pr_debug("[regulator]%s enter vcama oc %d\n",
-		__func__,
-		gimgsensor.status.oc);
-	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1)
-		force_sig(SIGTERM,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
-}
-static void imgsensor_oc_handler2(void)
-{
-	pr_debug("[regulator]%s enter vcamd oc %d\n",
-		__func__,
-		gimgsensor.status.oc);
-	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
-}
-static void imgsensor_oc_handler3(void)
-{
-	pr_debug("[regulator]%s enter vcamio oc %d\n",
-		__func__,
-		gimgsensor.status.oc);
-	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
-}
-
-
+/*
+ * X652 6.12: 4.9 armed MT6357 PMIC over-current interrupts for VCAMA/VCAMD/
+ * VCAMIO (pmic_register_interrupt_callback / pmic_enable_interrupt, upmu
+ * API) and on OC sent SIGTERM/SIGKILL to the camera process and raised an
+ * AEE warning (regulator.c 4.9:66-196). Neither the upmu interrupt API nor
+ * AEE exists in the 6.12 port, so there is no camera OC handling: only the
+ * owner pid bookkeeping is kept. The MT6357 LDO hardware current limit stays.
+ */
 enum IMGSENSOR_RETURN imgsensor_oc_interrupt(
 	enum IMGSENSOR_SENSOR_IDX sensor_idx, bool enable)
 {
-	struct regulator *preg = NULL;
-	struct device *pdevice = gimgsensor_device;
-
-
 	gimgsensor.status.oc = 0;
 
 	if (enable) {
-		mdelay(5);
-		if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN) {
-			preg = regulator_get(pdevice, "vcama");
-			if (preg && regulator_is_enabled(preg)) {
-			pmic_enable_interrupt(INT_VCAMA_OC, 1, "camera");
-				regulator_put(preg);
-				pr_debug("[regulator] %s INT_VCAMA_OC %d\n",
-					__func__, enable);
-			}
-
-		}
-		if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2) {
-			preg = regulator_get(pdevice, "vcamd");
-			if (preg && regulator_is_enabled(preg)) {
-			pmic_enable_interrupt(INT_VCAMD_OC, 1, "camera");
-				regulator_put(preg);
-				pr_debug("[regulator] %s INT_VCAMD_OC %d\n",
-					__func__, enable);
-			}
-		}
-
-		if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN ||
-			sensor_idx == IMGSENSOR_SENSOR_IDX_SUB ||
-			sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2) {
-
-			preg = regulator_get(pdevice, "vcamio");
-			if (preg && regulator_is_enabled(preg)) {
-			pmic_enable_interrupt(INT_VCAMIO_OC, 1, "camera");
-				regulator_put(preg);
-				pr_debug("[regulator] %s INT_VCAMIO_OC %d\n",
-					__func__, enable);
-			}
-		}
 		rcu_read_lock();
 		reg_instance.pid = current->tgid;
 		rcu_read_unlock();
 	} else {
 		reg_instance.pid = -1;
-		/* Disable interrupt before power off */
-		if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN) {
-			pmic_enable_interrupt(INT_VCAMA_OC, 0, "camera");
-			pr_debug("[regulator] %s INT_VCAMA_OC %d\n",
-			__func__,  enable);
-		}
-		if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2) {
-			pmic_enable_interrupt(INT_VCAMD_OC, 0, "camera");
-			pr_debug("[regulator] %s INT_VCAMD_OC %d\n",
-			__func__,  enable);
-		}
-		if (sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN ||
-			sensor_idx == IMGSENSOR_SENSOR_IDX_SUB ||
-			sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2) {
-			pmic_enable_interrupt(INT_VCAMIO_OC, 0, "camera");
-			pr_debug("[regulator] %s INT_VCAMIO_OC %d\n",
-			__func__,  enable);
-		}
 	}
 
 	return IMGSENSOR_RETURN_SUCCESS;
@@ -172,11 +84,6 @@ enum IMGSENSOR_RETURN imgsensor_oc_interrupt(
 
 enum IMGSENSOR_RETURN imgsensor_oc_init(void)
 {
-	/* Register your interrupt handler of OC interrupt at first */
-	pmic_register_interrupt_callback(INT_VCAMA_OC, imgsensor_oc_handler1);
-	pmic_register_interrupt_callback(INT_VCAMD_OC, imgsensor_oc_handler2);
-	pmic_register_interrupt_callback(INT_VCAMIO_OC, imgsensor_oc_handler3);
-
 	gimgsensor.status.oc  = 0;
 	gimgsensor.imgsensor_oc_irq_enable = imgsensor_oc_interrupt;
 	reg_instance.pid = -1;
@@ -189,23 +96,22 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 	struct REGULATOR *preg = (struct REGULATOR *)pinstance;
 	struct REGULATOR_CTRL    *pregulator_ctrl = regulator_control;
 	struct device            *pdevice;
-	struct device_node       *pof_node;
 	int i;
 
-	pdevice  = gimgsensor_device;
-	pof_node = pdevice->of_node;
-	pdevice->of_node =
-		of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
-
-	if (pdevice->of_node == NULL) {
-		pr_err("regulator get cust camera node failed!\n");
-		pdevice->of_node = pof_node;
-		return IMGSENSOR_RETURN_ERROR;
-	}
+	/*
+	 * X652 6.12: 4.9 borrowed the "mediatek,camera_hw" node onto the
+	 * sensordrv class device for regulator_get(). The bound platform
+	 * device already has that node, so its supplies are taken from it,
+	 * devm (released when the driver unbinds; 4.9 never put them).
+	 * _optional: a supply the DT does not have must stay absent (the
+	 * GPIO-switched LDOs), not become a dummy that "enables" nothing.
+	 */
+	pdevice  = &gpimgsensor_hw_platform_device->dev;
 
 	for (i = 0; i < REGULATOR_TYPE_MAX_NUM; i++, pregulator_ctrl++) {
 		preg->pregulator[i] =
-		    regulator_get(pdevice, pregulator_ctrl->pregulator_type);
+		    devm_regulator_get_optional(pdevice,
+			pregulator_ctrl->pregulator_type);
 
 		if (IS_ERR_OR_NULL(preg->pregulator[i])) {
 			pr_err("regulator[%d]  %s fail!\n",
@@ -216,8 +122,6 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 		atomic_set(&preg->enable_cnt[i], 0);
 	}
 
-
-	pdevice->of_node = pof_node;
 	imgsensor_oc_init();
 	return IMGSENSOR_RETURN_SUCCESS;
 }

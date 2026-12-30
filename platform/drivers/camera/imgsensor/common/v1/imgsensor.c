@@ -21,6 +21,8 @@
 #include <linux/workqueue.h>
 #include <linux/init.h>
 #include <linux/types.h>
+#include <linux/ktime.h>
+#include <linux/pm_runtime.h>
 
 #undef CONFIG_MTK_SMI_EXT
 #ifdef CONFIG_MTK_SMI_EXT
@@ -81,6 +83,8 @@ static struct cdev *gpimgsensor_cdev;
 static struct class *gpimgsensor_class;
 
 static DEFINE_MUTEX(gimgsensor_mutex);
+/* X652 6.12: serialises the first open/last release with the CAM domain */
+static DEFINE_MUTEX(gimgsensor_open_mutex);
 
 struct IMGSENSOR  gimgsensor;
 struct IMGSENSOR *pgimgsensor = &gimgsensor;
@@ -94,26 +98,24 @@ DEFINE_MUTEX(pinctrl_mutex);
  ************************************************************************/
 #define IMGSENSOR_PROF 1
 #if IMGSENSOR_PROF
-void IMGSENSOR_PROFILE_INIT(struct timeval *ptv)
+/* X652 6.12: struct timeval/do_gettimeofday are gone; same print with ktime. */
+void IMGSENSOR_PROFILE_INIT(ktime_t *ptv)
 {
-	do_gettimeofday(ptv);
+	*ptv = ktime_get();
 }
 
-void IMGSENSOR_PROFILE(struct timeval *ptv, char *tag)
+void IMGSENSOR_PROFILE(ktime_t *ptv, char *tag)
 {
-	struct timeval tv;
 	unsigned long  time_interval;
 
-	do_gettimeofday(&tv);
-	time_interval =
-	    (tv.tv_sec - ptv->tv_sec) * 1000000 + (tv.tv_usec - ptv->tv_usec);
+	time_interval = (unsigned long)ktime_us_delta(ktime_get(), *ptv);
 
 	pr_info("[%s]Profile = %lu us\n", tag, time_interval);
 }
 
 #else
-void IMGSENSOR_PROFILE_INIT(struct timeval *ptv) {}
-void IMGSENSOR_PROFILE(struct timeval *ptv, char *tag) {}
+void IMGSENSOR_PROFILE_INIT(ktime_t *ptv) {}
+void IMGSENSOR_PROFILE(ktime_t *ptv, char *tag) {}
 #endif
 
 /************************************************************************
@@ -2077,292 +2079,13 @@ static inline int adopt_CAMERA_HW_FeatureControl(void *pBuf)
 	return ret;
 }   /* adopt_CAMERA_HW_FeatureControl() */
 
-#ifdef CONFIG_COMPAT
-static int compat_get_acdk_sensor_getinfo_struct(
-	struct COMPAT_IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data32,
-	struct IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data)
-{
-	compat_uint_t i;
-	compat_uptr_t p;
-	int err;
-
-	err = get_user(i, &data32->SensorId);
-	err |= put_user(i, &data->SensorId);
-	err = get_user(i, &data32->ScenarioId);
-	err |= put_user(i, &data->ScenarioId);
-	err = get_user(p, &data32->pInfo);
-	err |= put_user(compat_ptr(p), &data->pInfo);
-	err = get_user(p, &data32->pConfig);
-	err |= put_user(compat_ptr(p), &data->pConfig);
-
-	return err;
-}
-
-static int compat_put_acdk_sensor_getinfo_struct(
-	struct COMPAT_IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data32,
-	struct IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data)
-{
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data32->SensorId);
-	err |= put_user(i, &data->SensorId);
-	err = get_user(i, &data->ScenarioId);
-	err |= put_user(i, &data32->ScenarioId);
-	err = get_user(i, &data->ScenarioId);
-	err |= put_user(i, &data32->ScenarioId);
-	return err;
-}
-
-static int compat_get_imagesensor_getinfo_struct(
-	struct COMPAT_IMAGESENSOR_GETINFO_STRUCT __user *data32,
-	struct IMAGESENSOR_GETINFO_STRUCT __user *data)
-{
-	compat_uptr_t p;
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data32->SensorId);
-	err |= put_user(i, &data->SensorId);
-	err |= get_user(p, &data32->pInfo);
-	err |= put_user(compat_ptr(p), &data->pInfo);
-	err |= get_user(p, &data32->pSensorResolution);
-	err |= put_user(compat_ptr(p), &data->pSensorResolution);
-	return err;
-}
-
-static int compat_put_imagesensor_getinfo_struct(
-	struct COMPAT_IMAGESENSOR_GETINFO_STRUCT __user *data32,
-	struct IMAGESENSOR_GETINFO_STRUCT __user *data)
-{
-	/* compat_uptr_t p; */
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data->SensorId);
-	err |= put_user(i, &data32->SensorId);
-
-	return err;
-}
-
-static int compat_get_acdk_sensor_featurecontrol_struct(
-	struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT
-	__user *data32,
-	struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *
-	data)
-{
-	compat_uptr_t p;
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data32->InvokeCamera);
-	err |= put_user(i, &data->InvokeCamera);
-	err |= get_user(i, &data32->FeatureId);
-	err |= put_user(i, &data->FeatureId);
-	err |= get_user(p, &data32->pFeaturePara);
-	err |= put_user(compat_ptr(p), &data->pFeaturePara);
-	err |= get_user(p, &data32->pFeatureParaLen);
-	err |= put_user(compat_ptr(p), &data->pFeatureParaLen);
-	return err;
-}
-
-static int compat_put_acdk_sensor_featurecontrol_struct(
-	struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT
-	__user *data32,
-	struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *
-	data)
-{
-	MUINT8 *p;
-	MUINT32 *q;
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data->InvokeCamera);
-	err |= put_user(i, &data32->InvokeCamera);
-	err |= get_user(i, &data->FeatureId);
-	err |= put_user(i, &data32->FeatureId);
-	/* Assume pointer is not change */
-
-	err |= get_user(p, &data->pFeaturePara);
-	err |= put_user(ptr_to_compat(p), &data32->pFeaturePara);
-	err |= get_user(q, &data->pFeatureParaLen);
-	err |= put_user(ptr_to_compat(q), &data32->pFeatureParaLen);
-
-	return err;
-}
-
-static int compat_get_acdk_sensor_control_struct(
-	struct COMPAT_ACDK_SENSOR_CONTROL_STRUCT __user *data32,
-	struct ACDK_SENSOR_CONTROL_STRUCT __user *data)
-{
-	compat_uptr_t p;
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data32->InvokeCamera);
-	err |= put_user(i, &data->InvokeCamera);
-	err |= get_user(i, &data32->ScenarioId);
-	err |= put_user(i, &data->ScenarioId);
-	err |= get_user(p, &data32->pImageWindow);
-	err |= put_user(compat_ptr(p), &data->pImageWindow);
-	err |= get_user(p, &data32->pSensorConfigData);
-	err |= put_user(compat_ptr(p), &data->pSensorConfigData);
-	return err;
-}
-
-static int compat_put_acdk_sensor_control_struct(
-	struct COMPAT_ACDK_SENSOR_CONTROL_STRUCT __user *data32,
-	struct ACDK_SENSOR_CONTROL_STRUCT __user *data)
-{
-	/* compat_uptr_t p; */
-	compat_uint_t i;
-	int err;
-
-	err = get_user(i, &data->InvokeCamera);
-	err |= put_user(i, &data32->InvokeCamera);
-	err |= get_user(i, &data->ScenarioId);
-	err |= put_user(i, &data32->ScenarioId);
-
-	return err;
-}
-
-static long
-imgsensor_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
-{
-	long ret;
-
-	if (!filp->f_op || !filp->f_op->unlocked_ioctl)
-		return -ENOTTY;
-
-	switch (cmd) {
-	case COMPAT_KDIMGSENSORIOC_X_GETINFO:
-	{
-		struct COMPAT_IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data32;
-		struct IMGSENSOR_GET_CONFIG_INFO_STRUCT __user *data;
-		int err;
-		/*pr_debug("CAOMPAT_KDIMGSENSORIOC_X_GETINFO E\n"); */
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-		if (data == NULL)
-			return -EFAULT;
-
-		err = compat_get_acdk_sensor_getinfo_struct(data32, data);
-		if (err)
-			return err;
-
-		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_GET_CONFIG_INFO,
-		    (unsigned long)data);
-
-		err = compat_put_acdk_sensor_getinfo_struct(data32, data);
-
-		if (err != 0)
-			pr_debug(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
-		return ret;
-	}
-	case COMPAT_KDIMGSENSORIOC_X_FEATURECONCTROL:
-	{
-		struct COMPAT_ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data32;
-		struct ACDK_SENSOR_FEATURECONTROL_STRUCT __user *data;
-		int err;
-
-		/* pr_debug("CAOMPAT_KDIMGSENSORIOC_X_FEATURECONCTROL\n"); */
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-		if (data == NULL)
-			return -EFAULT;
-
-		err = compat_get_acdk_sensor_featurecontrol_struct(
-		    data32,
-		    data);
-
-		if (err)
-			return err;
-
-		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_FEATURECONCTROL,
-		    (unsigned long)data);
-
-		err = compat_put_acdk_sensor_featurecontrol_struct(
-		    data32,
-		    data);
-
-		if (err != 0)
-			pr_err(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
-		return ret;
-	}
-	case COMPAT_KDIMGSENSORIOC_X_CONTROL:
-	{
-		struct COMPAT_ACDK_SENSOR_CONTROL_STRUCT __user *data32;
-		struct ACDK_SENSOR_CONTROL_STRUCT __user *data;
-		int err;
-
-		pr_debug("[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_CONTROL\n");
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-		if (data == NULL)
-			return -EFAULT;
-
-		err = compat_get_acdk_sensor_control_struct(data32, data);
-		if (err)
-			return err;
-		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_CONTROL,
-		    (unsigned long)data);
-
-		err = compat_put_acdk_sensor_control_struct(data32, data);
-
-		if (err != 0)
-			pr_err(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
-		return ret;
-	}
-	case COMPAT_KDIMGSENSORIOC_X_GETINFO2:
-	{
-		struct COMPAT_IMAGESENSOR_GETINFO_STRUCT __user *data32;
-		struct IMAGESENSOR_GETINFO_STRUCT __user *data;
-		int err;
-
-		pr_debug("[CAMERA SENSOR] CAOMPAT_KDIMGSENSORIOC_X_GETINFO2\n");
-
-		data32 = compat_ptr(arg);
-		data = compat_alloc_user_space(sizeof(*data));
-		if (data == NULL)
-			return -EFAULT;
-
-		err = compat_get_imagesensor_getinfo_struct(data32, data);
-		if (err)
-			return err;
-		ret = filp->f_op->unlocked_ioctl(
-		    filp,
-		    KDIMGSENSORIOC_X_GETINFO2,
-		    (unsigned long)data);
-
-		err = compat_put_imagesensor_getinfo_struct(data32, data);
-
-		if (err != 0)
-			pr_err(
-			    "[CAMERA SENSOR] compat_put_acdk_sensor_getinfo_struct failed\n");
-		return ret;
-	}
-	case COMPAT_KDIMGSENSORIOC_X_GETRESOLUTION2:
-	{
-		return 0;
-	}
-
-	default:
-		return filp->f_op->unlocked_ioctl(filp, cmd, arg);
-	}
-}
-#endif
+/*
+ * X652 6.12: the 4.9 compat_ioctl (imgsensor.c 4.9:2080-2360) rewrote the
+ * 32-bit structs into compat_alloc_user_space(), which no longer exists.
+ * There is no 32-bit user of /dev/kd_camera_hw on the X652: the only caller
+ * is the 64-bit camera HAL (vendor/lib64/libcam.halsensor.so; no lib/ copy).
+ * 32-bit callers therefore get -ENOTTY (no .compat_ioctl).
+ */
 
 /************************************************************************
  * imgsensor_ioctl
@@ -2494,10 +2217,23 @@ CAMERA_HW_Ioctl_EXIT:
 
 static int imgsensor_open(struct inode *a_pstInode, struct file *a_pstFile)
 {
-	if (atomic_read(&pgimgsensor->imgsensor_open_cnt) == 0)
+	mutex_lock(&gimgsensor_open_mutex);
+	if (atomic_read(&pgimgsensor->imgsensor_open_cnt) == 0) {
+		/* X652 6.12: CAM power domain first (4.9: MTCMOS clock first) */
+		int ret = pm_runtime_resume_and_get(
+				&gpimgsensor_hw_platform_device->dev);
+
+		if (ret < 0) {
+			mutex_unlock(&gimgsensor_open_mutex);
+			pr_err("%s: CAM power domain on failed %d\n",
+				__func__, ret);
+			return ret;
+		}
 		imgsensor_clk_enable_all(&pgimgsensor->clk);
+	}
 
 	atomic_inc(&pgimgsensor->imgsensor_open_cnt);
+	mutex_unlock(&gimgsensor_open_mutex);
 	pr_info(
 	    "%s %d\n",
 	    __func__,
@@ -2508,6 +2244,8 @@ static int imgsensor_open(struct inode *a_pstInode, struct file *a_pstFile)
 static int imgsensor_release(struct inode *a_pstInode, struct file *a_pstFile)
 {
 	enum IMGSENSOR_SENSOR_IDX i = IMGSENSOR_SENSOR_IDX_MIN_NUM;
+
+	mutex_lock(&gimgsensor_open_mutex);
 	atomic_dec(&pgimgsensor->imgsensor_open_cnt);
 	if (atomic_read(&pgimgsensor->imgsensor_open_cnt) == 0) {
 		imgsensor_clk_disable_all(&pgimgsensor->clk);
@@ -2521,7 +2259,10 @@ static int imgsensor_release(struct inode *a_pstInode, struct file *a_pstFile)
 #ifdef IMGSENSOR_DFS_CTRL_ENABLE
 		imgsensor_dfs_ctrl(DFS_RELEASE, NULL);
 #endif
+		/* X652 6.12: CAM power domain last */
+		pm_runtime_put_sync(&gpimgsensor_hw_platform_device->dev);
 	}
+	mutex_unlock(&gimgsensor_open_mutex);
 	pr_info(
 	    "%s %d\n",
 	    __func__,
@@ -2534,10 +2275,10 @@ static const struct file_operations gimgsensor_file_operations = {
 	.open = imgsensor_open,
 	.release = imgsensor_release,
 	.unlocked_ioctl = imgsensor_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl = imgsensor_compat_ioctl
-#endif
 };
+
+/* X652 6.12: the number alloc_chrdev_region() gave, for unregister */
+static dev_t gimgsensor_dev_no;
 
 static inline int imgsensor_driver_register(void)
 {
@@ -2565,17 +2306,22 @@ static inline int imgsensor_driver_register(void)
 	/* Add to system */
 	if (cdev_add(gpimgsensor_cdev, dev_no, 1)) {
 		pr_debug("Attatch file operation failed\n");
+		kobject_put(&gpimgsensor_cdev->kobj);
 		unregister_chrdev_region(dev_no, 1);
 		return -EAGAIN;
 	}
 
-	gpimgsensor_class = class_create(THIS_MODULE, "sensordrv");
+	/* X652 6.12: class_create() lost its owner argument */
+	gpimgsensor_class = class_create("sensordrv");
 	if (IS_ERR(gpimgsensor_class)) {
 		int ret = PTR_ERR(gpimgsensor_class);
 
 		pr_debug("Unable to create class, err = %d\n", ret);
+		cdev_del(gpimgsensor_cdev);
+		unregister_chrdev_region(dev_no, 1);
 		return ret;
 	}
+	gimgsensor_dev_no = dev_no;
 
 	gimgsensor_device =
 	    device_create(
@@ -2590,13 +2336,13 @@ static inline int imgsensor_driver_register(void)
 
 static inline void imgsensor_driver_unregister(void)
 {
-	/* Release char driver */
+	/* Release char driver (X652 6.12: with the allocated number) */
+	device_destroy(gpimgsensor_class, gimgsensor_dev_no);
+	class_destroy(gpimgsensor_class);
+
 	cdev_del(gpimgsensor_cdev);
 
-	unregister_chrdev_region(MKDEV(IMGSENSOR_DEVICE_NNUMBER, 0), 1);
-
-	device_destroy(gpimgsensor_class, MKDEV(IMGSENSOR_DEVICE_NNUMBER, 0));
-	class_destroy(gpimgsensor_class);
+	unregister_chrdev_region(gimgsensor_dev_no, 1);
 }
 
 #ifdef CONFIG_MTK_SMI_EXT
@@ -2614,13 +2360,14 @@ int mmsys_clk_change_cb(int ori_clk_mode, int new_clk_mode)
 
 static int imgsensor_probe(struct platform_device *pdev)
 {
-	/* Register char driver */
-	if (imgsensor_driver_register()) {
-		pr_err("[CAMERA_HW] register char device failed!\n");
-		return -1;
-	}
-
 	gpimgsensor_hw_platform_device = pdev;
+
+	/*
+	 * X652 6.12: 4.9 switched the CAM MTCMOS with the CLK_SCP_SYS_CAM
+	 * pseudo clock (imgsensor_clk.c IMGSENSOR_CCF_MTCMOS_CAM). In 6.12 it
+	 * is the node's power-domains (CAM), so open/release use runtime PM.
+	 */
+	pm_runtime_enable(&pdev->dev);
 
 #ifndef CONFIG_FPGA_EARLY_PORTING
 	imgsensor_clk_init(&pgimgsensor->clk);
@@ -2636,15 +2383,32 @@ static int imgsensor_probe(struct platform_device *pdev)
 	    MMDVFS_CLIENT_ID_ISP);
 #endif
 
+	/*
+	 * Register char driver. X652 6.12: last, so /dev/kd_camera_hw cannot
+	 * be opened before the hardware above is set up (4.9 did it first).
+	 */
+	if (imgsensor_driver_register()) {
+		pr_err("[CAMERA_HW] register char device failed!\n");
+		imgsensor_proc_exit();
+		imgsensor_i2c_delete();
+		pm_runtime_disable(&pdev->dev);
+		gpimgsensor_hw_platform_device = NULL;
+		return -EAGAIN;
+	}
+	pr_info("x652-imgsensor: /dev/%s ready (4.9 imgsensor v1, %d slots)\n",
+		IMGSENSOR_DEV_NAME, IMGSENSOR_SENSOR_IDX_MAX_NUM);
+
 	return 0;
 }
 
-static int imgsensor_remove(struct platform_device *pdev)
+/* X652 6.12: void remove; also undo what probe made (4.9 was built in) */
+static void imgsensor_remove(struct platform_device *pdev)
 {
+	imgsensor_proc_exit();
 	imgsensor_i2c_delete();
 	imgsensor_driver_unregister();
-
-	return 0;
+	pm_runtime_disable(&pdev->dev);
+	gpimgsensor_hw_platform_device = NULL;
 }
 
 static int imgsensor_suspend(struct platform_device *pdev, pm_message_t mesg)
@@ -2723,7 +2487,7 @@ static void __exit imgsensor_exit(void)
 module_init(imgsensor_init);
 module_exit(imgsensor_exit);
 
-MODULE_DESCRIPTION("image sensor driver");
+MODULE_DESCRIPTION("image sensor driver (X652: 4.9 imgsensor v1 on 6.12)");
 MODULE_AUTHOR("Mediatek");
 MODULE_LICENSE("GPL v2");
 

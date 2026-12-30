@@ -412,52 +412,56 @@ static int imgsensor_proc_status_open(struct inode *inode, struct file *file)
 	return single_open(file, imgsensor_proc_status_read, NULL);
 };
 
-static const struct file_operations fcamera_proc_fops_status = {
-	.owner = THIS_MODULE,
-	.open = imgsensor_proc_status_open,
-	.read = seq_read,
+/*
+ * X652 6.12: proc_create() takes struct proc_ops. .proc_release added: 4.9
+ * had single_open() without single_release() (a seq_file leak per open).
+ */
+static const struct proc_ops fcamera_proc_fops_status = {
+	.proc_open = imgsensor_proc_status_open,
+	.proc_read = seq_read,
+	.proc_release = single_release,
 };
 
-static const struct file_operations fcamera_proc_fops1 = {
-	.owner = THIS_MODULE,
-	.open = proc_camera_info_open,
-	.read = seq_read,
+static const struct proc_ops fcamera_proc_fops1 = {
+	.proc_open = proc_camera_info_open,
+	.proc_read = seq_read,
+	.proc_release = single_release,
 };
 
-static const struct file_operations fcamera_proc_fops = {
-	.owner = THIS_MODULE,
-	.read = seq_read,
-	.open = proc_camsensor_open,
-	.write = CAMERA_HW_Reg_Debug
+static const struct proc_ops fcamera_proc_fops = {
+	.proc_read = seq_read,
+	.proc_open = proc_camsensor_open,
+	.proc_write = CAMERA_HW_Reg_Debug,
+	.proc_release = single_release,
 };
 
-static const struct file_operations fcamera_proc_fops2 = {
-	.owner = THIS_MODULE,
-	.read = seq_read,
-	.open = proc_camsensor_open,
-	.write = CAMERA_HW_Reg_Debug2
+static const struct proc_ops fcamera_proc_fops2 = {
+	.proc_read = seq_read,
+	.proc_open = proc_camsensor_open,
+	.proc_write = CAMERA_HW_Reg_Debug2,
+	.proc_release = single_release,
 };
 
-static const struct file_operations fcamera_proc_fops3 = {
-	.owner = THIS_MODULE,
-	.read = seq_read,
-	.open = proc_camsensor_open,
-	.write = CAMERA_HW_Reg_Debug3
+static const struct proc_ops fcamera_proc_fops3 = {
+	.proc_read = seq_read,
+	.proc_open = proc_camsensor_open,
+	.proc_write = CAMERA_HW_Reg_Debug3,
+	.proc_release = single_release,
 };
 
-static const struct file_operations fcamera_proc_fops4 = {
-	.owner = THIS_MODULE,
-	.read = seq_read,
-	.open = proc_camsensor_open,
-	.write = CAMERA_HW_Reg_Debug4
+static const struct proc_ops fcamera_proc_fops4 = {
+	.proc_read = seq_read,
+	.proc_open = proc_camsensor_open,
+	.proc_write = CAMERA_HW_Reg_Debug4,
+	.proc_release = single_release,
 };
 
 
-static const struct file_operations fcamera_proc_fops_set_pdaf_type = {
-	.owner = THIS_MODULE,
-	.open = proc_SensorType_open,
-	.read = seq_read,
-	.write = proc_SensorType_write
+static const struct proc_ops fcamera_proc_fops_set_pdaf_type = {
+	.proc_open = proc_SensorType_open,
+	.proc_read = seq_read,
+	.proc_write = proc_SensorType_write,
+	.proc_release = single_release,
 };
 
 
@@ -478,4 +482,16 @@ enum IMGSENSOR_RETURN imgsensor_proc_init(void)
 	proc_create(PROC_CAMERA_INFO, 0664, NULL, &fcamera_proc_fops1);
 
 	return IMGSENSOR_RETURN_SUCCESS;
+}
+
+/* X652 6.12: a module must remove its entries (4.9 was built in) */
+void imgsensor_proc_exit(void)
+{
+	remove_proc_entry(PROC_CAMERA_INFO, NULL);
+	remove_proc_entry(PROC_SENSOR_STAT, NULL);
+	remove_proc_entry("driver/pdaf_type", NULL);
+	remove_proc_entry("driver/camsensor4", NULL);
+	remove_proc_entry("driver/camsensor3", NULL);
+	remove_proc_entry("driver/camsensor2", NULL);
+	remove_proc_entry("driver/camsensor", NULL);
 }

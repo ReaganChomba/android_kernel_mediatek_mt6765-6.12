@@ -18,7 +18,11 @@
 #include <linux/i2c.h>
 #include <linux/mutex.h>
 
-#include "i2c-mtk.h"
+/*
+ * X652 6.12: no i2c-mtk.h; the bus is the MediaTek 6.12 i2c-mt65xx, plain
+ * i2c_transfer(). MAX_DMA_TRANS_SIZE is the 4.9 value (i2c-mtk.h 4.9:91).
+ */
+#define MAX_DMA_TRANS_SIZE 4096
 
 #include "imgsensor_cfg_table.h"
 

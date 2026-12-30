@@ -67,83 +67,40 @@ enum {
 };
 
 #ifdef IMGSENSOR_DFS_CTRL_ENABLE
-struct pm_qos_request imgsensor_qos;
+/*
+ * X652 6.12: 4.9 voted the ISP clock through pm_qos PM_QOS_CAM_FREQ and read
+ * the steps from mmdvfs (imgsensor_clk.c 4.9:70-158). The 6.12 port has no
+ * mmdvfs; the camera clocks stay at their boot rate. Requests are accepted
+ * and dropped; the supported/current clock is the one fixed value 4.9 itself
+ * reported for KDIMGSENSORIOC_X_GET_ISP_CLK, ISP_CLK_HIGH 490 (imgsensor.c
+ * 4.9:2421-2438: CONFIG_MTK_SMI_EXT is #undef'd there, so always 490).
+ */
+#define X652_ISP_CLK_FIXED 490
 
 int imgsensor_dfs_ctrl(enum DFS_OPTION option, void *pbuff)
 {
 	int i4RetValue = 0;
 
-	/*pr_info("%s\n", __func__);*/
-
 	switch (option) {
 	case DFS_CTRL_ENABLE:
-		pm_qos_add_request(&imgsensor_qos, PM_QOS_CAM_FREQ, 0);
-		pr_debug("seninf PMQoS turn on\n");
-		break;
 	case DFS_CTRL_DISABLE:
-		pm_qos_remove_request(&imgsensor_qos);
-		pr_debug("seninf PMQoS turn off\n");
+	case DFS_RELEASE:
 		break;
 	case DFS_UPDATE:
-		pr_debug(
-			"seninf Set isp clock level:%d\n",
+		pr_debug("seninf Set isp clock level:%d (no mmdvfs, ignored)\n",
 			*(unsigned int *)pbuff);
-		pm_qos_update_request(&imgsensor_qos, *(unsigned int *)pbuff);
-
-		break;
-	case DFS_RELEASE:
-		pr_debug(
-			"seninf release and set isp clk request to 0\n");
-		pm_qos_update_request(&imgsensor_qos, 0);
-
 		break;
 	case DFS_SUPPORTED_ISP_CLOCKS:
 	{
-		int result = 0;
-		uint64_t freq_steps[ISP_CLK_LEVEL_CNT];
 		struct IMAGESENSOR_GET_SUPPORTED_ISP_CLK *pIspclks;
-		unsigned int lv = 0;
 
 		pIspclks = (struct IMAGESENSOR_GET_SUPPORTED_ISP_CLK *) pbuff;
-
-		/* Call mmdvfs_qos_get_freq_steps
-		 * to get supported frequency
-		 */
-		result = mmdvfs_qos_get_freq_steps(
-			PM_QOS_CAM_FREQ,
-			freq_steps, (u32 *)&pIspclks->clklevelcnt);
-
-		if (result < 0) {
-			pr_err(
-				"ERR: get MMDVFS freq steps failed, result: %d\n",
-				result);
-			i4RetValue = -EFAULT;
-			break;
-		}
-
-		if (pIspclks->clklevelcnt > ISP_CLK_LEVEL_CNT) {
-			pr_err("ERR: clklevelcnt is exceeded");
-			i4RetValue = -EFAULT;
-			break;
-		}
-
-		for (lv = 0; lv < pIspclks->clklevelcnt; lv++) {
-			/* Save clk from low to high */
-			pIspclks->clklevel[lv] = freq_steps[lv];
-			/*pr_debug("DFS Clk level[%d]:%d",
-			 *	lv, pIspclks->clklevel[lv]);
-			 */
-		}
+		pIspclks->clklevelcnt = 1;
+		pIspclks->clklevel[0] = X652_ISP_CLK_FIXED;
 	}
 		break;
 	case DFS_CUR_ISP_CLOCK:
-	{
-		unsigned int *pGetIspclk;
-
-		pGetIspclk = (unsigned int *) pbuff;
-		*pGetIspclk = (u32)mmdvfs_qos_get_freq(PM_QOS_CAM_FREQ);
-		/*pr_debug("current isp clock:%d", *pGetIspclk);*/
-	}
+		*(unsigned int *)pbuff = X652_ISP_CLK_FIXED;
 		break;
 	default:
 		pr_info("None\n");

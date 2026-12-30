@@ -20,10 +20,7 @@
 #include <kd_imgsensor_define.h>
 #define IMGSENSOR_DFS_CTRL_ENABLE
 
-#ifdef IMGSENSOR_DFS_CTRL_ENABLE
-#include <linux/pm_qos.h>
-#include <mmdvfs_pmqos.h>
-#endif
+/* X652 6.12: no pm_qos PM_QOS_CAM_FREQ / mmdvfs_pmqos (see imgsensor_clk.c) */
 
 enum IMGSENSOR_CCF {
 	IMGSENSOR_CCF_MCLK_TG_MIN_NUM,
@@ -77,7 +74,8 @@ enum DFS_OPTION {
 };
 extern int imgsensor_dfs_ctrl(enum DFS_OPTION option, void *pbuff);
 #endif
-extern unsigned int mt_get_ckgen_freq(int ID);
+/* X652 6.12: the same MT6765 ckgen meter, from clk-common (clk-fmeter.c) */
+extern unsigned int mt_get_ckgen_freq(unsigned int ID);
 enum IMGSENSOR_RETURN imgsensor_clk_init(struct IMGSENSOR_CLK *pclk);
 int  imgsensor_clk_set(
 	struct IMGSENSOR_CLK *pclk, struct  ACDK_SENSOR_MCLK_STRUCT *pmclk);

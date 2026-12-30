@@ -52,46 +52,44 @@ static const struct of_device_id gof_device_id_4[] = {
 #endif
 
 static int
-imgsensor_i2c_probe_0(struct i2c_client *client, const struct i2c_device_id *id)
+imgsensor_i2c_probe_0(struct i2c_client *client)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_0].pi2c_client = client;
 	return 0;
 }
 
 static int
-imgsensor_i2c_probe_1(struct i2c_client *client, const struct i2c_device_id *id)
+imgsensor_i2c_probe_1(struct i2c_client *client)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_1].pi2c_client = client;
 	return 0;
 }
 
 static int
-imgsensor_i2c_probe_2(struct i2c_client *client, const struct i2c_device_id *id)
+imgsensor_i2c_probe_2(struct i2c_client *client)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_2].pi2c_client = client;
 	return 0;
 }
 
-static int imgsensor_i2c_remove(struct i2c_client *client)
+/* X652 6.12: i2c probe has one argument, remove returns void */
+static void imgsensor_i2c_remove(struct i2c_client *client)
 {
 	unsigned int i;
 
 	for (i = 0; i < IMGSENSOR_I2C_DEV_MAX_NUM; i++)
 		if (gi2c.inst[i].pi2c_client == client)
 			gi2c.inst[i].pi2c_client = NULL;
-	return 0;
 }
 
 #ifdef CONFIG_X652_COMPAT
-static int imgsensor_i2c_probe_3(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int imgsensor_i2c_probe_3(struct i2c_client *client)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_3].pi2c_client = client;
 	return 0;
 }
 
-static int imgsensor_i2c_probe_4(struct i2c_client *client,
-				const struct i2c_device_id *id)
+static int imgsensor_i2c_probe_4(struct i2c_client *client)
 {
 	gi2c.inst[IMGSENSOR_I2C_DEV_4].pi2c_client = client;
 	return 0;
@@ -207,9 +205,15 @@ enum IMGSENSOR_RETURN imgsensor_i2c_buffer_mode(int enable)
 
 	pr_debug("i2c_buf_mode_en %d\n", enable);
 
-	ret = (enable) ?
-		hw_trig_i2c_enable(pinst->pi2c_client->adapter) :
-		hw_trig_i2c_disable(pinst->pi2c_client->adapter);
+	/*
+	 * X652 6.12: 4.9 switched the i2c-mtk hardware-trigger (buffer) mode
+	 * here (hw_trig_i2c_enable/disable). The 6.12 i2c-mt65xx has no such
+	 * mode, so enabling it fails; the caller ignores the result.
+	 */
+	if (enable) {
+		pr_warn_once("imgsensor: i2c buffer mode not supported\n");
+		ret = IMGSENSOR_RETURN_ERROR;
+	}
 
 	return ret;
 }
@@ -240,13 +244,17 @@ enum IMGSENSOR_RETURN imgsensor_i2c_read(
 	pinst->msg[1].len   = read_length;
 	pinst->msg[1].buf   = pread_data;
 
-	if (mtk_i2c_transfer(
+	/*
+	 * X652 6.12: mtk_i2c_transfer(adap, msgs, num, ext_flag, timing) is
+	 * i2c-mtk only. MediaTek's own 6.12 imgsensor v1 uses i2c_transfer();
+	 * the per-transfer speed is not available (the bus runs at its DT
+	 * clock-frequency, 400 kHz = IMGSENSOR_I2C_SPEED) and
+	 * I2C_A_FILTER_MSG (quiet NACK logging in i2c-mtk) has no equivalent.
+	 */
+	if (i2c_transfer(
 	    pinst->pi2c_client->adapter,
 	    pinst->msg,
-	    IMGSENSOR_I2C_MSG_SIZE_READ,
-	    (pi2c_cfg->pinst->status.filter_msg) ? I2C_A_FILTER_MSG : 0,
-	    ((speed > 0) && (speed <= 1000))
-	      ? speed * 1000 : IMGSENSOR_I2C_SPEED * 1000)
+	    IMGSENSOR_I2C_MSG_SIZE_READ)
 	    != IMGSENSOR_I2C_MSG_SIZE_READ) {
 
 		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 30);
@@ -296,13 +304,11 @@ enum IMGSENSOR_RETURN imgsensor_i2c_write(
 		pdata += write_per_cycle;
 	}
 
-	if (mtk_i2c_transfer(
+	/* X652 6.12: i2c_transfer(), see imgsensor_i2c_read() */
+	if (i2c_transfer(
 	    pinst->pi2c_client->adapter,
 	    pinst->msg,
-	    i,
-	    (pi2c_cfg->pinst->status.filter_msg) ? I2C_A_FILTER_MSG : 0,
-	    ((speed > 0) && (speed <= 1000))
-	      ? speed * 1000 : IMGSENSOR_I2C_SPEED * 1000)
+	    i)
 	    != i) {
 
 		static DEFINE_RATELIMIT_STATE(ratelimit, 1 * HZ, 30);

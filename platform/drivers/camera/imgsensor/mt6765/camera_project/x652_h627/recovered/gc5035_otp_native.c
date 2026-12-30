@@ -9,7 +9,7 @@
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/delay.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h> /* X652 6.12: asm/unaligned.h moved */
 #include "gc5035_state.h"
 
 extern u8 x652_gc5035_otp_state[58];

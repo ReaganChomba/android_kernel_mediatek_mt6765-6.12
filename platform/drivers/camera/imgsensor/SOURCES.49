@@ -1,5 +1,5 @@
 Verbatim import from the working X652 4.9 tree:
-  repo   ReaganChomba/android_kernel_mediatek_mt6761-62-4.9 (branch x652/performance-radio-20261211 lineage)
+  repo   ReaganChomba/android_kernel_mediatek_mt6761-62-4.9 (local checkout on branch x652/touch-rt-20261224)
   commit 01af30d8ee286a3362db93a04227f111b9cd5bf1
   path   drivers/misc/mediatek/imgsensor/{inc,src/common/v1,src/mt6765}
 Layout: inc/ = inc/, common/v1/ = src/common/v1/ (framework only, no MTK sensor dirs),

@@ -13,6 +13,7 @@
 
 #ifndef __IMGSENSOR_SENSOR_H__
 #define __IMGSENSOR_SENSOR_H__
+#include <linux/ktime.h>
 #include "imgsensor_i2c.h"
 #include "kd_camera_feature.h"
 #include "kd_imgsensor_define.h"
@@ -35,7 +36,7 @@ struct IMGSENSOR_SENSOR_INST {
 	struct IMGSENSOR_I2C_CFG    i2c_cfg;
 	struct IMGSENSOR_SENSOR_STATUS status;
 	struct mutex                sensor_mutex;
-	struct timeval              profile_time;
+	ktime_t                     profile_time; /* X652 6.12: was struct timeval (kernel-only struct) */
 };
 
 struct IMGSENSOR_SENSOR {
