@@ -86,11 +86,24 @@ static IMG_INT32 devfreq_target(struct device *dev, unsigned long *requested_fre
 	}
 
 	psRGXTimingInfo = psRGXData->psRGXTimingInfo;
+#if defined(PVR_LINUX_DVFS_WHILE_OFF)
+	/*
+	 * X652 6.12: also change the clock while the GPU is off. Active power
+	 * management powers the GE8320 off between UI frames, so the devfreq poll
+	 * almost never sees it on and the clock stayed where it was. The power lock
+	 * taken by PVRSRVDevicePreClockSpeedChange serialises this with power
+	 * transitions ("We can change the clock speed if the device is either IDLE
+	 * or OFF", power.c), and the system layer callbacks set the PLL and the
+	 * Vcore level used at the next power-on (rgx_x652/mtk_mfgsys.c).
+	 */
+	PVR_UNREFERENCED_PARAMETER(psDVFSDevice);
+#else
 	if (!psDVFSDevice->bEnabled)
 	{
 		*requested_freq = psRGXTimingInfo->ui32CoreClockSpeed;
 		return 0;
 	}
+#endif
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0))
 	rcu_read_lock();

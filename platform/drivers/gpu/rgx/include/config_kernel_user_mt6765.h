@@ -10,6 +10,8 @@
  *  - SUPPORT_LINUX_DVFS added: the DDK's devfreq DVFS (pvr_dvfs_device.c)
  *    replaces GED DVFS/gpufreq, which the 6.12 port does not have; the OPPs
  *    and callbacks come from rgx_x652/mtk_mfgsys.c (4.9 segment 2).
+ *  - PVR_LINUX_DVFS_WHILE_OFF added (ours, pvr_dvfs_device.c): DVFS also
+ *    changes the clock while APM has the GPU off (device run 48).
  */
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
@@ -18,6 +20,7 @@
 
 #define PVRSRV_ENABLE_CCCB_GROW
 #define SUPPORT_LINUX_DVFS
+#define PVR_LINUX_DVFS_WHILE_OFF
 #define RGX_FW_FILENAME "rgx.fw"
 #define RGX_SH_FILENAME "rgx.sh"
 #define LINUX
