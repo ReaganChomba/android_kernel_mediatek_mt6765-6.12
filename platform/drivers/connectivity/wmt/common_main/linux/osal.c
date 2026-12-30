@@ -218,7 +218,7 @@ INT32 osal_dbg_assert_aee(const PINT8 module, const PINT8 detail_description, ..
 		/* There exists Format-String vulnerability. For safety, we must use the %s
 		 * format parameter to read data.
 		 */
-#if IS_ENABLED(CONFIG_MTK_AEE_AED)
+#if X652_WMT_AEE
 		aee_kernel_warning_api(__FILE__, __LINE__, DB_OPT_WCN_ISSUE_INFO, module,
 			detail_description, "%s", tempString);
 #endif
@@ -414,8 +414,9 @@ static INT32 osal_thread_sched_retrieve(P_OSAL_THREAD pThread, P_OSAL_THREAD_SCH
 
 	sched->time = sec*1000 + usec/1000;
 	sched->exec = se.sum_exec_runtime;
-	sched->runnable = se.statistics.wait_sum;
-	sched->iowait = se.statistics.iowait_sum;
+	/* 6.12: schedstats moved from sched_entity to task_struct::stats (5.17) */
+	sched->runnable = pThread->pThread->stats.wait_sum;
+	sched->iowait = pThread->pThread->stats.iowait_sum;
 
 	return 0;
 #else

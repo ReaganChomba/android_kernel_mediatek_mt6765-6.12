@@ -16,6 +16,10 @@
  * check is only logged: 4.9 polls the chip ID right after power-on with the
  * CPU reset still asserted and has no such check (mt6765.c:699-733,
  * mtk_wcn_consys_hw.c:637-645). Run 22 stopped at that check (read 0).
+ * Both modes also log, read only, the MT6357 XO_WCN clock buffer, the PMIC
+ * wrapper CONN co-clock setup and the LDO output bits before power-on, with
+ * CONN on and after the poll ("chipid: xo ..."), so a chip ID of 0 can be told
+ * apart from a missing 26 MHz clock or a rail that did not come up.
  * The CONN MTCMOS is switched here with the 4.9 clk-mt6765-pg.c sequence and
  * bus-protection masks, not through genpd: the donor scpsys CONN table uses
  * different bus-protection bits, so the node keeps no power-domains and the
@@ -93,6 +97,28 @@ enum { R_MCU, R_RGU, R_INFRA_AO, R_SPM, R_HIF_ON, R_TOP_MISC_OFF, R_NUM };
 #define PMIC_VCN28_OP_EN	0x1b8a
 #define PMIC_VCN28_OP_CFG	0x1b90
 #define PMIC_HW0		BIT(1)
+/*
+ * Read only (stage 1d): the 26 MHz path to CONNSYS and the LDO output status.
+ * MT6357 mt-plat/mt6765 upmu_hw.h:225 TOP_SPI_CON1 (bit 0 RG_SRCLKEN_IN3_EN, :3682-3685),
+ * :317 DCXO_CW00 (XO_EXTBUF2 = XO_WCN: mode [4:3], EN_M [5], :4658-4665), :330 DCXO_CW11,
+ * :1151/:1250/:1277 LDO_VCN18/VCN33/VCN28_CON1 (DA_*_EN bit 15, :14126-14129,
+ * :14966-14969, :15194-15197). PMIC wrapper (4.9 mt6765.dts:785-787 pwrap@1000d000):
+ * DCXO_ENABLE and the CONN co-clock writes, clkbuf_v1/mt6765/mtk_clkbuf_hw.c:29-33,64.
+ */
+#define PMIC_TOP_SPI_CON1	0x44a
+#define PMIC_DCXO_CW00		0x788
+#define PMIC_DCXO_CW11		0x7a2
+#define PMIC_VCN18_CON1		0x1a66
+#define PMIC_VCN33_CON1		0x1b2c
+#define PMIC_VCN28_CON1		0x1b96
+#define PMIC_DA_EN		BIT(15)
+#define PWRAP_BASE		0x1000d000
+#define PWRAP_DCXO_ENABLE	0x188
+#define PWRAP_DCXO_CONN_ADR0	0x18c
+#define PWRAP_DCXO_CONN_WDATA0	0x190
+#define PWRAP_DCXO_CONN_ADR1	0x194
+#define PWRAP_DCXO_CONN_WDATA1	0x198
+#define PWRAP_DCXO_CONN_EN	BIT(1)
 /* Pin mux, GPIO113..121 (pio reg "gpio"): mt6765.h:46-52, mt6765.c:461-490 */
 #define IF_PINMUX_BASE		0x10005000
 #define IF_PINMUX_01		0x3f0
@@ -282,6 +308,56 @@ static struct regmap *pmic_regmap(struct device *dev)
 	return map;
 }
 
+/*
+ * ours, read only: 4.9 never logs these during the power-on. Values to compare with, all
+ * from 4.9 boots: preloader clk_buf_init_pmic_wrap "DCXO_CONN_ADR0/WDATA0/ADR1/WDATA1=
+ * 0x44A/0/44A/1", EN=3 (smoke612_device_20261220/pl_lk-twrp-after.txt:100-101; the 4.9
+ * kernel then clears the NFC bit: DCXO_ENABLE=0x2), kernel clk_buf_dump_clkbuf_log
+ * DCXO_CW00=0x4e1d, CW11=0x8000, top_spi_con1=0 with CONN off
+ * (android_module_bootloop_20261210/capture-153534/dmesg.txt:596-598).
+ */
+static void xo_dump(struct consys *c, void __iomem *pwrap, const char *when)
+{
+	unsigned int cw00 = 0, cw11 = 0, spi1 = 0, l18 = 0, l33 = 0, l28 = 0;
+	u32 en = 0, a0 = 0, d0 = 0, a1 = 0, d1 = 0;
+
+	regmap_read(c->pmic, PMIC_DCXO_CW00, &cw00);
+	regmap_read(c->pmic, PMIC_DCXO_CW11, &cw11);
+	regmap_read(c->pmic, PMIC_TOP_SPI_CON1, &spi1);
+	regmap_read(c->pmic, PMIC_VCN18_CON1, &l18);
+	regmap_read(c->pmic, PMIC_VCN33_CON1, &l33);
+	regmap_read(c->pmic, PMIC_VCN28_CON1, &l28);
+	if (pwrap) {
+		en = readl(pwrap + PWRAP_DCXO_ENABLE);
+		a0 = readl(pwrap + PWRAP_DCXO_CONN_ADR0);
+		d0 = readl(pwrap + PWRAP_DCXO_CONN_WDATA0);
+		a1 = readl(pwrap + PWRAP_DCXO_CONN_ADR1);
+		d1 = readl(pwrap + PWRAP_DCXO_CONN_WDATA1);
+	}
+	dev_info(c->dev,
+		 "chipid: xo %s: DCXO_CW00 %#x (xo_wcn mode %u en_m %u) CW11 %#x TOP_SPI_CON1 %#x; pwrap %s DCXO_EN %#x (conn %u) CONN %#x/%#x/%#x/%#x; LDO on vcn18 %u vcn33 %u vcn28 %u\n",
+		 when, cw00, (cw00 >> 3) & 3, (cw00 >> 5) & 1, cw11, spi1,
+		 pwrap ? "ok" : "unmapped", en, !!(en & PWRAP_DCXO_CONN_EN), a0, d0, a1, d1,
+		 !!(l18 & PMIC_DA_EN), !!(l33 & PMIC_DA_EN), !!(l28 & PMIC_DA_EN));
+}
+
+/* PMIC wrapper registers: parent of the "pmic" phandle, reg 0 must be the 4.9 base */
+static void __iomem *pwrap_map(struct device *dev)
+{
+	struct device_node *np = of_parse_phandle(dev->of_node, "pmic", 0);
+	struct device_node *wrap = np ? of_get_parent(np) : NULL;
+	struct resource res;
+	void __iomem *base = NULL;
+
+	of_node_put(np);
+	/* ioremap without request: mtk-pmic-wrap owns the region; reads only */
+	if (wrap && !of_address_to_resource(wrap, 0, &res) && res.start == PWRAP_BASE &&
+	    resource_size(&res) > PWRAP_DCXO_CONN_WDATA1)
+		base = ioremap(res.start, PWRAP_DCXO_CONN_WDATA1 + 4);
+	of_node_put(wrap);
+	return base;
+}
+
 /* ours: everything that must hold before the first write */
 static const char *chipid_refusal(struct consys *c)
 {
@@ -311,7 +387,7 @@ static const char *chipid_refusal(struct consys *c)
  */
 static int chipid_test(struct consys *c, bool clock_gate)
 {
-	void __iomem *mcu, *hif, *misc, *gpio;
+	void __iomem *mcu, *hif, *misc, *gpio, *pwrap;
 	unsigned int op18, op33, op28_en, op28_cfg;
 	bool on18 = false, on33 = false, on28 = false, pins = false, mtcmos = false;
 	u32 v = 0, hw = 0, fw = 0, conf = 0, hifv = 0, r;
@@ -338,6 +414,7 @@ static int chipid_test(struct consys *c, bool clock_gate)
 	misc = of_iomap(c->dev->of_node, R_TOP_MISC_OFF);
 	/* ioremap without request: the pinctrl driver owns this bank (as of_iomap above) */
 	gpio = ioremap(c->gpio_res.start, resource_size(&c->gpio_res));
+	pwrap = pwrap_map(c->dev);	/* optional: only for the stage-1d log */
 	if (!mcu || !hif || !misc || !gpio) {
 		scnprintf(c->result, sizeof(c->result), "status=refused (ioremap failed)");
 		ret = -ENOMEM;
@@ -346,6 +423,7 @@ static int chipid_test(struct consys *c, bool clock_gate)
 	c->ran = true;
 	dev_info(c->dev, "chipid: start: pmic op vcn18 %#x vcn33 %#x vcn28 en %#x cfg %#x, rgu %#x\n",
 		 op18, op33, op28_en, op28_cfg, rd(c, R_RGU, RGU_SWSYSRST));
+	xo_dump(c, pwrap, "before");
 
 	/*
 	 * 1. consys_hw_vcn18_ctrl(1), mtk_wcn_consys_hw.c:601 -> mt6765.c:799-814: VCN18 1.8 V,
@@ -413,6 +491,7 @@ static int chipid_test(struct consys *c, bool clock_gate)
 	}
 	udelay(10);					/* mtk_wcn_consys_hw.c:639 */
 	/* 8. AHB clock hook returns 0 (mt6765.c:694-697) */
+	xo_dump(c, pwrap, "conn on");
 
 	/*
 	 * ours: WMT's readable check (mt6765.c:1222-1242; WMT calls it only on its dump and
@@ -445,6 +524,7 @@ static int chipid_test(struct consys *c, bool clock_gate)
 	ret = 0;	/* a mismatch is reported, not an error */
 	dev_info(c->dev, "chipid: ip_ver=%#x (%s, read %d) conf=%#x hw=%#x fw=%#x\n",
 		 v, status, reads, conf, hw, fw);
+	xo_dump(c, pwrap, "after poll");
 
 off:
 	/* mtk_wcn_consys_hw_reg_ctrl(0): AHB(0) is empty, power off, mtk_wcn_consys_hw.c:683-685 */
@@ -477,6 +557,8 @@ off:
 		  status, v, hw, fw, conf, reads, hifv, ret, err);
 	dev_info(c->dev, "chipid: done: %s\n", c->result);
 unmap:
+	if (pwrap)
+		iounmap(pwrap);
 	if (gpio)
 		iounmap(gpio);
 	if (misc)

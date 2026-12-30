@@ -470,6 +470,10 @@ def bazel_args(args, env=os.environ):
     Actions whose inputs did not change (the GKI kernel, unchanged DDK modules)
     are then taken from the cache, so a change to one module rebuilds only that
     module and what depends on it."""
+    if args and args[0] == "build" and env.get("X652_MAKE_KEEP_GOING") == "true":
+        # Kleaf bazel.py option: make --keep_going in kbuild (volatile status, so it
+        # does not change action keys); a failing module then reports every error.
+        args = [args[0], "--make_keep_going", *args[1:]]
     cache = env.get("BAZEL_DISK_CACHE")
     if cache and args and args[0] == "build":
         # Bazel 7+ serves the disk cache through the remote-cache code, which by default only

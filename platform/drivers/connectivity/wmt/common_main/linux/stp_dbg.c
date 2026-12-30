@@ -525,7 +525,7 @@ INT32 stp_dbg_core_dump_flush(INT32 rst, MTK_WCN_BOOL coredump_is_timeout)
 	stp_dbg_core_dump_out(g_core_dump, &pbuf, &len);
 	STP_DBG_pr_info("buf 0x%zx, len %d\n", (SIZE_T) pbuf, len);
 
-#if IS_ENABLED(CONFIG_MTK_AEE_AED)
+#if X652_WMT_AEE
 	/* show coredump end info on UI */
 	/* osal_dbg_assert_aee("MT662x f/w coredump end", "MT662x firmware coredump ends"); */
 #if STP_DBG_AEE_EXP_API
@@ -671,12 +671,12 @@ INT32 stp_dbg_trigger_collect_ftrace(PUINT8 pbuf, INT32 len)
 
 	if (g_core_dump) {
 		osal_strncpy(&g_core_dump->info[0], pbuf, len);
-#if IS_ENABLED(CONFIG_MTK_AEE_AED)
+#if X652_WMT_AEE
 		aed_combo_exception(NULL, 0, (const PINT32)pbuf, len, (const PINT8)g_core_dump->info);
 #endif
 	} else {
 		STP_DBG_pr_info("g_core_dump is not initialized\n");
-#if IS_ENABLED(CONFIG_MTK_AEE_AED)
+#if X652_WMT_AEE
 		aed_combo_exception(NULL, 0, (const PINT32)pbuf, len, (const PINT8)pbuf);
 #endif
 	}

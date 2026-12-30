@@ -46,7 +46,7 @@
 #endif
 #ifdef CONFIG_EARLYSUSPEND
 #include <linux/earlysuspend.h>
-#else
+#elif !defined(X652_NO_FB_NOTIFY)
 #include <linux/fb.h>
 #endif
 #include <linux/proc_fs.h>
@@ -213,6 +213,13 @@ struct early_suspend wmt_early_suspend_handler = {
 
 #else
 
+#if defined(X652_NO_FB_NOTIFY)
+/* X652 6.12: no fbdev blank notifier (DRM display, the GKI does not export
+ * fb_register_client); the screen-state hints below are never raised, as on a
+ * kernel without fb events. MTK 6.12 WMT uses mtk_disp_notify instead, which
+ * the X652 display driver does not provide.
+ */
+#else
 static struct notifier_block wmt_fb_notifier;
 static INT32 wmt_fb_notifier_callback(struct notifier_block *self, ULONG event, PVOID data)
 {
@@ -252,6 +259,7 @@ static INT32 wmt_fb_notifier_callback(struct notifier_block *self, ULONG event, 
 	}
 	return 0;
 }
+#endif /* X652_NO_FB_NOTIFY */
 #endif /* CONFIG_EARLYSUSPEND */
 /*******************************************************************************
 *                          F U N C T I O N S
@@ -1501,7 +1509,7 @@ static INT32 WMT_mmap(struct file *pFile, struct vm_area_struct *pVma)
 	unsigned long bufId = pVma->vm_pgoff;
 	P_CONSYS_EMI_ADDR_INFO emiInfo = mtk_wcn_consys_soc_get_emi_phy_add();
 
-	pVma->vm_flags &= ~(VM_WRITE | VM_MAYWRITE);
+	vm_flags_clear(pVma, VM_WRITE | VM_MAYWRITE);
 	WMT_INFO_FUNC("WMT_mmap start:%lu end:%lu size: %lu buffer id=%lu\n",
 		pVma->vm_start, pVma->vm_end,
 		pVma->vm_end - pVma->vm_start, bufId);
@@ -1609,7 +1617,7 @@ static INT32 WMT_init(VOID)
 	WMT_INFO_FUNC("driver(major %d) installed\n", gWmtMajor);
 
 #if WMT_CREATE_NODE_DYNAMIC
-	wmt_class = class_create(THIS_MODULE, "stpwmt");
+	wmt_class = class_create("stpwmt");
 	if (IS_ERR(wmt_class))
 		goto error;
 	wmt_dev = device_create(wmt_class, NULL, devID, NULL, "stpwmt");
@@ -1671,7 +1679,7 @@ static INT32 WMT_init(VOID)
 #ifdef CONFIG_EARLYSUSPEND
 	register_early_suspend(&wmt_early_suspend_handler);
 	WMT_INFO_FUNC("register_early_suspend finished\n");
-#else
+#elif !defined(X652_NO_FB_NOTIFY)
 	wmt_fb_notifier.notifier_call = wmt_fb_notifier_callback;
 	ret = fb_register_client(&wmt_fb_notifier);
 	if (ret)
@@ -1730,7 +1738,7 @@ static VOID WMT_exit(VOID)
 #ifdef CONFIG_EARLYSUSPEND
 	unregister_early_suspend(&wmt_early_suspend_handler);
 	WMT_INFO_FUNC("unregister_early_suspend finished\n");
-#else
+#elif !defined(X652_NO_FB_NOTIFY)
 	fb_unregister_client(&wmt_fb_notifier);
 #endif /* CONFIG_EARLYSUSPEND */
 

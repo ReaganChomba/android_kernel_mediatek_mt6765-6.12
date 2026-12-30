@@ -1022,9 +1022,22 @@ class DmaHeapTests(unittest.TestCase):
 
     def test_root_build_lists_exactly_the_manifest_providers(self):
         manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
-        labels = {p["label"] for p in manifest["providers"] if "bin_path" not in p}
+        labels = {p["label"] for p in manifest["providers"] + manifest.get("test_modules", [])
+                  if "bin_path" not in p}
         listed = set(re.findall(r"'(//[^']+)'", (ci.SOURCE / "platform/ddk/root.BUILD").read_text()))
         self.assertEqual(labels, listed)
+
+    def test_test_modules_stay_out_of_the_boot_closure(self):
+        # Manual-load modules (e.g. the stage-2 WMT, same compatible as x652-consys-probe)
+        # must not become providers: providers feed the module closure and modules.load.
+        manifest = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        providers = {p["label"] for p in manifest["providers"]}
+        for item in manifest.get("test_modules", []):
+            self.assertNotIn(item["label"], providers)
+            self.assertEqual(item.get("load"), "manual")
+        board = json.loads((ci.SOURCE / "board/x652/providers.json").read_text())
+        consys = next(i for i in board["providers"] if i["label"] == "consys")
+        self.assertEqual(consys["driver"], "platform/drivers/connectivity/x652-consys-probe.c")
 
 
 
@@ -1035,6 +1048,12 @@ class BazelDiskCacheTest(unittest.TestCase):
                          ["build", "--disk_cache=/c/cache", "--remote_download_outputs=all", "--jobs=2", "//x:y"])
         self.assertEqual(ci.bazel_args(["query", "//x:y"], env), ["query", "//x:y"])
         self.assertEqual(ci.bazel_args(["build", "//x:y"], {}), ["build", "//x:y"])
+        self.assertEqual(ci.bazel_args(["build", "//x:y"], {"X652_MAKE_KEEP_GOING": "true"}),
+                         ["build", "--make_keep_going", "//x:y"])
+        self.assertEqual(ci.bazel_args(["query", "//x:y"], {"X652_MAKE_KEEP_GOING": "true"}),
+                         ["query", "//x:y"])
+        self.assertEqual(ci.bazel_args(["build", "//x:y"], {"X652_MAKE_KEEP_GOING": "false"}),
+                         ["build", "//x:y"])
 
 if __name__ == "__main__":
     unittest.main()
