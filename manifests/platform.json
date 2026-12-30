@@ -1982,6 +1982,30 @@
         "drivers/i2c/busses/i2c-mtk.h",
         "board/reference/mt6765-stock-reference.dts"
       ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/watchdog/mtk_wdt.c",
+      "source_text_sha256_lf": "47cdf1f2f37b4f7a34d841fa785d3643eb3d9b155bb4fcd012688caa982cbccc",
+      "before": "#if defined(CONFIG_PM_SLEEP) && defined(CONFIG_MEDIATEK_WATCHDOG_PM)\nstatic int mtk_wdt_suspend(struct device *dev)\n{\n\tstruct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);\n\n\tif (watchdog_active(&mtk_wdt->wdt_dev))\n\t\tmtk_wdt_stop(&mtk_wdt->wdt_dev);\n\n\treturn 0;\n}\n\nstatic int mtk_wdt_resume(struct device *dev)\n{\n\tstruct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);\n\n\tif (watchdog_active(&mtk_wdt->wdt_dev)) {\n\t\tmtk_wdt_start(&mtk_wdt->wdt_dev);\n\t\tmtk_wdt_ping(&mtk_wdt->wdt_dev);\n\t}\n\n\treturn 0;\n}\n\nstatic const struct dev_pm_ops mtk_wdt_pm_ops = {\n\tSET_SYSTEM_SLEEP_PM_OPS(mtk_wdt_suspend,\n\t\t\t\tmtk_wdt_resume)\n};\n#endif\n",
+      "after": "#if defined(CONFIG_PM_SLEEP)\n/*\n * X652, as 4.9 (wd_api.c suspend_notify/resume_notify -> mtk_wdt_v2.c mtk_wd_suspend/\n * mtk_wd_resume): the RGU is off while the system sleeps and on again after. LK leaves\n * it running with no user space owner (WDOG_HW_RUNNING only, so watchdog_active() is\n * false), so test the hardware enable bit. The mode is restored as it was and the\n * HW_RUNNING flag is kept, so the core's ping worker simply carries on after resume.\n * Late/early: as close to the sleep as a device callback gets.\n */\nstatic u32 x652_wdt_mode;\n\nstatic int mtk_wdt_suspend(struct device *dev)\n{\n\tstruct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);\n\tvoid __iomem *wdt_base = mtk_wdt->wdt_base;\n\n\tx652_wdt_mode = readl(wdt_base + WDT_MODE);\n\tif (x652_wdt_mode & WDT_MODE_EN) {\n\t\tmtk_wdt_ping(&mtk_wdt->wdt_dev);\n\t\tiowrite32((x652_wdt_mode & ~WDT_MODE_EN) | WDT_MODE_KEY, wdt_base + WDT_MODE);\n\t}\n\n\treturn 0;\n}\n\nstatic int mtk_wdt_resume(struct device *dev)\n{\n\tstruct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);\n\tvoid __iomem *wdt_base = mtk_wdt->wdt_base;\n\n\tif (x652_wdt_mode & WDT_MODE_EN) {\n\t\tmtk_wdt_ping(&mtk_wdt->wdt_dev);\n\t\tiowrite32(x652_wdt_mode | WDT_MODE_KEY, wdt_base + WDT_MODE);\n\t}\n\n\treturn 0;\n}\n\nstatic const struct dev_pm_ops mtk_wdt_pm_ops = {\n\tSET_LATE_SYSTEM_SLEEP_PM_OPS(mtk_wdt_suspend,\n\t\t\t\t     mtk_wdt_resume)\n};\n#endif\n",
+      "reason": "X652 system suspend: 4.9 turns the RGU watchdog off for the sleep and back on after (mtk_spm_suspend.c:351-357 wd_suspend_notify -> wd_api.c:200-210 -> mtk_wdt_v2.c:310-334 mtk_wd_suspend/mtk_wd_resume; the SPM PCM watchdog guards the sleep instead, SPM_ARGS_PCM_WDT). The pinned callbacks are compiled only with CONFIG_MEDIATEK_WATCHDOG_PM, which no Kconfig here defines, and act only when user space opened the watchdog; on X652 LK leaves the RGU on (WDOG_HW_RUNNING, 31 s, pinged by the core every 15.5 s, run 29 dmesg), so any suspend longer than about 15 to 31 s ends in an RGU reset. The repair saves WDT_MODE, clears WDT_MODE_EN in suspend_late and restores the saved mode after a ping in resume_early; WDT_LENGTH is untouched. Nothing changes while the system is awake.",
+      "x652_reference_paths": [
+        "drivers/watchdog/mediatek/wdk/wd_api.c",
+        "drivers/watchdog/mediatek/wdt/common/wdt_v2/mtk_wdt_v2.c",
+        "drivers/misc/mediatek/base/power/spm/mt6765/mtk_spm_suspend.c"
+      ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/drivers/watchdog/mtk_wdt.c",
+      "source_text_sha256_lf": "79e96b1631bf7d11534159e14a2cf0e4049435e90f2fb6c2e275bf43415b2147",
+      "before": "#if defined(CONFIG_PM_SLEEP) && defined(CONFIG_MEDIATEK_WATCHDOG_PM)\n\t\t.pm\t\t= &mtk_wdt_pm_ops,\n",
+      "after": "#if defined(CONFIG_PM_SLEEP)\t/* X652: no CONFIG_MEDIATEK_WATCHDOG_PM in this tree */\n\t\t.pm\t\t= &mtk_wdt_pm_ops,\n",
+      "reason": "Enable the X652 watchdog sleep callbacks (previous repair) without the undefined CONFIG_MEDIATEK_WATCHDOG_PM.",
+      "x652_reference_paths": [
+        "drivers/watchdog/mediatek/wdk/wd_api.c",
+        "drivers/watchdog/mediatek/wdt/common/wdt_v2/mtk_wdt_v2.c",
+        "drivers/misc/mediatek/base/power/spm/mt6765/mtk_spm_suspend.c"
+      ]
     }
   ]
 }

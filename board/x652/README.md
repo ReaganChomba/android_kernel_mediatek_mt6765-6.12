@@ -342,8 +342,13 @@ a full battery from a filling one. So the battery stops at roughly 80 percent,
 and one that 4.9 filled above 4.23 V shows "Full" and is not charged. The rules
 are in `mt6357-charger-policy.h`; `tools/charger_policy_test.c` runs them on a PC.
 
-Not included: charger type detection, fast and dual charging, fuel gauge and
-battery percentage. The battery zone now switches the phone off at 60 degrees C.
+Cable and type (draft, x652/agent-power): the PMIC CHRDET_EDGE interrupt
+(`<&main_pmic 54>`, 4.9 `pmic_chr_type_det_v2.c:432`) runs the check at once and
+wakes the phone; the 10 s poll stays. On a plug-in the 4.9 BC1.2 detection runs
+(`hw_charging_get_charger_type()`), not at boot; a standard or Apple charger gets
+`mt_usb_disconnect()` and the `ac` supply goes online. Currents stay 450 mA unless
+`fast_charge=1` (CDP 1000, DCP 800/1100, Apple 800 mA: at or below the 4.9 values).
+Not included: fast (PE) and dual charging, fuel gauge and battery percentage. The battery zone now switches the phone off at 60 degrees C.
 
 ## Stage B11: I2C
 

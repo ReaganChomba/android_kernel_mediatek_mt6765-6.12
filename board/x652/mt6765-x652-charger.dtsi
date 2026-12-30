@@ -3,8 +3,17 @@
  * 4.9 values in this node (ichg, cv) are higher and not used yet.
  */
 #include <dt-bindings/iio/mt635x-auxadc.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 
 &mt6357_charger {
 	io-channels = <&pmic_auxadc AUXADC_BATADC>, <&pmic_auxadc AUXADC_ISENSE>;
 	io-channel-names = "vbat", "isense";
+	/*
+	 * MT6357_IRQ_CHRDET_EDGE = 54 (donor include/linux/mfd/mt6357/core.h; PSC group
+	 * base 48 + bit 6 = 4.9 upmu_hw.h PMIC_RG_INT_EN_CHRDET_EDGE, PSC_TOP_INT_CON0
+	 * shift 6). 4.9 enables it in pmic_chr_type_det_v2.c:432-433. The donor gives it
+	 * only to its charger-type cell (mt6397-core.c mt6357_chrdet_resources).
+	 */
+	interrupts-extended = <&main_pmic 54 IRQ_TYPE_LEVEL_HIGH>;
+	interrupt-names = "chrdet";
 };
