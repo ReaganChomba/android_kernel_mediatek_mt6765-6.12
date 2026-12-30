@@ -15,7 +15,7 @@ Imported: what the gen4m Makefile builds for the 4.9 X652 configuration
 CONFIG_MTK_COMBO_WIFI_HIF=axi MTK_ANDROID_WMT=y`) plus its headers:
 `common/ nic/ mgmt/ chips/common/ chips/connac/ include/` (without
 `include/chips/coda` and `include/dvt`, which are for other chips and SYSDVT),
-`os/linux/*.c`, `os/linux/include/`, `os/linux/hif/{axi,common}/`,
+`os/version.h`, `os/linux/*.c`, `os/linux/include/`, `os/linux/hif/{axi,common}/`,
 `os/linux/plat/mt6765/`. Not imported: other chips/HIFs, `wlan_service/`,
 `dvt/`, the other Makefiles, and `os/linux/gl_sec.o.new` (a prebuilt 32-bit
 object; no blobs in this repository).
@@ -23,7 +23,8 @@ object; no blobs in this repository).
 `Makefile.4.9-reference` is the upstream gen4m `Makefile`, unchanged and not
 used by any build.
 
-The commit that adds this directory has all 240 files byte-identical to the
+The commit that adds this directory has all 240 files (`os/version.h`, missed
+there, was added verbatim later: blob 26273a1d) byte-identical to the
 upstream tree (checked against the git blob SHAs of tree
 fcf9ae5389ffd0da72d29d0d3de32703ac5f647c). Later commits are the X652 4.9
 adaptations and the 6.12 port (`git log -- platform/drivers/connectivity/wlan/gen4m`).

@@ -158,7 +158,7 @@ static int wlan_fb_notifier_callback(struct notifier_block
 static int wlan_pm_notifier_callback(struct notifier_block
 				*self, unsigned long event, void *data);
 
-static struct notifier_block wlan_fb_notifier = {
+static struct notifier_block __maybe_unused wlan_fb_notifier = {
 	.notifier_call = wlan_fb_notifier_callback
 };
 static struct notifier_block wlan_pm_notifier = {
@@ -763,8 +763,7 @@ void kalUpdateMACAddress(IN struct GLUE_INFO *prGlueInfo,
 
 	if (UNEQUAL_MAC_ADDR(prGlueInfo->prDevHandler->dev_addr,
 			     pucMacAddr))
-		memcpy(prGlueInfo->prDevHandler->dev_addr, pucMacAddr,
-		       PARAM_MAC_ADDR_LEN);
+		KAL_SET_NETDEV_ADDR(prGlueInfo->prDevHandler, pucMacAddr);
 }
 
 #if CFG_TCP_IP_CHKSUM_OFFLOAD
@@ -1297,10 +1296,15 @@ uint32_t kalRxIndicateOnePkt(IN struct GLUE_INFO
 		return WLAN_STATUS_SUCCESS;
 	}
 #endif
+#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+	/* netif_rx() handles any context since 5.18 (netif_rx_ni removed). */
+	netif_rx(prSkb);
+#else
 	if (!in_interrupt())
 		netif_rx_ni(prSkb);
 	else
 		netif_rx(prSkb);
+#endif
 
 	return WLAN_STATUS_SUCCESS;
 }
@@ -1525,7 +1529,12 @@ kalIndicateStatusAndComplete(IN struct GLUE_INFO
 				aisGetConnSettings(prAdapter, ucBssIndex);
 			if (eStatus == WLAN_STATUS_ROAM_OUT_FIND_BEST) {
 #if KERNEL_VERSION(4, 12, 0) <= CFG80211_VERSION_CODE
+#if KERNEL_VERSION(5, 19, 0) <= CFG80211_VERSION_CODE
+				/* MLO-era layout; this driver has one link. */
+				rRoamInfo.links[0].bss = bss;
+#else
 				rRoamInfo.bss = bss;
+#endif
 				rRoamInfo.req_ie = prConnSettings->aucReqIe;
 				rRoamInfo.req_ie_len =
 					prConnSettings->u4ReqIeLength;
@@ -5543,6 +5552,46 @@ uint8_t kalGetRsnIeMfpCap(IN struct GLUE_INFO *prGlueInfo,
 }
 #endif
 
+#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
+/* X652 6.12: no set_fs() any more; kernel_read/kernel_write take kernel
+ * buffers directly.
+ */
+struct file *kalFileOpen(const char *filePath, int openModes,
+			 int createModes)
+{
+	struct file *prFile = filp_open(filePath, openModes, createModes);
+
+	if (IS_ERR(prFile)) {
+		DBGLOG(INIT, TRACE, "kalFileOpen() fail: %ld\n",
+		       PTR_ERR(prFile));
+		return NULL;
+	}
+	return prFile;
+}
+
+void kalFileClose(struct file *prFile)
+{
+	filp_close(prFile, NULL);
+}
+
+uint32_t kalFileRead(struct file *prFile,
+		     unsigned long long pos, unsigned char *buffer,
+		     unsigned int len)
+{
+	loff_t off = pos;
+
+	return kernel_read(prFile, buffer, len, &off);
+}
+
+uint32_t kalFileWrite(struct file *prFile,
+		      unsigned long long pos, unsigned char *buffer,
+		      unsigned int len)
+{
+	loff_t off = pos;
+
+	return kernel_write(prFile, buffer, len, &off);
+}
+#else
 struct file *kalFileOpen(const char *filePath, int openModes,
 			 int createModes)
 {
@@ -5606,6 +5655,7 @@ uint32_t kalFileWrite(struct file *prFile,
 	set_fs(oldFs);
 	return retval;
 }
+#endif
 
 uint32_t kalWriteToFile(const uint8_t *pucPath,
 			u_int8_t fgDoAppend, uint8_t *pucData, uint32_t u4Size)
@@ -8224,6 +8274,7 @@ int32_t kalNotifierReg(IN struct GLUE_INFO *prGlueInfo)
 
 	wlan_notifier_priv_data = prGlueInfo;
 
+#ifndef X652_NO_FB_NOTIFY
 	i4Ret = fb_register_client(&wlan_fb_notifier);
 	if (i4Ret) {
 		DBGLOG(SW4, WARN, "Register wlan_fb_notifier failed:%d\n",
@@ -8232,6 +8283,11 @@ int32_t kalNotifierReg(IN struct GLUE_INFO *prGlueInfo)
 	}
 	else
 		DBGLOG(SW4, TRACE, "Register wlan_fb_notifier succeed\n");
+#else
+	/* X652 6.12: the panel is a DRM driver, no FB_EVENT_BLANK source
+	 * (same as the X652 WMT build). The perf monitor keeps its default.
+	 */
+#endif
 
 	i4Ret = register_pm_notifier(&wlan_pm_notifier);
 	if (i4Ret)
@@ -8245,7 +8301,9 @@ int32_t kalNotifierReg(IN struct GLUE_INFO *prGlueInfo)
 
 void kalNotifierUnReg(void)
 {
+#ifndef X652_NO_FB_NOTIFY
 	fb_unregister_client(&wlan_fb_notifier);
+#endif
 	unregister_pm_notifier(&wlan_pm_notifier);
 	wlan_notifier_priv_data = NULL;
 }
@@ -8298,7 +8356,11 @@ void kalIndicateChannelSwitch(IN struct GLUE_INFO *prGlueInfo,
 	DBGLOG(REQ, STATE, "DFS channel switch to %d\n", ucChannelNum);
 
 	cfg80211_chandef_create(&chandef, prChannel, rChannelType);
+#if KERNEL_VERSION(5, 19, 0) <= CFG80211_VERSION_CODE
+	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef, 0);
+#else
 	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef);
+#endif
 }
 #endif
 

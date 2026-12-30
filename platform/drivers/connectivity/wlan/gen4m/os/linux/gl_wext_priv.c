@@ -2548,7 +2548,7 @@ priv_set_driver(IN struct net_device *prNetDev,
 	 * copy_to_user
 	 */
 	ASSERT(IW_IS_SET(u2Cmd));
-	if (!access_ok(VERIFY_WRITE, prIwReqData->data.pointer,
+	if (!kal_access_ok(VERIFY_WRITE, prIwReqData->data.pointer,
 		       i4BytesWritten)) {
 		DBGLOG(REQ, INFO, "%s access_ok Write fail written = %d\n",
 		       __func__, i4BytesWritten);

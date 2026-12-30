@@ -162,9 +162,20 @@ static u_int8_t g_fgDriverProbed = FALSE;
 
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
 struct HIF_PREALLOC_MEM grMem;
+#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
+/* X652 6.12: 4.9 connadp (connectivity_build_in_adapter.c) took the no-map
+ * "wifi-reserve-memory" region with RESERVEDMEM_OF_DECLARE and exported its
+ * base/size; 6.12 MGK connadp has no such export. The same no-map region
+ * (board: 0x300000) is the memory-region of wifi@18000000, read in
+ * _init_resv_mem(). The pool logic below is unchanged.
+ */
+phys_addr_t gWifiRsvMemPhyBase;
+unsigned long long gWifiRsvMemSize;
+#else
 /* Native provider: connectivity_build_in_adapter.c, not CMA. */
 extern phys_addr_t gWifiRsvMemPhyBase;
 extern unsigned long long gWifiRsvMemSize;
+#endif
 static bool g_fgX652PoolFailed;
 #endif
 
@@ -606,7 +617,34 @@ static void axiFreeHifMem(struct platform_device *pdev)
 
 static int _init_resv_mem(struct platform_device *pdev)
 {
+#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
+	struct device_node *np;
+	struct reserved_mem *rmem;
+
+	np = of_parse_phandle(pdev->dev.of_node, "memory-region", 0);
+	if (!np) {
+		DBGLOG(INIT, ERROR, "X652: wifi node has no memory-region\n");
+		return -EINVAL;
+	}
+	/* Must stay no-map: the pool is mapped with ioremap_wc below. */
+	if (!of_property_read_bool(np, "no-map")) {
+		DBGLOG(INIT, ERROR, "X652: Wi-Fi reservation is not no-map\n");
+		of_node_put(np);
+		return -EINVAL;
+	}
+	rmem = of_reserved_mem_lookup(np);
+	of_node_put(np);
+	if (!rmem) {
+		DBGLOG(INIT, ERROR, "X652: Wi-Fi reservation not allocated\n");
+		return -EINVAL;
+	}
+	gWifiRsvMemPhyBase = rmem->base;
+	gWifiRsvMemSize = rmem->size;
+	DBGLOG(INIT, INFO, "X652: Wi-Fi reservation %pa size 0x%llx\n",
+	       &gWifiRsvMemPhyBase, gWifiRsvMemSize);
+#else
 	(void)pdev;
+#endif
 	/* Offset and the platform MPU helper size are 32-bit. Do not truncate. */
 	if (!gWifiRsvMemPhyBase || !gWifiRsvMemSize ||
 	    gWifiRsvMemSize > (uint32_t)~0U ||
@@ -762,7 +800,12 @@ exit:
 	return ret;
 }
 
+#if KERNEL_VERSION(6, 11, 0) <= LINUX_VERSION_CODE
+/* 6.11: platform_driver.remove returns void. */
+static void mtk_axi_remove(IN struct platform_device *pdev)
+#else
 static int mtk_axi_remove(IN struct platform_device *pdev)
+#endif
 {
 	axiCsrIounmap(pdev);
 
@@ -780,7 +823,9 @@ static int mtk_axi_remove(IN struct platform_device *pdev)
 	hifAxiRemove();
 #endif
 	platform_set_drvdata(pdev, NULL);
+#if KERNEL_VERSION(6, 11, 0) > LINUX_VERSION_CODE
 	return 0;
+#endif
 }
 
 static int mtk_axi_suspend(IN struct platform_device *pdev,

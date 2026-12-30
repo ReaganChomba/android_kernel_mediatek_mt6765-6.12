@@ -5580,7 +5580,7 @@ int32_t mtk_cfg80211_process_str_cmd(IN struct wiphy *wiphy,
 #if (CFG_BUILT_IN_DRIVER == 1)
 /* in kernel-x.x/net/wireless/reg.c */
 #else
-static bool mtk_is_world_regdom(const char *alpha2)
+static bool __maybe_unused mtk_is_world_regdom(const char *alpha2)
 {
 	if (!alpha2)
 		return false;
@@ -6246,7 +6246,7 @@ int mtk_uninit_ap_role(struct GLUE_INFO *prGlueInfo,
 int mtk_cfg_start_radar_detection(struct wiphy *wiphy,
 				  struct net_device *dev,
 				  struct cfg80211_chan_def *chandef,
-				  unsigned int cac_time_ms)
+				  unsigned int cac_time_ms KAL_RADAR_LINK_ARG)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 
@@ -6507,7 +6507,7 @@ int mtk_cfg_change_iface(struct wiphy *wiphy,
 }
 
 int mtk_cfg_add_key(struct wiphy *wiphy,
-		    struct net_device *ndev, u8 key_index,
+		    struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index,
 		    bool pairwise, const u8 *mac_addr,
 		    struct key_params *params)
 {
@@ -6531,7 +6531,7 @@ int mtk_cfg_add_key(struct wiphy *wiphy,
 }
 
 int mtk_cfg_get_key(struct wiphy *wiphy,
-		    struct net_device *ndev, u8 key_index,
+		    struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index,
 		    bool pairwise, const u8 *mac_addr, void *cookie,
 		    void (*callback)(void *cookie, struct key_params *))
 {
@@ -6554,7 +6554,7 @@ int mtk_cfg_get_key(struct wiphy *wiphy,
 }
 
 int mtk_cfg_del_key(struct wiphy *wiphy,
-		    struct net_device *ndev, u8 key_index,
+		    struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index,
 		    bool pairwise, const u8 *mac_addr)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -6577,7 +6577,7 @@ int mtk_cfg_del_key(struct wiphy *wiphy,
 
 int mtk_cfg_set_default_key(struct wiphy *wiphy,
 			    struct net_device *ndev,
-			    u8 key_index, bool unicast, bool multicast)
+			    KAL_KEY_LINK_ARG u8 key_index, bool unicast, bool multicast)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 
@@ -6598,7 +6598,7 @@ int mtk_cfg_set_default_key(struct wiphy *wiphy,
 }
 
 int mtk_cfg_set_default_mgmt_key(struct wiphy *wiphy,
-		struct net_device *ndev, u8 key_index)
+		struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 
@@ -6728,7 +6728,8 @@ int mtk_cfg_tdls_oper(struct wiphy *wiphy,
 #if KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE
 int mtk_cfg_tdls_mgmt(struct wiphy *wiphy,
 		      struct net_device *dev,
-		      const u8 *peer, u8 action_code, u8 dialog_token,
+		      const u8 *peer, KAL_TDLS_LINK_ARG u8 action_code,
+		      u8 dialog_token,
 		      u16 status_code, u32 peer_capability,
 		      bool initiator, const u8 *buf, size_t len)
 #elif KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
@@ -7244,6 +7245,25 @@ void mtk_cfg_mgmt_frame_register(struct wiphy *wiphy,
 	}
 }
 
+#if KERNEL_VERSION(5, 8, 0) <= CFG80211_VERSION_CODE
+/* X652 6.12: cfg80211 replaced mgmt_frame_register (one frame type, reg
+ * on/off) by update_mgmt_frame_registrations (bitmap of subtypes). The driver
+ * filters only probe requests and action frames (see
+ * mtk_cfg80211_mgmt_frame_register), so map those two bits onto the old call.
+ */
+void mtk_cfg_update_mgmt_frame_registrations(struct wiphy *wiphy,
+				 struct wireless_dev *wdev,
+				 struct mgmt_frame_regs *upd)
+{
+	u32 stypes = upd->interface_stypes;
+
+	mtk_cfg_mgmt_frame_register(wiphy, wdev, MAC_FRAME_PROBE_REQ,
+		!!(stypes & BIT(IEEE80211_STYPE_PROBE_REQ >> 4)));
+	mtk_cfg_mgmt_frame_register(wiphy, wdev, MAC_FRAME_ACTION,
+		!!(stypes & BIT(IEEE80211_STYPE_ACTION >> 4)));
+}
+#endif
+
 #ifdef CONFIG_NL80211_TESTMODE
 #if KERNEL_VERSION(3, 12, 0) <= CFG80211_VERSION_CODE
 int mtk_cfg_testmode_cmd(struct wiphy *wiphy,
@@ -7386,7 +7406,7 @@ int mtk_cfg_start_ap(struct wiphy *wiphy,
 
 int mtk_cfg_change_beacon(struct wiphy *wiphy,
 			  struct net_device *dev,
-			  struct cfg80211_beacon_data *info)
+			  KAL_BEACON_UPDATE *info)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 
@@ -7402,11 +7422,12 @@ int mtk_cfg_change_beacon(struct wiphy *wiphy,
 		return -EFAULT;
 	}
 
-	return mtk_p2p_cfg80211_change_beacon(wiphy, dev, info);
+	return mtk_p2p_cfg80211_change_beacon(wiphy, dev,
+					      KAL_BEACON_DATA(info));
 }
 
 int mtk_cfg_stop_ap(struct wiphy *wiphy,
-		    struct net_device *dev)
+		    struct net_device *dev KAL_AP_LINK_ARG)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 
@@ -7443,7 +7464,7 @@ int mtk_cfg_set_wiphy_params(struct wiphy *wiphy,
 
 int mtk_cfg_set_bitrate_mask(struct wiphy *wiphy,
 			     struct net_device *dev,
-			     const u8 *peer,
+			     KAL_RATE_LINK_ARG const u8 *peer,
 			     const struct cfg80211_bitrate_mask *mask)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;

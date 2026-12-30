@@ -90,5 +90,6 @@ filegroup(
         # Test modules (manifest test_modules): built, never in the boot closure.
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt:wmt_drv.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wlan:wmt_chrdev_wifi.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wlan:wlan_drv_gen4m.mgk_64_k612.6.12.user',
     ],
 )

@@ -9,11 +9,19 @@
 * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
 */
 
+#include <linux/version.h>
+/* X652 6.12: cpu_ctrl/topo_ctrl/mtk-pm-qos are 4.19 MTK-only headers, used
+ * only by kalBoostCpu() below, which is compiled out from 5.4 on.
+ */
+#if KERNEL_VERSION(5, 4, 0) > LINUX_VERSION_CODE
 #include <cpu_ctrl.h>
 #include <topo_ctrl.h>
+#endif
 #include "gl_os.h"
 
-#if KERNEL_VERSION(4, 19, 0) <= CFG80211_VERSION_CODE
+#if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
+/* kalBoostCpu() compiled out below; weak default in gl_kal.c. */
+#elif KERNEL_VERSION(4, 19, 0) <= CFG80211_VERSION_CODE
 #include <linux/soc/mediatek/mtk-pm-qos.h>
 #define pm_qos_add_request(_req, _class, _value) \
 		mtk_pm_qos_add_request(_req, _class, _value)

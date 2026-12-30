@@ -511,6 +511,16 @@ static int p2pDoIOCTL(struct net_device *prDev,
 		struct ifreq *prIFReq,
 		int i4Cmd);
 
+#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
+/* X652 6.12: SIOCDEVPRIVATE..+15 reach ndo_siocdevprivate since 5.15. */
+static int p2pSiocDevPrivate(struct net_device *prDev,
+			     struct ifreq *prIfReq, void __user *prData,
+			     int i4Cmd)
+{
+	return p2pDoIOCTL(prDev, prIfReq, i4Cmd);
+}
+#endif
+
 #if CFG_SUPPORT_RX_GRO
 /*----------------------------------------------------------------------------*/
 /*!
@@ -554,8 +564,13 @@ static int p2pInit(struct net_device *prDev)
 	prDev->hw_features |= NETIF_F_GRO;
 	spin_lock_init(&prNetDevPrivate->napi_spinlock);
 	prNetDevPrivate->napi.dev = prDev;
+#if KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE
+	netif_napi_add_weight(prNetDevPrivate->napi.dev,
+		&prNetDevPrivate->napi, p2p_napi_poll, 64);
+#else
 	netif_napi_add(prNetDevPrivate->napi.dev,
 		&prNetDevPrivate->napi, p2p_napi_poll, 64);
+#endif
 	DBGLOG(INIT, TRACE,
 		"GRO interface added successfully:%p\n", prDev);
 #endif
@@ -582,6 +597,9 @@ const struct net_device_ops p2p_netdev_ops = {
 	.ndo_set_rx_mode = p2pSetMulticastList,
 	.ndo_get_stats = p2pGetStats,
 	.ndo_do_ioctl = p2pDoIOCTL,
+#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
+	.ndo_siocdevprivate = p2pSiocDevPrivate,
+#endif
 	.ndo_start_xmit = p2pHardStartXmit,
 	/* .ndo_select_queue       = p2pSelectQueue, */
 	.ndo_select_queue = wlanSelectQueue,
@@ -1342,7 +1360,7 @@ u_int8_t glRegisterP2P(struct GLUE_INFO *prGlueInfo, const char *prDevName,
 
 		DBGLOG(INIT, INFO, "Set p2p role[%d] mac to " MACSTR "\n",
 				i, MAC2STR(rMacAddr));
-		kalMemCopy(prP2pDev->dev_addr, rMacAddr, ETH_ALEN);
+		KAL_SET_NETDEV_ADDR(prP2pDev, rMacAddr);
 		kalMemCopy(prP2pDev->perm_addr, prP2pDev->dev_addr, ETH_ALEN);
 
 		if (glSetupP2P(prGlueInfo, prP2pWdev, prP2pDev, i, fgIsApMode)
@@ -2226,7 +2244,7 @@ int p2pSetMACAddress(IN struct net_device *prDev, void *addr)
 	sa = (struct sockaddr *)addr;
 
 	COPY_MAC_ADDR(prBssInfo->aucOwnMacAddr, sa->sa_data);
-	COPY_MAC_ADDR(prDev->dev_addr, sa->sa_data);
+	KAL_SET_NETDEV_ADDR(prDev, sa->sa_data);
 	COPY_MAC_ADDR(prAdapter->rWifiVar.aucInterfaceAddress[ucRoleIdx],
 			sa->sa_data);
 

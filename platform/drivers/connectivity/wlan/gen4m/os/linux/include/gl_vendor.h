@@ -396,7 +396,15 @@ keyStructBuf[100];	/* add/remove key shared buffer */
 
 #endif
 
-#if KERNEL_VERSION(4, 12, 0) <= CFG80211_VERSION_CODE
+#if KERNEL_VERSION(5, 2, 0) <= CFG80211_VERSION_CODE
+/* X652 6.12: 5.2 made nla_parse*() strict; keep the 4.x liberal parsing the
+ * vendor HAL commands were written against.
+ */
+#define NLA_PARSE_NESTED(nlattr, maxtype, nla, policy)	\
+	nla_parse_nested_deprecated(nlattr, maxtype, nla, policy, NULL)
+#define NLA_PARSE(tb, maxtype, head, len, policy) \
+	nla_parse_deprecated(tb, maxtype, head, len, policy, NULL)
+#elif KERNEL_VERSION(4, 12, 0) <= CFG80211_VERSION_CODE
 #define NLA_PARSE_NESTED(nlattr, maxtype, nla, policy)	\
 	nla_parse_nested(nlattr, maxtype, nla, policy, NULL)
 #define NLA_PARSE(tb, maxtype, head, len, policy) \

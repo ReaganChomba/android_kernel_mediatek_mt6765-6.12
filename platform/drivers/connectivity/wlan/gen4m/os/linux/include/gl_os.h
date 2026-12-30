@@ -151,6 +151,9 @@
 
 #include <linux/netdevice.h>	/* struct net_device, struct net_device_stats */
 #include <linux/etherdevice.h>	/* for eth_type_trans() function */
+#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+#include <net/gro.h>		/* napi_gro_flush() moved out of netdevice.h */
+#endif
 #include <linux/wireless.h>	/* struct iw_statistics */
 #include <linux/if_arp.h>
 #include <linux/inetdevice.h>	/* struct in_device */
@@ -238,6 +241,19 @@
 #else
 #include <linux/ftrace_event.h>
 #endif
+#endif
+
+/* X652 6.12 compatibility for interfaces removed after 5.4 (the newest
+ * kernel this gen4m release handles). Same semantics, new names only.
+ */
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+/* struct timeval left the kernel API; only the uapi layout remains. */
+#define timeval __kernel_old_timeval
+#define rtc_time_to_tm(_time, _tm) rtc_time64_to_tm(_time, _tm)
+#define ioremap_nocache(_addr, _size) ioremap(_addr, _size)
+#endif
+#if KERNEL_VERSION(6, 8, 0) <= LINUX_VERSION_CODE
+#define strlcpy(_dst, _src, _size) strscpy(_dst, _src, _size)
 #endif
 
 #include "gl_typedef.h"

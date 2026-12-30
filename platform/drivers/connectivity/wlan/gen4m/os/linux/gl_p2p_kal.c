@@ -1683,7 +1683,11 @@ void kalP2PRddDetectUpdate(IN struct GLUE_INFO *prGlueInfo,
 		/* cac start disable for next cac slot
 		 * if enable in dfs channel
 		 */
+#if KERNEL_VERSION(5, 19, 0) <= CFG80211_VERSION_CODE
+		prGlueP2pInfo->prWdev->links[0].cac_started = FALSE;
+#else
 		prGlueP2pInfo->prWdev->cac_started = FALSE;
+#endif
 		DBGLOG(INIT, INFO,
 			"kalP2PRddDetectUpdate: Update to OS\n");
 		cfg80211_radar_event(
@@ -1741,7 +1745,12 @@ void kalP2PCacFinishedUpdate(IN struct GLUE_INFO *prGlueInfo,
 		}
 
 		DBGLOG(INIT, INFO, "kalP2PCacFinishedUpdate: Update to OS\n");
-#if KERNEL_VERSION(3, 14, 0) <= CFG80211_VERSION_CODE
+#if KERNEL_VERSION(6, 12, 0) <= CFG80211_VERSION_CODE
+		cfg80211_cac_event(
+			prNetdevice,
+			prGlueP2pInfo->chandef,
+			NL80211_RADAR_CAC_FINISHED, GFP_KERNEL, 0);
+#elif KERNEL_VERSION(3, 14, 0) <= CFG80211_VERSION_CODE
 		cfg80211_cac_event(
 			prNetdevice,
 			prGlueP2pInfo->chandef,
@@ -2377,7 +2386,13 @@ void kalP2pIndicateChnlSwitch(IN struct ADAPTER *prAdapter,
 	}
 
 	/* Ch notify */
+#if KERNEL_VERSION(5, 19, 0) <= CFG80211_VERSION_CODE
+	cfg80211_ch_switch_notify(
+		prNetdevice,
+		prP2PInfo->chandef, 0);
+#else
 	cfg80211_ch_switch_notify(
 		prNetdevice,
 		prP2PInfo->chandef);
+#endif
 }

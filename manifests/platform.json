@@ -98,7 +98,9 @@
           "source": "platform/drivers/connectivity/wlan",
           "exclude": [
             "adaptor/Makefile.4.9-reference",
-            "adaptor/README.md"
+            "adaptor/README.md",
+            "gen4m/Makefile.4.9-reference",
+            "gen4m/README.md"
           ],
           "upstream": [
             {
@@ -110,7 +112,7 @@
           ]
         }
       ],
-      "reason": "Own package below the donor connectivity directory. Stage-3 Wi-Fi modules (wmt_chrdev_wifi.ko) for manual loading only: listed under test_modules, not providers."
+      "reason": "Own package below the donor connectivity directory. Stage-3 Wi-Fi modules (wmt_chrdev_wifi.ko, wlan_drv_gen4m.ko) for manual loading only: listed under test_modules, not providers."
     },
     {
       "path": "kernel_device_modules-6.12/drivers/media/platform/x652/BUILD.bazel",
@@ -1090,6 +1092,16 @@
       ],
       "load": "manual",
       "note": "/dev/wmtWifi; needs wmt_drv."
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wlan:wlan_drv_gen4m.mgk_64_k612.6.12.user",
+      "out": "wlan_drv_gen4m.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/connectivity/wlan/gen4m"
+      ],
+      "load": "manual",
+      "note": "wlan0 (gen4m CONNAC over AXI); needs wmt_drv, wmt_chrdev_wifi and the GKI cfg80211 (rfkill)."
     }
   ],
   "required_config": {

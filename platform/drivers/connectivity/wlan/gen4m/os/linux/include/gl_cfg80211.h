@@ -516,23 +516,54 @@ int mtk_cfg_change_iface(struct wiphy *wiphy,
 			 enum nl80211_iftype type, u32 *flags,
 			 struct vif_params *params);
 #endif
+/* X652 6.12: link (MLO) arguments added to cfg80211_ops; single link here. */
+#if KERNEL_VERSION(6, 1, 0) <= CFG80211_VERSION_CODE
+#define KAL_KEY_LINK_ARG int link_id,
+#else
+#define KAL_KEY_LINK_ARG
+#endif
+#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
+#define KAL_AP_LINK_ARG , unsigned int link_id
+#define KAL_RATE_LINK_ARG unsigned int link_id,
+#else
+#define KAL_AP_LINK_ARG
+#define KAL_RATE_LINK_ARG
+#endif
+#if KERNEL_VERSION(6, 5, 0) <= CFG80211_VERSION_CODE
+#define KAL_TDLS_LINK_ARG int link_id,
+#else
+#define KAL_TDLS_LINK_ARG
+#endif
+#if KERNEL_VERSION(6, 12, 0) <= CFG80211_VERSION_CODE
+#define KAL_RADAR_LINK_ARG , int link_id
+#else
+#define KAL_RADAR_LINK_ARG
+#endif
+#if KERNEL_VERSION(6, 7, 0) <= CFG80211_VERSION_CODE
+#define KAL_BEACON_UPDATE struct cfg80211_ap_update
+#define KAL_BEACON_DATA(_info) (&(_info)->beacon)
+#else
+#define KAL_BEACON_UPDATE struct cfg80211_beacon_data
+#define KAL_BEACON_DATA(_info) (_info)
+#endif
+
 int mtk_cfg_add_key(struct wiphy *wiphy,
-		    struct net_device *ndev, u8 key_index,
+		    struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index,
 		    bool pairwise, const u8 *mac_addr,
 		    struct key_params *params);
 int mtk_cfg_get_key(struct wiphy *wiphy,
-		    struct net_device *ndev, u8 key_index,
+		    struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index,
 		    bool pairwise, const u8 *mac_addr, void *cookie,
 		    void (*callback)(void *cookie, struct key_params *));
 int mtk_cfg_del_key(struct wiphy *wiphy,
-		    struct net_device *ndev, u8 key_index,
+		    struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index,
 		    bool pairwise, const u8 *mac_addr);
 int mtk_cfg_set_default_key(struct wiphy *wiphy,
 			    struct net_device *ndev,
-			    u8 key_index, bool unicast, bool multicast);
+			    KAL_KEY_LINK_ARG u8 key_index, bool unicast, bool multicast);
 
 int mtk_cfg_set_default_mgmt_key(struct wiphy *wiphy,
-		struct net_device *ndev, u8 key_index);
+		struct net_device *ndev, KAL_KEY_LINK_ARG u8 key_index);
 
 #if KERNEL_VERSION(3, 16, 0) <= CFG80211_VERSION_CODE
 int mtk_cfg_get_station(struct wiphy *wiphy,
@@ -575,7 +606,8 @@ int mtk_cfg_tdls_oper(struct wiphy *wiphy,
 #if KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE
 int mtk_cfg_tdls_mgmt(struct wiphy *wiphy,
 		      struct net_device *ndev,
-		      const u8 *peer, u8 action_code, u8 dialog_token,
+		      const u8 *peer, KAL_TDLS_LINK_ARG u8 action_code,
+		      u8 dialog_token,
 		      u16 status_code,
 		      u32 peer_capability, bool initiator, const u8 *buf,
 		      size_t len);
@@ -690,6 +722,11 @@ int mtk_cfg_mgmt_tx(struct wiphy *wiphy,
 void mtk_cfg_mgmt_frame_register(struct wiphy *wiphy,
 				 struct wireless_dev *wdev,
 				 u16 frame_type, bool reg);
+#if KERNEL_VERSION(5, 8, 0) <= CFG80211_VERSION_CODE
+void mtk_cfg_update_mgmt_frame_registrations(struct wiphy *wiphy,
+				 struct wireless_dev *wdev,
+				 struct mgmt_frame_regs *upd);
+#endif
 
 #ifdef CONFIG_NL80211_TESTMODE
 #if KERNEL_VERSION(3, 12, 0) <= CFG80211_VERSION_CODE
@@ -707,7 +744,7 @@ int mtk_cfg_testmode_cmd(struct wiphy *wiphy, void *data,
 int mtk_cfg_start_radar_detection(struct wiphy *wiphy,
 				  struct net_device *dev,
 				  struct cfg80211_chan_def *chandef,
-				  unsigned int cac_time_ms);
+				  unsigned int cac_time_ms KAL_RADAR_LINK_ARG);
 #else
 int mtk_cfg_start_radar_detection(struct wiphy *wiphy,
 				  struct net_device *dev,
@@ -741,14 +778,14 @@ int mtk_cfg_start_ap(struct wiphy *wiphy,
 		     struct cfg80211_ap_settings *settings);
 int mtk_cfg_change_beacon(struct wiphy *wiphy,
 			  struct net_device *dev,
-			  struct cfg80211_beacon_data *info);
+			  KAL_BEACON_UPDATE *info);
 int mtk_cfg_stop_ap(struct wiphy *wiphy,
-		    struct net_device *dev);
+		    struct net_device *dev KAL_AP_LINK_ARG);
 int mtk_cfg_set_wiphy_params(struct wiphy *wiphy,
 			     u32 changed);
 int mtk_cfg_set_bitrate_mask(struct wiphy *wiphy,
 			     struct net_device *dev,
-			     const u8 *peer,
+			     KAL_RATE_LINK_ARG const u8 *peer,
 			     const struct cfg80211_bitrate_mask *mask);
 int mtk_cfg_set_txpower(struct wiphy *wiphy,
 			struct wireless_dev *wdev,

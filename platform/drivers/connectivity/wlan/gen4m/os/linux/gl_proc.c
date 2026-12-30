@@ -604,15 +604,30 @@ static ssize_t procDbgLevelWrite(struct file *file, const char __user *buffer,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops dbglevel_ops = {
+	.proc_read = procDbgLevelRead,
+	.proc_write = procDbgLevelWrite,
+};
+#else
 static const struct file_operations dbglevel_ops = {
 	.owner = THIS_MODULE,
 	.read = procDbgLevelRead,
 	.write = procDbgLevelWrite,
 };
+#endif
 
 #if WLAN_INCLUDE_PROC
 #if	CFG_SUPPORT_EASY_DEBUG
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops efusedump_ops = {
+	.proc_open = procEfuseDumpOpen,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations efusedump_ops = {
 	.owner = THIS_MODULE,
 	.open = procEfuseDumpOpen,
@@ -620,18 +635,33 @@ static const struct file_operations efusedump_ops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops drivercmd_ops = {
+	.proc_read = procDriverCmdRead,
+	.proc_write = procDriverCmdWrite,
+};
+#else
 static const struct file_operations drivercmd_ops = {
 	.owner = THIS_MODULE,
 	.read = procDriverCmdRead,
 	.write = procDriverCmdWrite,
 };
+#endif
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops cfg_ops = {
+	.proc_read = procCfgRead,
+	.proc_write = procCfgWrite,
+};
+#else
 static const struct file_operations cfg_ops = {
 	.owner = THIS_MODULE,
 	.read = procCfgRead,
 	.write = procCfgWrite,
 };
+#endif
 #endif
 #endif
 
@@ -766,11 +796,18 @@ static ssize_t procMCRWrite(struct file *file, const char __user *buffer,
 
 }				/* end of procMCRWrite() */
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops mcr_ops = {
+	.proc_read = procMCRRead,
+	.proc_write = procMCRWrite,
+};
+#else
 static const struct file_operations mcr_ops = {
 	.owner = THIS_MODULE,
 	.read = procMCRRead,
 	.write = procMCRWrite,
 };
+#endif
 
 #if CFG_SUPPORT_SET_CAM_BY_PROC
 static ssize_t procSetCamCfgWrite(struct file *file, const char __user *buffer,
@@ -841,10 +878,16 @@ static ssize_t procSetCamCfgWrite(struct file *file, const char __user *buffer,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops proc_set_cam_ops = {
+	.proc_write = procSetCamCfgWrite,
+};
+#else
 static const struct file_operations proc_set_cam_ops = {
 	.owner = THIS_MODULE,
 	.write = procSetCamCfgWrite,
 };
+#endif
 #endif /*CFG_SUPPORT_SET_CAM_BY_PROC */
 
 static ssize_t procPktDelayDbgCfgRead(struct file *filp, char __user *buf,
@@ -975,11 +1018,18 @@ static ssize_t procPktDelayDbgCfgWrite(struct file *file, const char *buffer,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops proc_pkt_delay_dbg_ops = {
+	.proc_read = procPktDelayDbgCfgRead,
+	.proc_write = procPktDelayDbgCfgWrite,
+};
+#else
 static const struct file_operations proc_pkt_delay_dbg_ops = {
 	.owner = THIS_MODULE,
 	.read = procPktDelayDbgCfgRead,
 	.write = procPktDelayDbgCfgWrite,
 };
+#endif
 
 #if CFG_SUPPORT_DEBUG_FS
 static ssize_t procRoamRead(struct file *filp, char __user *buf,
@@ -1047,11 +1097,18 @@ static ssize_t procRoamWrite(struct file *file, const char __user *buffer,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops roam_ops = {
+	.proc_read = procRoamRead,
+	.proc_write = procRoamWrite,
+};
+#else
 static const struct file_operations roam_ops = {
 	.owner = THIS_MODULE,
 	.read = procRoamRead,
 	.write = procRoamWrite,
 };
+#endif
 #endif
 
 static ssize_t procCountryRead(struct file *filp, char __user *buf,
@@ -1110,11 +1167,18 @@ static ssize_t procCountryWrite(struct file *file, const char __user *buffer,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops country_ops = {
+	.proc_read = procCountryRead,
+	.proc_write = procCountryWrite,
+};
+#else
 static const struct file_operations country_ops = {
 	.owner = THIS_MODULE,
 	.read = procCountryRead,
 	.write = procCountryWrite,
 };
+#endif
 
 static ssize_t procAutoPerfCfgRead(struct file *filp, char __user *buf,
 	size_t count, loff_t *f_pos)
@@ -1199,11 +1263,18 @@ static ssize_t procAutoPerfCfgWrite(struct file *file, const char *buffer,
 	return -EFAULT;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops auto_perf_ops = {
+	.proc_read = procAutoPerfCfgRead,
+	.proc_write = procAutoPerfCfgWrite,
+};
+#else
 static const struct file_operations auto_perf_ops = {
 	.owner = THIS_MODULE,
 	.read = procAutoPerfCfgRead,
 	.write = procAutoPerfCfgWrite,
 };
+#endif
 
 #if (CFG_TWT_SMART_STA == 1)
 static ssize_t procTwtSmartRead(struct file *filp, char __user *buf,
@@ -1296,11 +1367,18 @@ static ssize_t procTwtSmartWrite(struct file *file, const char *buffer,
 
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops auto_twt_smart_ops = {
+	.proc_read = procTwtSmartRead,
+	.proc_write = procTwtSmartWrite,
+};
+#else
 static const struct file_operations auto_twt_smart_ops = {
 	.owner = THIS_MODULE,
 	.read = procTwtSmartRead,
 	.write = procTwtSmartWrite,
 };
+#endif
 
 #endif
 
@@ -1368,11 +1446,18 @@ static ssize_t procCalResultWrite(struct file *file, const char __user *buffer,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops cal_result_ops = {
+	.proc_read = procCalResultRead,
+	.proc_write = procCalResultWrite,
+};
+#else
 static const struct file_operations cal_result_ops = {
 	.owner = THIS_MODULE,
 	.read = procCalResultRead,
 	.write = procCalResultWrite,
 };
+#endif
 #endif /*(CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)*/
 
 int32_t procInitFs(void)
@@ -1949,11 +2034,18 @@ static ssize_t cfgWrite(struct file *filp, const char __user *buf,
 	return count;
 }
 
+#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
+static const struct proc_ops fwcfg_ops = {
+	.proc_read = cfgRead,
+	.proc_write = cfgWrite,
+};
+#else
 static const struct file_operations fwcfg_ops = {
 	.owner = THIS_MODULE,
 	.read = cfgRead,
 	.write = cfgWrite,
 };
+#endif
 
 int32_t cfgRemoveProcEntry(void)
 {

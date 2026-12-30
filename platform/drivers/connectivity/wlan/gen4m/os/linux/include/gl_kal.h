@@ -998,6 +998,17 @@ do { \
 #define kalSendAeeReminding(_module, _desc, ...)
 #endif
 
+/* X652 6.12: net_device.dev_addr is const since 5.17; writes must go
+ * through eth_hw_addr_set() so the netdev address list stays in sync.
+ */
+#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
+#define KAL_SET_NETDEV_ADDR(_prDev, _pucAddr) \
+	eth_hw_addr_set(_prDev, (const u8 *)(_pucAddr))
+#else
+#define KAL_SET_NETDEV_ADDR(_prDev, _pucAddr) \
+	kalMemCopy((_prDev)->dev_addr, _pucAddr, ETH_ALEN)
+#endif
+
 #define PRINTF_ARG(...)      __VA_ARGS__
 #define SPRINTF(buf, arg)    {buf += sprintf((char *)(buf), PRINTF_ARG arg); }
 
