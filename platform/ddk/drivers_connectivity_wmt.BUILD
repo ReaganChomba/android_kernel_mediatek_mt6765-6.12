@@ -129,3 +129,17 @@ define_mgk_ddk_ko(
         "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity:connadp",
     ],
 )
+
+# WMT export headers for the consumers (wmt_chrdev_wifi, wlan_drv_gen4m):
+# wmt_exp.h, stp_exp.h and what they include, connsys_debug_utility.h.
+ddk_headers(
+    name = "wmt_drv_headers",
+    hdrs = glob(["**/*.h"]),
+    includes = [
+        "common_main/include",
+        "common_main/linux/include",
+        "common_main/platform/include",
+        "common_main/core/include",
+        "debug_utility",
+    ],
+)

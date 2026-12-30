@@ -44,8 +44,11 @@ MODULE_LICENSE("Dual BSD/GPL");
 #define PFX                         "[MTK-WIFI] "
 #define WIFI_DBG_FUNC(fmt, arg...) \
 	no_printk(PFX "%s[D]: " fmt, __func__, ##arg)
+/* X652 6.12 bring-up: info logs on (stock: no_printk) so the stage-3 device
+ * test sees power on/off and NVRAM writes in dmesg.
+ */
 #define WIFI_INFO_FUNC(fmt, arg...) \
-	no_printk(PFX "%s[I]: " fmt, __func__, ##arg)
+	pr_info(PFX "%s[I]: " fmt, __func__, ##arg)
 #define WIFI_INFO_FUNC_LIMITED(fmt, arg...) \
 	no_printk(PFX "%s[L]: " fmt, __func__, ##arg)
 #define WIFI_WARN_FUNC(fmt, arg...) \
@@ -705,7 +708,7 @@ static int WIFI_init(void)
 		goto error;
 
 #if CREATE_NODE_DYNAMIC	/* mknod replace */
-	wmtwifi_class = class_create(THIS_MODULE, "wmtWifi");
+	wmtwifi_class = class_create("wmtWifi");
 	if (IS_ERR(wmtwifi_class))
 		goto error;
 	wmtwifi_dev = device_create(wmtwifi_class, NULL, wifi_devno, NULL,
