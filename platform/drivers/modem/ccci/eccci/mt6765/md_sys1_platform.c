@@ -1206,6 +1206,8 @@ static int md_cd_power_on(struct ccci_modem *md)
 	/* step 6: disable MD WDT */
 	cldma_write32(md_info->md_rgu_base, WDT_MD_MODE, WDT_MD_MODE_KEY);
 
+	/* X652: lets ccci_md_force_assert() reach the CCIF (x652_ccci_main.c) */
+	x652_ccci_note_md1_power(true);
 	return 0;
 }
 
@@ -1280,6 +1282,7 @@ static int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 		kicker_pbm_by_md(KR_MD1, false);
 		CCCI_BOOTUP_LOG(md->index, TAG,
 			"Call end kicker_pbm_by_md(0,false)\n");
+		x652_ccci_note_md1_power(false);
 		break;
 	}
 	return ret;

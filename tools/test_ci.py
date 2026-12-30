@@ -393,8 +393,37 @@ class ModuleClosureTest(unittest.TestCase):
         main = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "x652/x652_ccci_main.c").read_text(), flags=re.S)
         gate = main[main.index("bool x652_ccci_power_on_allowed"):]
         gate = gate[:gate.index("\n}\n")]
-        self.assertIn("return false;", gate)
-        self.assertNotIn("return true", gate)
+        # stage M4: allowed only after every refusal check; power_on and probe_hw default off
+        self.assertEqual(gate.count("return true;"), 1)
+        order = [gate.index(f) for f in ["md_id != MD_SYS1", "!power_on", "!probe_hw",
+                                         "x652_md1_not_ready()", "#ifndef X652_CCCI_PROBE_HW",
+                                         "if (why)", "return false;", "return true;"]]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("static bool power_on;", main)
+        self.assertNotRegex(main, r"(power_on|probe_hw)\s*=\s*(true|1)\s*;")
+        self.assertIn("module_param(power_on, bool, 0444);", main)
+        ready = main[main.index("static const char *x652_md1_not_ready(void)"):]
+        ready = ready[:ready.index("\n}\n")]
+        for f in ["modem_run_env_ready(MD_SYS1)", "get_md_resv_mem_info(MD_SYS1",
+                  "x652_in_ccci_carveout(rom_base, rom_size, false)",
+                  "x652_in_ccci_carveout(smem_base, smem_size, true)",
+                  "x652_in_ccci_carveout(ccb_base, ccb_size, true)"]:
+            self.assertIn(f, ready)
+        # the test triggers append the ioctl's FSM commands only with both parameters set
+        cmd = main[main.index("static int x652_md1_cmd("):]
+        cmd = cmd[:cmd.index("\n}\n")]
+        self.assertLess(cmd.index("!power_on || !probe_hw"), cmd.index("fsm_append_command("))
+        self.assertIn("module_param_cb(start_md1, &x652_start_md1_ops, NULL, 0200);", main)
+        self.assertIn("module_param_cb(stop_md1, &x652_stop_md1_ops, NULL, 0200);", main)
+        # force assert also needs MD1 powered by the 4.9 sequence
+        plat = (root / "eccci/mt6765/md_sys1_platform.c").read_text()
+        pon = plat[plat.index("static int md_cd_power_on(struct ccci_modem *md)\n{"):]
+        pon = pon[:pon.index("\n}\n")]
+        self.assertLess(pon.index("WDT_MD_MODE_KEY"), pon.index("x652_ccci_note_md1_power(true)"))
+        self.assertIn("x652_ccci_note_md1_power(false)", plat)
+        fa = (root / "eccci/ccci_modem.c").read_text()
+        fa = fa[fa.index("int ccci_md_force_assert(unsigned char md_id,"):]
+        self.assertLess(fa.index("x652_ccci_md1_powered()"), fa.index("md->ops->force_assert"))
         # platform drivers are registered only under X652_CCCI_PROBE_HW and only with probe_hw=1
         self.assertIn("static bool probe_hw;", main)
         self.assertEqual(main.count("x652_ccci_probe_hw()"), 1)

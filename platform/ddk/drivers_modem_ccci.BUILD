@@ -78,7 +78,11 @@ define_mgk_ddk_ko(
 # class and the skb pools only. X652_CCCI_PROBE_HW (stage M3): with the
 # module parameter probe_hw=1 init also registers the md_ccci_rtc, modem,
 # CLDMA and CCIF platform drivers, which probe without writing MD/CLDMA/CCIF
-# registers. The MD1 start is refused in both (x652/x652_ccci_main.c).
+# registers. The MD1 start is refused in both. Stage M4: only with power_on=1
+# and probe_hw=1 (both default 0), and only if LK loaded MD1 and its ccci
+# carve-outs are reserved, may MD1 be started (ccci_mdinit ioctl or the
+# start_md1 test parameter) through the 4.9 power-on sequence
+# (x652/x652_ccci_main.c).
 # Manifest "autoload": false.
 # CCCI_KMODULE_ENABLE: Motorola's module build mode (ccci_init() callable,
 # exported ccci_hif_get_by_id(), no mt_irq_* GIC calls).

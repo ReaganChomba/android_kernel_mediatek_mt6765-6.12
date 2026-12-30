@@ -9,13 +9,17 @@
 #include <linux/types.h>
 
 /*
- * True only if this build may start MD1 or touch it (start, power-on, force
- * assert). In this stage it is always false: the power-on sequence and its
- * helpers are ported from 4.9 but untested on the device, so loading the
- * module, even with probe_hw=1, can never start the modem. Logs the refusal
- * with the caller's name.
+ * True only if this load may start MD1 or touch it (start, power-on, force
+ * assert): power_on=1 and probe_hw=1 module parameters (both default 0),
+ * LK loaded MD1 without error, and LK's MD1 ROM/RAM, share memory and CCB
+ * ranges are reserved ccci carve-outs. Logs the decision with the caller's
+ * name. With the default parameters it is always false.
  */
 bool x652_ccci_power_on_allowed(int md_id, const char *what);
+
+/* MD1 power state as the 4.9 power-on/power-off sequence left it. */
+void x652_ccci_note_md1_power(bool on);
+bool x652_ccci_md1_powered(void);
 
 /* Platform driver registration, formerly each file's module_init. */
 int x652_ccci_modem_register(void);

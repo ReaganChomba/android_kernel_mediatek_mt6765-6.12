@@ -1542,6 +1542,10 @@ int ccci_md_force_assert(unsigned char md_id, enum MD_FORCE_ASSERT_TYPE type,
 	 */
 	if (!x652_ccci_power_on_allowed(md_id, __func__))
 		return -EPERM;
+	if (!x652_ccci_md1_powered()) {
+		CCCI_ERROR_LOG(md_id, CORE, "%s refused: MD1 not powered\n", __func__);
+		return -EPERM;
+	}
 	if (md->is_force_asserted != 0)
 		return ret;
 	mdee_set_ex_time_str(md_id, type, param);

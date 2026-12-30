@@ -1,0 +1,50 @@
+X652 CCCI stage M4: expected results of ccci_md_all_m4.sh (normal Android boot,
+the boot image carrying mdcldma@10014000, modules from the same CI run).
+
+A. Default mode (no flag): refusal check, MD1 stays off
+  - "insmod ccci_md_all probe_hw=1"; parameters: power_on N probe_hw Y md1_state "0 off".
+  - lk_md "LK load MD success!", bound devices and interrupts as in ccci_md_all_m3.expected.
+  - "start_md1=1" -> "refused (expected)"; dmesg
+    "x652-ccci: start_md1 refused: needs power_on=1 probe_hw=1"; md1_state unchanged.
+  - md probe snapshot after == before; no WARNING/BUG/Oops/SError/EMI MPU line.
+  - Register accesses: exactly the M3 list (ccci_md_all_m3.expected). No MD, CLDMA or
+    CCIF register write.
+
+B. X652_M4_POWER_ON=yes-md1: MD1 power-on, kernel only, no modem userspace
+  Preconditions printed before insmod: modem userspace "(none)", ccci/ttyC users "(none)",
+  reserved-memory ccci nodes covering LK's MD1 layout. On the 4.9 boot of the same LK
+  (pl_lk run2 [6451]-[6805], 4.9 dmesg 2026-12-12): MD ROM/RAM 0xae000000 size
+  0x10000000 (map), share memory 0x78000000 size 0x170000 (no-map, resized from
+  0x4000000), CCB/csmem 0x7c000000 size 0x1600000 (no-map).
+  If a precondition fails the script stops before insmod.
+
+  Expected kernel log, in the order 4.9 printed it at 7.316-7.958 s of the stock boot
+  (fsm "command 1 process" -> "md_state change from 0 to 2" -> CCIF SRAM reset/ring
+  buffers -> "cldma_reset/cldma_start from md_cd_start" -> "control message 0x0,0x5555FFFF"
+  (HS1) -> "md_state change from 2 to 3" -> md_boot_stats -> [MDPM] section levels ->
+  "send runtime data 0" -> "control message 0x0,0x0" (HS2) -> "md_state change from 3 to 4"):
+  - x652-ccci: md1 fsm_routine_start / md_cd_start / md_cd_power_on allowed (power_on=1)
+  - md_cd_power_on: set md1_clk_mod (bits 8/9 cleared), vmodem 800000 uV, "enable md sys clk
+    done,ret = 0", md1_srcclkena low byte 0x21, "pll init: end", x652-ccci: md1 power on
+  - "set MD boot slave", peri2md/md2peri protection lines
+  - then one of:
+      HS1 + HS2: md1_state "4 powered" (READY). Kernel side done.
+      HS1 only, then exception/HS2 timeout: the modem waits for or asserts on NVRAM
+        requests nobody serves (no ccci_fsd). md1_state "5 powered" or the
+        boot-timeout dump. Expected without userspace.
+      no HS1 (EXCEPTION_HS1_TIMEOUT after 300 s, BOOT_TIMEOUT, fsm/ccci_fsm_internal.h)
+        or md1_state stays 2: power-on or handshake problem, compare with the 4.9 lines above.
+  - stop_md1=1: md_cd_power_off ("disable md1 clk", srcclkena low byte 0, "vmd1_pmic_setting_off",
+    md1_clk_mod bits 8/9 set), x652-ccci: md1 power off, md probe "md1 off".
+
+  FAIL criteria (both modes): kernel Oops/BUG/SError, "EMI MPU violation", a bus hang or
+  reboot, any /dev/ccci_* opened by a process, any modem userspace running, an
+  x652-md-probe snapshot change in mode A.
+
+Never part of this test: ccci_fsd, ccci_mdinit, rild, nvram_daemon; any access to
+/mnt/vendor/nvdata, nvcfg, protect_f, protect_s or the nvram/proinfo partitions; writing
+/sys/kernel/ccci/*; bringing a ccmni interface up.
+
+ROLLBACK: reboot. The test writes no partition, file or property; the CCCI modules are not
+on the boot image and never auto-load, so the next boot is unchanged and LK reloads md1img.
+On a hang hold power, then collect /sys/fs/pstore on the next boot.
