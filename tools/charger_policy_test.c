@@ -45,6 +45,19 @@ int main(void)
 		int mv = 3500 + rand() % 1000, mc = -20000 + rand() % 90000; t += rand() % 600;
 		if (go(mv, mc, t) == CHG_CHARGING) { n++; A(in.plugged && !in.fault && in.valid && mc >= 5000 && mc < 45000 && mv <= 4230 && t - p.started < 43200); }
 	}
+	/* BC1.2 tree and type currents: never above the 4.9 values, 450 mA without fast */
+	A(chg_bc12_type(1, 1, 0, 0) == CHG_TYPE_APPLE_2_1A && chg_bc12_type(1, 0, 1, 1) == CHG_TYPE_NONSTD);
+	A(chg_bc12_type(0, 1, 0, 1) == CHG_TYPE_SDP && chg_bc12_type(0, 0, 1, 0) == CHG_TYPE_CDP);
+	A(chg_bc12_type(0, 0, 1, 1) == CHG_TYPE_DCP);
+	A(chg_type_has_data(CHG_TYPE_SDP) && chg_type_has_data(CHG_TYPE_CDP) && chg_type_has_data(CHG_TYPE_NONSTD));
+	A(!chg_type_has_data(CHG_TYPE_DCP) && !chg_type_has_data(CHG_TYPE_APPLE_2_1A) && !chg_type_has_data(CHG_TYPE_NONE));
+	for (int ty = CHG_TYPE_NONE; ty <= CHG_TYPE_APPLE_2_1A; ty++)
+		for (int mc = -20000; mc <= 70000; mc += 500) {
+			static const int max49[] = { 450, 450, 1000, 450, 1600, 800 };	/* CS_VTH <= 4.9 limit */
+			A(chg_type_ma(ty, mc, false) == 450);
+			A(chg_type_ma(ty, mc, true) >= 450 && chg_type_ma(ty, mc, true) <= max49[ty]);
+		}
+	A(chg_type_ma(CHG_TYPE_DCP, 14999, true) == 800 && chg_type_ma(CHG_TYPE_DCP, 15000, true) == 1100);
 	printf("policy ok, %lld charging steps of 20000000\n", n);
 	return 0;
 }

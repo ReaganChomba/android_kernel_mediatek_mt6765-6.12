@@ -46,6 +46,61 @@ struct chg_policy {
 	int low;			/* readings in a row at or below CHG_FULL_MA */
 };
 
+/*
+ * Charger type, as 4.9 pmic_chr_type_det_v2.c hw_charging_get_charger_type() (the 4.9
+ * enum charger_type values without the Apple 1.0/0.5 A cases, which that function never
+ * returns). CHG_TYPE_NONE: unplugged or not detected yet.
+ */
+enum chg_type { CHG_TYPE_NONE, CHG_TYPE_SDP, CHG_TYPE_CDP, CHG_TYPE_NONSTD, CHG_TYPE_DCP,
+		CHG_TYPE_APPLE_2_1A };
+
+/* The 4.9 decision tree on the comparator results of the BC1.1 steps (DCD, A1, A2, B2). */
+static inline enum chg_type chg_bc12_type(bool dcd, bool a1, bool a2, bool b2)
+{
+	if (dcd)
+		return a1 ? CHG_TYPE_APPLE_2_1A : CHG_TYPE_NONSTD;
+	if (!a2)
+		return CHG_TYPE_SDP;
+	return b2 ? CHG_TYPE_DCP : CHG_TYPE_CDP;
+}
+
+/* 4.9 mtk_chg_type_det.c mt_charger_set_property: gadget connect for these types only. */
+static inline bool chg_type_has_data(enum chg_type t)
+{
+	return t == CHG_TYPE_SDP || t == CHG_TYPE_CDP || t == CHG_TYPE_NONSTD;
+}
+
+#define CHG_SAFE_MA		450	/* every type unless fast charging is allowed */
+#define CHG_JEITA_T2_MCELSIUS	15000	/* 4.9 DT temp_t2_thres */
+
+/*
+ * Charge current in mA for a type. Without "fast" every type gets CHG_SAFE_MA (the
+ * current behaviour). With it, the 4.9 x652_select_current() values for this board,
+ * rounded down to the PMIC CS_VTH steps as 4.9 bmt_find_closest_level() does, and never
+ * above them: SDP and non-standard 520 mA -> 450, CDP 1000 -> 1000, Apple 2.1 A
+ * 800 -> 800, DCP (x652_linear_charging.c:105-156, mt6765.dts:3175-3181): 1880 mA
+ * at 15..55 C and 800 mA at 1..15 C, then in normal boot the AP-temperature reduction
+ * with a floor of 1180 mA. Here DCP gets 1100 (the CS_VTH step under that floor; 6.12
+ * has no AP-temperature reduction, so the floor is the safe end) and 800 below 15 C
+ * (the 4.9 power-off-charging value). Callers have already blocked charging outside
+ * 5..45 C.
+ */
+static inline int chg_type_ma(enum chg_type t, int mcelsius, bool fast)
+{
+	if (!fast)
+		return CHG_SAFE_MA;
+	switch (t) {
+	case CHG_TYPE_CDP:
+		return 1000;
+	case CHG_TYPE_APPLE_2_1A:
+		return 800;
+	case CHG_TYPE_DCP:
+		return mcelsius < CHG_JEITA_T2_MCELSIUS ? 800 : 1100;
+	default:
+		return CHG_SAFE_MA;
+	}
+}
+
 /* Charge current in mA from the ISENSE and BATSNS voltages in mV. */
 static inline int chg_current_ma(int isense_mv, int batsns_mv)
 {

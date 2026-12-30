@@ -804,7 +804,14 @@ def gate_charger(merged):
     if u32s(node.get("io-channels", b"")) != adc_ph + [0] + adc_ph + [1] or \
             strings(node.get("io-channel-names", b"")) != ["vbat", "isense"]:
         failures.append("charger does not read AUXADC_BATADC (vbat) and AUXADC_ISENSE (isense)")
+    # 4.9 pmic_chr_type_det_v2.c:432: CHRDET_EDGE = MT6357_IRQ_CHRDET_EDGE 54 on the PMIC domain.
+    pmic_ph = u32s(merged.label("main_pmic")[1]["phandle"])
+    if u32s(node.get("interrupts-extended", b"")) != pmic_ph + [54, 4] or \
+            strings(node.get("interrupt-names", b"")) != ["chrdet"]:
+        failures.append("charger has no chrdet interrupt <&main_pmic 54 IRQ_TYPE_LEVEL_HIGH>")
     source = (SOURCE / "platform/drivers/charger/mt6357-charger-x652.c").read_text()
+    if 'platform_get_irq_byname_optional(pdev, "chrdet")' not in source:
+        failures.append("charger driver does not request the chrdet interrupt")
     zone = re.search(r'thermal_zone_get_zone_by_name\("([^"]+)"\)', source).group(1)
     policy = (SOURCE / "platform/drivers/charger/mt6357-charger-policy.h").read_text()
     limit = int(re.search(r"#define CHG_MAX_MCELSIUS\s+(\d+)", policy).group(1))
