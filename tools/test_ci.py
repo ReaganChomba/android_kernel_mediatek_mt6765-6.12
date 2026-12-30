@@ -466,6 +466,33 @@ class ModuleClosureTest(unittest.TestCase):
             for line in code.splitlines():
                 self.assertFalse(re.search(r"\bmodule_init\s*\(", line) and src != "x652/x652_ccci_main.c", src)
 
+    def test_eccci_speaks_the_4_9_mdinit_abi(self):
+        # stock Android 9 ccci_mdinit (32-bit) uses the 4.9 MD type ABI
+        root = ci.SOURCE / "platform/drivers/modem/ccci"
+        strip = lambda t: re.sub(r"/\*.*?\*/|//[^\n]*", "", t, flags=re.S)
+        build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
+        self.assertIn('"ccci_util/x652_md_type_49.c"', build)
+        ioctl = strip((root / "eccci/fsm/ccci_fsm_ioctl.c").read_text())
+        reload_ = ioctl[ioctl.index("case CCCI_IOC_RELOAD_MD_TYPE:"):ioctl.index("case CCCI_IOC_SET_MD_IMG_EXIST:")]
+        self.assertIn("check_md_type(data)", reload_)
+        self.assertNotIn("set_soc_md_rt_rat_by_idx", reload_)
+        gettype = ioctl[ioctl.index("case CCCI_IOC_GET_MD_TYPE:"):ioctl.index("case CCCI_IOC_STORE_MD_TYPE:")]
+        self.assertIn("get_legacy_md_type(md_id)", gettype)
+        start = ioctl[ioctl.index("case CCCI_IOC_DO_START_MD:"):ioctl.index("case CCCI_IOC_DO_STOP_MD:")]
+        self.assertIn("FSM_CMD_FLAG_WAIT_FOR_COMPLETE", start)
+        md = strip((root / "eccci/ccci_modem.c").read_text())
+        boot = md[md.index("int ccci_md_set_boot_data("):]
+        boot = boot[:boot.index("\n}\n")]
+        self.assertNotIn("MD_CFG_RAT", boot)
+        self.assertNotIn("MD_CFG_WM_IDX", boot)
+        self.assertIn("get_wm_bitmap_for_ubin()", md)
+        self.assertNotIn("get_soc_md_rt_rat(MD_SYS1)", md)
+        # 4.9 AP-side and MD-side RAT bit layouts (4.9 ccci_util_lib_fo.c:139-163)
+        t49 = (root / "ccci_util/x652_md_type_49.c").read_text()
+        for d in ["X49_MD_CAP_WCDMA\t(1 << 2)", "X49_MD_CAP_CDMA2000\t(1 << 5)",
+                  "X49_MD_CAP_WCDMA_AT_MD\t\t(1 << 3)", "X49_MD_CAP_CDMA2000_AT_MD\t(1 << 2)"]:
+            self.assertIn(d, t49)
+
     def test_load_after_orders_without_adding_a_dependency(self):
         import module_closure as mc
         with tempfile.TemporaryDirectory() as tmp:

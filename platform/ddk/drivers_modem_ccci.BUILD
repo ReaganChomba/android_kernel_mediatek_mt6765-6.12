@@ -32,6 +32,7 @@ define_mgk_ddk_ko(
         "ccci_util/ccci_util_pin_broadcast.c",
         "ccci_util/ccci_util_sib.c",
         "ccci_util/ccci_util_md_rat.c",
+        "ccci_util/x652_md_type_49.c",
     ],
     hdrs = glob(["**/*.h"]),
     includes = [

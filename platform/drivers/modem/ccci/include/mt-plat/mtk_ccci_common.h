@@ -642,6 +642,10 @@ int ccci_sysfs_add_modem(int md_id, void *kobj, void *ktype,
 	get_status_func_t get_sta_func, boot_md_func_t boot_func);
 int get_modem_support_cap(int md_id); /* Export by ccci util */
 int set_modem_support_cap(int md_id, int new_val);
+/* X652: 4.9 MD type ABI (ccci_util/x652_md_type_49.c) */
+int check_md_type(int data);
+int get_legacy_md_type(int md_id);
+unsigned int get_wm_bitmap_for_ubin(void);
 char *ccci_get_md_info_str(int md_id);
 void get_md_postfix(int md_id, const char k[], char buf[], char buf_ex[]);
 void update_ccci_port_ver(unsigned int new_ver);
