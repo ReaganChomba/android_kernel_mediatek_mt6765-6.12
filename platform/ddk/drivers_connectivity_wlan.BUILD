@@ -57,6 +57,10 @@ define_mgk_ddk_ko(
 #  - X652_NO_FB_NOTIFY: no fbdev blank notifier on 6.12 (DRM display); the
 #    PM notifier is kept.
 #  - WMT_IDC_SUPPORT=0 as wmt_drv.
+#  - CFG_SUPPORT_SCAN_CACHE_RESULT=0 (4.9: 1): it includes cfg80211's private
+#    net/wireless/core.h (kalUpdateBssTimestamp), which the DDK sandbox does not
+#    expose (CI 52773870579: 'wireless/core.h' file not found). Without it a
+#    scan skipped under heavy traffic is not answered from the BSS cache.
 # The -U chip list of the Makefile only undefines names nothing defines.
 # Not loaded at boot (manifest test_modules); needs wmt_drv, wmt_chrdev_wifi
 # and the GKI cfg80211 (rfkill).
@@ -174,9 +178,6 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat",
-        # "wireless/core.h" for CFG_SUPPORT_SCAN_CACHE_RESULT (kalUpdateBssTimestamp);
-        # the 4.9 Makefile used -I$(srctree)/net, as MTK's 6.12 gen4m DDK does.
-        "-I$(srctree)/net",
         "-Wno-error",
         "-Wno-format",
         "-Wno-parentheses",
@@ -230,6 +231,7 @@ define_mgk_ddk_ko(
         "WMT_IDC_SUPPORT=0",
         "_HIF_AXI=1",
         "X652_NO_FB_NOTIFY",
+        "CFG_SUPPORT_SCAN_CACHE_RESULT=0",
     ],
     header_deps = [
         "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_wmt:wmt_drv_headers",

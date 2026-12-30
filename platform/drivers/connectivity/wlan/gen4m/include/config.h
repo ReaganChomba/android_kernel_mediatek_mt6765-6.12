@@ -1063,7 +1063,12 @@
  * Value of scan cache result
  *------------------------------------------------------------------------------
  */
+/* X652 6.12: overridable; the 6.12 build sets 0 (needs cfg80211's private
+ * net/wireless/core.h, not visible to DDK modules).
+ */
+#ifndef CFG_SUPPORT_SCAN_CACHE_RESULT
 #define CFG_SUPPORT_SCAN_CACHE_RESULT      (1)
+#endif
 #define CFG_SCAN_CACHE_RESULT_PERIOD       (7000)	/* Unit: ms */
 #define CFG_SCAN_CACHE_MIN_CHANNEL_NUM     (10)
 
