@@ -284,6 +284,9 @@
 #include <mt-plat/met_drv.h>
 #endif
 #include <linux/time.h>
+#if KERNEL_VERSION(4, 11, 0) <= LINUX_VERSION_CODE
+#include <linux/sched/clock.h>	/* sched_clock(), no longer via sched.h */
+#endif
 #include <linux/fb.h>
 
 #if (CONFIG_WLAN_SERVICE == 1)
