@@ -62,6 +62,8 @@ struct ion_buffer {
 	struct dma_buf_attachment *backing_attach;
 	struct dma_buf *ion_dmabuf;
 	phys_addr_t fb_phys;
+	struct page *fb_pages;	/* X652: FB buffer allocated from CMA (NULL: carveout) */
+	dma_addr_t fb_dma;
 	bool imported_external;
 };
 

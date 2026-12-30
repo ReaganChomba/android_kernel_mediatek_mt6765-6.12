@@ -83,6 +83,7 @@
 #include <drm/drm_gem.h>
 #include <drm/drm_gem_framebuffer_helper.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_prime.h>
 #include <drm/drm_print.h>
 #include <drm/drm_managed.h>
 #include <drm/drm_modes.h>
@@ -280,8 +281,9 @@ struct x652 {
 
 struct x652_bo {
 	struct drm_gem_object base;
-	void *vaddr;
+	void *vaddr;		/* NULL for an imported buffer */
 	dma_addr_t paddr;	/* physical: the device has no IOMMU (probe checks) */
+	struct sg_table *sgt;	/* imported buffer: the exporter's mapping */
 };
 
 static struct x652 *to_x652(struct drm_device *drm)
@@ -301,7 +303,9 @@ static void x652_bo_free(struct drm_gem_object *obj)
 	struct x652 *d = to_x652(obj->dev);
 	struct x652_bo *bo = to_bo(obj);
 
-	if (bo->vaddr) {
+	if (obj->import_attach) {
+		drm_prime_gem_destroy(obj, bo->sgt);
+	} else if (bo->vaddr) {
 		dma_free_wc(obj->dev->dev, obj->size, bo->vaddr, bo->paddr);
 		atomic_long_sub(obj->size, &d->allocated);
 	}
@@ -313,6 +317,9 @@ static int x652_bo_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
 {
 	struct x652_bo *bo = to_bo(obj);
 
+	/* An imported buffer is mapped through its exporter's dma-buf, not through DRM. */
+	if (obj->import_attach)
+		return -EINVAL;
 	/* As drm_gem_dma_mmap(): the DRM file and the dma-buf both pass the fake offset. */
 	vma->vm_pgoff -= drm_vma_node_start(&obj->vma_node);
 	vm_flags_mod(vma, VM_DONTEXPAND | VM_DONTDUMP, VM_PFNMAP);
@@ -372,12 +379,42 @@ static int x652_dumb_create(struct drm_file *file, struct drm_device *drm,
 	return ret;
 }
 
+/*
+ * PRIME import of other drivers' dma-bufs (Android: MediaTek gralloc buffers from ION,
+ * which drm_hwcomposer imports to scan out SurfaceFlinger's client target, device run 39).
+ * OVL0 reads physical addresses, so only a buffer that is one contiguous run below 4 GiB
+ * can be shown; anything else is refused, and the composer falls back to composing it.
+ */
+static struct drm_gem_object *x652_gem_prime_import_sg_table(struct drm_device *drm,
+							     struct dma_buf_attachment *attach,
+							     struct sg_table *sgt)
+{
+	size_t size = attach->dmabuf->size;
+	dma_addr_t start = sg_dma_address(sgt->sgl);
+	struct x652_bo *bo;
+
+	if (drm_prime_get_contiguous_size(sgt) < size || start + size - 1 > DMA_BIT_MASK(32)) {
+		drm_dbg_prime(drm, "import of %zu bytes at %pad refused: not one run below 4 GiB\n",
+			      size, &start);
+		return ERR_PTR(-EINVAL);
+	}
+	bo = kzalloc(sizeof(*bo), GFP_KERNEL);
+	if (!bo)
+		return ERR_PTR(-ENOMEM);
+	bo->base.funcs = &x652_bo_funcs;
+	drm_gem_private_object_init(drm, &bo->base, size);
+	bo->paddr = start;
+	bo->sgt = sgt;
+	return &bo->base;
+}
+
 DEFINE_DRM_GEM_FOPS(x652_fops);
 
 static const struct drm_driver x652_driver = {
 	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
 	.fops = &x652_fops,
 	.dumb_create = x652_dumb_create,
+	.gem_prime_import_sg_table = x652_gem_prime_import_sg_table,
 	.name = "x652-display",
 	.desc = "X652 display on the path LK leaves running",
 	.date = "20261222",

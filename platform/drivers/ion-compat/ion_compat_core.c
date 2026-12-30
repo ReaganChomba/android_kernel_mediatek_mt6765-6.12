@@ -26,6 +26,10 @@
 
 #include "ion_compat_internal.h"
 
+/* X652: device for FB buffers (32-bit DMA mask: OVL0 scans them out) */
+static struct platform_device *ion_fb_pdev;
+static struct device *ion_fb_dma_dev;
+
 struct ion_device *g_ion_device;
 EXPORT_SYMBOL(g_ion_device);
 
@@ -60,6 +64,8 @@ static struct sg_table *ion_fb_map_dma_buf(struct dma_buf_attachment *attach,
 		return ERR_PTR(ret);
 	}
 
+	if (buf->fb_pages)
+		sg_set_page(sgt->sgl, buf->fb_pages, buf->size, 0);
 	sg_dma_address(sgt->sgl) = buf->fb_phys;
 	sg_dma_len(sgt->sgl) = buf->size;
 	sgt->sgl->length = buf->size;
@@ -96,6 +102,24 @@ static int ion_fb_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 	struct ion_buffer *buf = dmabuf->priv;
 	void __iomem *vaddr;
 
+	if (buf->fb_pages) {
+		/* RAM from CMA: ioremap refuses RAM, so map the pages */
+		unsigned int i, n = buf->size >> PAGE_SHIFT;
+		struct page **pages = kvmalloc_array(n, sizeof(*pages), GFP_KERNEL);
+		void *va;
+
+		if (!pages)
+			return -ENOMEM;
+		for (i = 0; i < n; i++)
+			pages[i] = buf->fb_pages + i;
+		va = vmap(pages, n, VM_MAP, (buf->flags & ION_FLAG_CACHED) ? PAGE_KERNEL :
+			  pgprot_writecombine(PAGE_KERNEL));
+		kvfree(pages);
+		if (!va)
+			return -ENOMEM;
+		iosys_map_set_vaddr(map, va);
+		return 0;
+	}
 	vaddr = ioremap_wc(buf->fb_phys, buf->size);
 	if (!vaddr)
 		return -ENOMEM;
@@ -106,7 +130,10 @@ static int ion_fb_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 
 static void ion_fb_vunmap(struct dma_buf *dmabuf, struct iosys_map *map)
 {
-	if (!iosys_map_is_null(map)) {
+	if (!iosys_map_is_null(map) && !map->is_iomem) {
+		vunmap(map->vaddr);
+		iosys_map_clear(map);
+	} else if (!iosys_map_is_null(map)) {
 		iounmap(map->vaddr_iomem);
 		iosys_map_clear(map);
 	}
@@ -184,8 +211,11 @@ static int ion_dmabuf_begin_cpu_access(struct dma_buf *dmabuf,
 {
 	struct ion_buffer *buf = dmabuf->priv;
 
-	if (!buf->backing_dmabuf)
+	if (!buf->backing_dmabuf) {
+		if (buf->fb_pages && (buf->flags & ION_FLAG_CACHED))
+			dma_sync_single_for_cpu(ion_fb_dma_dev, buf->fb_dma, buf->size, dir);
 		return 0;
+	}
 	return dma_buf_begin_cpu_access(buf->backing_dmabuf, dir);
 }
 
@@ -194,8 +224,11 @@ static int ion_dmabuf_end_cpu_access(struct dma_buf *dmabuf,
 {
 	struct ion_buffer *buf = dmabuf->priv;
 
-	if (!buf->backing_dmabuf)
+	if (!buf->backing_dmabuf) {
+		if (buf->fb_pages && (buf->flags & ION_FLAG_CACHED))
+			dma_sync_single_for_device(ion_fb_dma_dev, buf->fb_dma, buf->size, dir);
 		return 0;
+	}
 	return dma_buf_end_cpu_access(buf->backing_dmabuf, dir);
 }
 
@@ -264,6 +297,10 @@ static void ion_dmabuf_release(struct dma_buf *dmabuf)
 		dma_buf_put(buf->backing_dmabuf);
 		buf->backing_dmabuf = NULL;
 	}
+
+	if (buf->fb_pages)
+		dma_free_pages(ion_fb_dma_dev, buf->size, buf->fb_pages, buf->fb_dma,
+			       DMA_BIDIRECTIONAL);
 
 	if (buf->dev && buf->heap && ion_is_mm_heap(buf->heap->type))
 		atomic64_sub(buf->size, &buf->dev->mm_total_bytes);
@@ -386,8 +423,41 @@ static struct ion_buffer *ion_buffer_create(struct ion_device *dev,
 	buf->flags = flags;
 	buf->size = len;
 
-	if ((unsigned int)heap->type == ION_HEAP_TYPE_FB) {
-		if (!heap->base || len > heap->size) {
+	if ((unsigned int)heap->type == ION_HEAP_TYPE_FB && !heap->base) {
+		/*
+		 * X652: no FB carveout is registered (nothing calls ion_drv_create_FB_heap),
+		 * and the display reads physical addresses (LK leaves its IOMMU off), so each
+		 * FB buffer (gralloc's scanout buffers, device run 39) is one contiguous CMA
+		 * allocation below 4 GiB.  Cache lines from the zeroing are cleaned here.
+		 */
+		buf->fb_pages = dma_alloc_pages(ion_fb_dma_dev, len, &buf->fb_dma,
+						DMA_BIDIRECTIONAL, GFP_KERNEL | __GFP_NOWARN);
+		if (!buf->fb_pages) {
+			ret = -ENOMEM;
+			goto err_free;
+		}
+		buf->fb_phys = page_to_phys(buf->fb_pages);
+		if (buf->fb_phys != buf->fb_dma || buf->fb_phys + len - 1 > DMA_BIT_MASK(32)) {
+			ret = -ENOMEM;
+			goto err_fb_pages;
+		}
+		dma_sync_single_for_device(ion_fb_dma_dev, buf->fb_dma, len, DMA_BIDIRECTIONAL);
+		buf->sg_table = kzalloc(sizeof(*buf->sg_table), GFP_KERNEL);
+		if (!buf->sg_table) {
+			ret = -ENOMEM;
+			goto err_fb_pages;
+		}
+		ret = sg_alloc_table(buf->sg_table, 1, GFP_KERNEL);
+		if (ret) {
+			kfree(buf->sg_table);
+			buf->sg_table = NULL;
+			goto err_fb_pages;
+		}
+		sg_set_page(buf->sg_table->sgl, buf->fb_pages, len, 0);
+		sg_dma_address(buf->sg_table->sgl) = buf->fb_phys;
+		sg_dma_len(buf->sg_table->sgl) = len;
+	} else if ((unsigned int)heap->type == ION_HEAP_TYPE_FB) {
+		if (len > heap->size) {
 			ret = -ENOMEM;
 			goto err_free;
 		}
@@ -464,6 +534,10 @@ err_detach:
 err_put_backing:
 	if (buf->backing_dmabuf)
 		dma_buf_put(buf->backing_dmabuf);
+err_fb_pages:
+	if (buf->fb_pages)
+		dma_free_pages(ion_fb_dma_dev, len, buf->fb_pages, buf->fb_dma,
+			       DMA_BIDIRECTIONAL);
 err_free:
 	kfree(buf);
 	return ERR_PTR(ret);
@@ -1161,6 +1235,12 @@ static struct ion_heap ion_default_heaps[] = {
 		.name = "ion_mm_heap_for_camera",
 	},
 	{
+		/* X652: base 0 = per-buffer CMA allocations (see ion_buffer_create) */
+		.type = (enum ion_heap_type)ION_HEAP_TYPE_FB,
+		.id = ION_HEAP_TYPE_FB,
+		.name = "ion_fb_heap",
+	},
+	{
 		.type = (enum ion_heap_type)ION_HEAP_TYPE_MULTIMEDIA_SEC,
 		.id = ION_HEAP_TYPE_MULTIMEDIA_SEC,
 		.name = "ion_sec_heap",
@@ -1192,6 +1272,16 @@ static int __init ion_compat_init(void)
 	dma_coerce_mask_and_coherent(&ion_compat_pdev->dev, DMA_BIT_MASK(36));
 	idev->dma_dev = &ion_compat_pdev->dev;
 
+	/* X652: FB buffers are scanned out by OVL0, which reads 32-bit physical addresses */
+	ion_fb_pdev = platform_device_register_simple("mtk-ion-compat-fb", -1, NULL, 0);
+	if (IS_ERR(ion_fb_pdev)) {
+		ret = PTR_ERR(ion_fb_pdev);
+		ion_fb_pdev = NULL;
+		goto err_pdev;
+	}
+	dma_coerce_mask_and_coherent(&ion_fb_pdev->dev, DMA_BIT_MASK(32));
+	ion_fb_dma_dev = &ion_fb_pdev->dev;
+
 	idev->dev.minor = MISC_DYNAMIC_MINOR;
 	idev->dev.name = "ion";
 	idev->dev.fops = &ion_compat_fops;
@@ -1215,6 +1305,10 @@ static int __init ion_compat_init(void)
 	return 0;
 
 err_pdev:
+	if (ion_fb_pdev)
+		platform_device_unregister(ion_fb_pdev);
+	ion_fb_pdev = NULL;
+	ion_fb_dma_dev = NULL;
 	platform_device_unregister(ion_compat_pdev);
 	ion_compat_pdev = NULL;
 err_free:
