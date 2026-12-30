@@ -131,7 +131,16 @@ else
 		O=$(ccci_open); [ -n "$O" ] && { echo "$O"; say "WARN: a /dev/ccci_* node was opened during the test"; }
 		case "$S" in 4\ *|5\ *) break;; esac
 		dmesg | tail -n +$((DM0 + 1)) | grep -q 'x652-ccci: md1 .*refused:' && { say "start refused by the gate:"; dmesg | grep 'x652-ccci: md1 .*refused:' | tail -3; break; }
+		# a kernel oops (M4 run 1: UBSAN trap in ccci_rpc_k holding a spinlock) leaves
+		# the FSM wedged: stop waiting, do not touch stop_md1, reboot to roll back
+		if dmesg | tail -n +$((DM0 + 1)) | grep -q 'Internal error:\|BUG:\|Unable to handle kernel'; then
+			say "FAIL: kernel oops during start (no stop_md1; reboot to roll back):"
+			dmesg | tail -n +$((DM0 + 1)) | grep -A3 'Internal error:\|BUG:\|Unable to handle kernel' | head -12
+			OOPS=1; break
+		fi
 	done
+	say "field-spanning / UBSAN warnings since insmod (must be none)"
+	dmesg | tail -n +$((DM0 + 1)) | grep 'field-spanning write\|UBSAN' | head -5
 	say "md1_state after ${T}s: $S (4 = HS2/READY, 5 = exception, 2/3 = waiting for HS1/HS2)"
 	say "interrupts"; irqs
 	say "md probe while MD1 runs"; mdprobe
@@ -140,7 +149,7 @@ else
 		echo "$n $(cat /sys/class/net/$n/operstate) flags $(cat /sys/class/net/$n/flags)"
 	done
 	say "ccci_dump (3 s, read only)"; timeout 3 cat /proc/ccci_dump 2>/dev/null | head -n 200
-	if [ "${X652_M4_STOP:-1}" = 1 ]; then
+	if [ "${X652_M4_STOP:-1}" = 1 ] && [ "${OOPS:-0}" = 0 ]; then
 		say "stop_md1=1"
 		echo 1 > $P/stop_md1 || say "WARN: stop_md1 rc $?"
 		T=0

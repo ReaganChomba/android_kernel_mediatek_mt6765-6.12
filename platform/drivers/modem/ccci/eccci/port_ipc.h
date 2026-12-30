@@ -38,7 +38,7 @@ struct local_para {
 	u8 ref_count;
 	u8 _stub; /* MD complier will align ref_count to 16bit */
 	u16 msg_len;
-	u8 data[0];
+	u8 data[];
 } __packed;
 
 struct peer_buff {
@@ -47,7 +47,7 @@ struct peer_buff {
 	u8 pb_resvered;
 	u16 free_header_space;
 	u16 free_tail_space;
-	u8 data[0];
+	u8 data[];
 } __packed;
 
 struct ipc_ilm {

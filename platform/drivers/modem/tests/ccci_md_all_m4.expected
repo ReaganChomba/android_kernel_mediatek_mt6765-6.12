@@ -37,7 +37,14 @@ B. X652_M4_POWER_ON=yes-md1: MD1 power-on, kernel only, no modem userspace
   - stop_md1=1: md_cd_power_off ("disable md1 clk", srcclkena low byte 0, "vmd1_pmic_setting_off",
     md1_clk_mod bits 8/9 set), x652-ccci: md1 power off, md probe "md1 off".
 
-  FAIL criteria (both modes): kernel Oops/BUG/SError, "EMI MPU violation", a bus hang or
+  Run 1 (23adeee, 2026-12-30): HS1 at 53.16 s, then a UBSAN trap in ccci_rpc_k
+  (ccci_ringbuf_write, fake flex array ccci_ringbuf.buffer[0] under -fstrict-flex-arrays=3)
+  and HS2 fail at 89.7 s. Fixed by [] members + -fstrict-flex-arrays=1. Expected now: no
+  "field-spanning write" warning from fsm_append_event, no UBSAN, and the RPC reply sent.
+  The script stops waiting on an oops and then skips stop_md1 (reboot to roll back).
+
+  FAIL criteria (both modes): kernel Oops/BUG/SError, UBSAN, "field-spanning write",
+  "EMI MPU violation", a bus hang or
   reboot, any /dev/ccci_* opened by a process, any modem userspace running, an
   x652-md-probe snapshot change in mode A.
 

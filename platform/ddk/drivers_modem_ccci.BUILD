@@ -41,6 +41,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible); with UBSAN_BOUNDS
+        # (trap) an access past a 4.9-style trailing [0]/[1] member traps (M4 phone run:
+        # brk #0x5512 in ccci_ringbuf_write on ccci_ringbuf.buffer[0]). Trailing [0]
+        # members are [] now (size-neutral); ex_fatal_v3.filename[0] (union member) and
+        # ccci_ipi_msg.data[1] (sized by sizeof) stay, so level 1 treats trailing [0]/[1]
+        # as flexible for these modules (the later -fstrict-flex-arrays wins).
+        "-fstrict-flex-arrays=1",
     ],
 )
 
@@ -66,6 +73,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible); with UBSAN_BOUNDS
+        # (trap) an access past a 4.9-style trailing [0]/[1] member traps (M4 phone run:
+        # brk #0x5512 in ccci_ringbuf_write on ccci_ringbuf.buffer[0]). Trailing [0]
+        # members are [] now (size-neutral); ex_fatal_v3.filename[0] (union member) and
+        # ccci_ipi_msg.data[1] (sized by sizeof) stay, so level 1 treats trailing [0]/[1]
+        # as flexible for these modules (the later -fstrict-flex-arrays wins).
+        "-fstrict-flex-arrays=1",
     ],
 )
 
@@ -147,6 +161,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible); with UBSAN_BOUNDS
+        # (trap) an access past a 4.9-style trailing [0]/[1] member traps (M4 phone run:
+        # brk #0x5512 in ccci_ringbuf_write on ccci_ringbuf.buffer[0]). Trailing [0]
+        # members are [] now (size-neutral); ex_fatal_v3.filename[0] (union member) and
+        # ccci_ipi_msg.data[1] (sized by sizeof) stay, so level 1 treats trailing [0]/[1]
+        # as flexible for these modules (the later -fstrict-flex-arrays wins).
+        "-fstrict-flex-arrays=1",
     ],
     ko_deps = [
         ":ccci_util_lib",
