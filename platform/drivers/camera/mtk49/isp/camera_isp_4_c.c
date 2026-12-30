@@ -5,6 +5,8 @@
 
 /******************************************************************************
  * camera_isp.c - MT6758 Linux ISP Device Driver
+ * (X652 6.12: x652-isp.ko, the MGK isp_4 mt6765 driver on the 4.9 ABI;
+ *  see SOURCES and x652_isp49.inc)
  *
  * DESCRIPTION:
  *     This file provid the other drivers ISP relative functions
@@ -41,14 +43,22 @@
 #include <linux/printk.h>
 #include <linux/ktime.h>
 #include <linux/seq_file.h>
-#include <soc/mediatek/smi.h>
-#include <mt-plat/sync_write.h> /* For mt65xx_reg_sync_writel(). */
-
-//#ifdef COFNIG_MTK_IOMMU
-#include <mtk_iommu.h>
-//#else
-//#include <m4u.h>
-//#endif
+/*
+ * X652 6.12: no MTK smi/iommu/cmdq/ccu/timesync/mmqos modules on this
+ * kernel. M4U is off (camera DMA uses physical addresses), cmdq/MDP and CCU
+ * are not ported, and the 4.9 timesync and DFS/PM QoS behaviour lives in
+ * x652_isp49.inc. mt_reg_sync_writel() as in 4.9
+ * include/mt-plat/sync_write.h:25-29.
+ */
+#include <linux/clk.h>
+#include <linux/dma-buf.h>
+#include <linux/of.h>
+#include <asm/arch_timer.h>
+#define mt_reg_sync_writel(v, a) \
+	do {    \
+		__raw_writel((v), (void __force __iomem *)((a)));   \
+		mb();  \
+	} while (0)
 
 
 /*#define EP_MARK_SMI*/ /* disable SMI related for EP */
@@ -57,7 +67,6 @@
 /*for kernel log count*/
 #define _K_LOG_ADJUST (0)//wait log owner rdy
 
-#include <cmdq_helper_ext.h>
 
 #if IS_ENABLED(CONFIG_COMPAT)
 /* 64 bit */
@@ -95,7 +104,6 @@
 
 #include "inc/camera_isp.h"
 
-#include "inc/cam_qos.h"
 
 #define CAMSV_DBG
 #ifdef CAMSV_DBG
@@ -108,9 +116,6 @@
 #define CAM_TAG ""
 #endif
 
-#include <archcounter_timesync.h>
-
-#include <ccu_inc.h>
 
 /*  */
 #ifndef MTRUE
@@ -481,6 +486,7 @@ struct isp_device {
 	void __iomem *regs;
 	struct device *dev;
 	int irq;
+	bool x652_irq_requested;	/* X652: for remove() */
 };
 
 struct isp_sec_dapc_reg {
@@ -892,6 +898,8 @@ struct ISP_INFO_STRUCT {
 };
 
 static struct ISP_INFO_STRUCT IspInfo;
+
+#include "x652_isp49.inc"
 static bool    SuspnedRecord[ISP_DEV_NODE_NUM] = {0};
 
 /* currently, _LOG_DBG only used at ipl_buf_ctrl to protect critical section */
@@ -7171,135 +7179,28 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		}
 		break;
 
+	/*
+	 * X652 6.12: 4.9 semantics (x652_isp49.inc). TRANSFOR_CCU_REG converts
+	 * the caller's arch-counter tick; DFS/PM QoS have no mmdvfs/mmqos to
+	 * drive; ION_* keep dma-buf references (the MGK driver dropped them).
+	 */
 	case ISP_TRANSFOR_CCU_REG:
-		{
-			uint32_t hwTickCnt_ccu_direct[2] = {};
-			unsigned int globaltime[2];
-			unsigned long long reg_trans_Time;
-			unsigned long long sum;
-
-			ccu_get_timestamp(&hwTickCnt_ccu_direct[0],
-				&hwTickCnt_ccu_direct[1]);
-
-			pr_debug("hwTickCnt_ccu_direct[0]:%u,hwTickCnt_ccu_direct[1]:%u",
-				hwTickCnt_ccu_direct[0],
-				hwTickCnt_ccu_direct[1]);
-
-			sum =
-			(unsigned long long)hwTickCnt_ccu_direct[0] +
-			((unsigned long long)hwTickCnt_ccu_direct[1]<<32);
-
-			pr_debug("sum of hwTickCnt:%llu", sum);
-
-			if (sum == 0) {
-				globaltime[0] = 0;
-				globaltime[1] = 0;
-			} else {
-				reg_trans_Time =
-					archcounter_timesync_to_boot(sum);
-				globaltime[1] =
-					do_div(reg_trans_Time, 1000000000);
-				globaltime[1] =
-					globaltime[1]/1000;
-				globaltime[0] =
-					reg_trans_Time;
-			}
-
-			if (copy_to_user((void *)Param, globaltime,
-				sizeof(unsigned int)*2) != 0) {
-				Ret = -EFAULT;
-			}
-		}
+		Ret = x652_isp_ccu_reg_ioctl(Param);
 		break;
-
-	case ISP_DFS_CTRL: {
-		unsigned int dfs_ctrl;
-
-		if (copy_from_user(&dfs_ctrl, (void *)Param,
-				   sizeof(unsigned int)) == 0) {
-			if (dfs_ctrl == MFALSE)
-				ISP4_SetPMQOS(E_CLK_CLR, ISP_IRQ_TYPE_INT_CAM_A_ST, NULL);
-		} else {
-			LOG_INF("ISP_DFS_CTRL copy_from_user failed\n");
-			Ret = -EFAULT;
-		}
-	} break;
-	case ISP_DFS_UPDATE: {
-		unsigned int dfs_update;
-
-		if (copy_from_user(&dfs_update, (void *)Param,
-				   sizeof(unsigned int)) == 0) {
-			ISP4_SetPMQOS(E_CLK_UPDATE, ISP_IRQ_TYPE_INT_CAM_A_ST,
-				     &dfs_update);
-		} else {
-			LOG_INF("ISP_DFS_UPDATE copy_from_user failed\n");
-			Ret = -EFAULT;
-		}
-	} break;
-	case ISP_GET_CUR_ISP_CLOCK: {
-		struct ISP_GET_CLK_INFO getclk;
-		unsigned int clk[2] = {0};
-
-		ISP4_SetPMQOS(E_CLK_CUR, ISP_IRQ_TYPE_INT_CAM_A_ST, clk);
-		getclk.curClk = clk[0];
-		getclk.targetClk = clk[1];
-		if (copy_to_user((void *)Param, &getclk,
-				 sizeof(struct ISP_GET_CLK_INFO)) != 0) {
-
-			LOG_INF("copy_to_user failed");
-			Ret = -EFAULT;
-		}
-	} break;
-	case ISP_SET_PM_QOS_INFO: {
-		struct ISP_PM_QOS_INFO_STRUCT pm_qos_info;
-
-		if (copy_from_user(&pm_qos_info, (void *)Param,
-				   sizeof(struct ISP_PM_QOS_INFO_STRUCT)) ==
-		    0) {
-			ISP4_SetPMQOS(E_BW_UPDATE, pm_qos_info.module,
-				     (unsigned int *)pm_qos_info.port_bw);
-		} else {
-			LOG_INF(
-				"ISP_SET_PM_QOS_INFO copy_from_user failed\n");
-
-			Ret = -EFAULT;
-		}
-	} break;
-	case ISP_SET_PM_QOS: {
-		if (copy_from_user(DebugFlag, (void *)Param,
-				   sizeof(unsigned int) * 2) == 0) {
-			if (DebugFlag[0] == 0)
-				ISP4_SetPMQOS(E_BW_CLR, DebugFlag[1], DebugFlag);
-		} else {
-			LOG_INF("ISP_SET_PM_QOS copy_from_user failed\n");
-			Ret = -EFAULT;
-		}
-	} break;
-	case ISP_GET_SUPPORTED_ISP_CLOCKS: {
-		struct ISP_CLK_INFO ispclks;
-
-		memset((void *)&ispclks, 0x0, sizeof(struct ISP_CLK_INFO));
-
-		ispclks.clklevelcnt = (unsigned char)ISP4_SetPMQOS(
-			E_CLK_SUPPORTED, ISP_IRQ_TYPE_INT_CAM_A_ST,
-			(unsigned int *)ispclks.clklevel);
-
-		if (ispclks.clklevelcnt >= ISP_CLK_LEVEL_CNT) {
-
-			LOG_INF(
-				"clklevelcnt is exceeded_%d, memory corruption\n",
-				ispclks.clklevelcnt);
-
-			Ret = -EFAULT;
-			break;
-		}
-
-		if (copy_to_user((void *)Param, &ispclks,
-				 sizeof(struct ISP_CLK_INFO)) != 0) {
-			LOG_INF("copy_to_user failed");
-			Ret = -EFAULT;
-		}
-	} break;
+	case ISP_DFS_CTRL:
+	case ISP_DFS_UPDATE:
+	case ISP_GET_SUPPORTED_ISP_CLOCKS:
+	case ISP_GET_CUR_ISP_CLOCK:
+	case ISP_SET_PM_QOS_INFO:
+	case ISP_SET_PM_QOS_INFO_49:
+	case ISP_SET_PM_QOS:
+		Ret = x652_isp_qos_ioctl(Cmd, Param);
+		break;
+	case ISP_ION_IMPORT:
+	case ISP_ION_FREE:
+	case ISP_ION_FREE_BY_HWMODULE:
+		Ret = x652_isp_ion_ioctl(Cmd, Param);
+		break;
 	case ISP_GET_VSYNC_CNT:
 		if (copy_from_user(&DebugFlag[0], (void *)Param,
 		    sizeof(unsigned int)) != 0) {
@@ -7845,6 +7746,7 @@ static long ISP_ioctl_compat(struct file *filp, unsigned int cmd,
 	case ISP_GET_SUPPORTED_ISP_CLOCKS:
 	case ISP_GET_CUR_ISP_CLOCK:
 	case ISP_SET_PM_QOS_INFO:
+	case ISP_SET_PM_QOS_INFO_49:
 	case ISP_SET_PM_QOS:
 	case ISP_SET_SEC_DAPC_REG:
 	case ISP_SET_VIR_CQCNT:
@@ -7872,6 +7774,19 @@ static signed int ISP_open(
 	pr_info("- E. UserCount: %d.\n", IspInfo.UserCount);
 
 	mutex_lock(&gDipMutex);  /* Protect the Multi Process */
+
+	/*
+	 * X652: ISP_EnableClock() below ignores a failed power-on and the
+	 * driver then touches CAM/DIP registers. Bring the power up first
+	 * and fail the open if it does not come (larbs, ISP/CAM domains).
+	 */
+	Ret = pm_runtime_resume_and_get(isp_devs[ISP_IMGSYS_CONFIG_IDX].dev);
+	if (Ret < 0) {
+		mutex_unlock(&gDipMutex);
+		pr_err("x652: ISP power-on failed (%d)\n", Ret);
+		return Ret;
+	}
+	Ret = 0;
 
 	/*  */
 	spin_lock(&(IspInfo.SpinLockIspRef));
@@ -8061,7 +7976,7 @@ EXIT:
 		g_WaitLockCt++;
 		pr_info("add wakelock cnt(%d)\n", g_WaitLockCt);
 	} else {
-#if IS_ENABLED(CONFIG_PM_WAKELOCKS)
+#if IS_ENABLED(CONFIG_PM_SLEEP)
 		__pm_stay_awake(isp_wake_lock);
 #else
 		wake_lock(&isp_wake_lock);
@@ -8070,6 +7985,8 @@ EXIT:
 		pr_info("wakelock enable!! cnt(%d)\n", g_WaitLockCt);
 	}
 	/*  */
+	/* X652: ISP_EnableClock() holds its own reference now */
+	pm_runtime_put(isp_devs[ISP_IMGSYS_CONFIG_IDX].dev);
 	mutex_unlock(&gDipMutex);
 
 	pr_info("- X. Ret: %d. UserCount: %d. G_u4EnableClockCount:%d\n", Ret,
@@ -8340,6 +8257,9 @@ static signed int ISP_release(
 	ISP_StopHW(ISP_CAM_A_IDX);
 	ISP_StopHW(ISP_CAM_B_IDX);
 
+	/* X652: drop the buffers the HAL kept with ISP_ION_IMPORT (4.9) */
+	x652_isp_ion_free_all();
+
 	/*  */
 	/* pr_info("Before spm_enable_sodi()."); */
 	/* Enable sodi (Multi-Core Deep Idle). */
@@ -8528,62 +8448,75 @@ EXIT:
 /******************************************************************************
  *
  *****************************************************************************/
+/*
+ * X652 6.12: the imgsys node lists larb2 (ISP domain) and larb3 (CAM
+ * domain) in "mediatek,larb". It has three power domains, so genpd does not
+ * attach it; its runtime PM powers ISP/CAM through the runtime-PM links to
+ * those larbs (x652-smi, which also holds the SMI common and DIS). A link
+ * to an unbound larb would power nothing, so probe waits for x652-smi.
+ * The links are kept and dropped in remove() (the MGK driver leaked them).
+ */
+#define X652_ISP_MAX_LARBS 4
+static struct device_link *x652_isp_links[X652_ISP_MAX_LARBS];
+static int x652_isp_nr_links;
+
+static int x652_isp_larbs_ready(struct platform_device *pDev)
+{
+	int i, n = of_count_phandle_with_args(pDev->dev.of_node,
+					      "mediatek,larb", NULL);
+
+	for (i = 0; i < n; i++) {
+		struct device_node *np = of_parse_phandle(pDev->dev.of_node,
+							  "mediatek,larb", i);
+		struct platform_device *larb = np ? of_find_device_by_node(np) : NULL;
+		bool bound = larb && larb->dev.driver;
+
+		if (!bound)
+			dev_info(&pDev->dev,
+				 "x652: %pOFn not bound yet (load x652-smi first)\n", np);
+		if (larb)
+			put_device(&larb->dev);
+		of_node_put(np);
+		if (!bound)
+			return -EPROBE_DEFER;
+	}
+	return 0;
+}
+
 static void ISP_add_device_link(struct platform_device *pDev)
 {
-	char mtk_larb_str[32];
-	int i = 0, mtk_larb = 0, mtk_larbs = 0, larb_num = 0;
-	unsigned int larb_id = 0;
-	struct device_node *larb_node;
-	struct device_link *link;
-	struct platform_device *larb_pdev;
+	int i, n = of_count_phandle_with_args(pDev->dev.of_node,
+					      "mediatek,larb", NULL);
 
-	mtk_larb = of_count_phandle_with_args(pDev->dev.of_node, "mediatek,larb", NULL);
-	mtk_larbs = of_count_phandle_with_args(pDev->dev.of_node, "mediatek,larbs", NULL);
+	for (i = 0; i < n && x652_isp_nr_links < X652_ISP_MAX_LARBS; i++) {
+		struct device_node *np = of_parse_phandle(pDev->dev.of_node,
+							  "mediatek,larb", i);
+		struct platform_device *larb = np ? of_find_device_by_node(np) : NULL;
+		struct device_link *link = NULL;
+		unsigned int larb_id = 0;
 
-	if (mtk_larb > mtk_larbs) {
-		larb_num = mtk_larb;
-		strncpy(mtk_larb_str, "mediatek,larb", 14);
-	} else {
-		larb_num = mtk_larbs;
-		strncpy(mtk_larb_str, "mediatek,larbs", 15);
-	}
-
-	LOG_INF("larb_num: %d; (%d, %d)\n", larb_num, mtk_larb, mtk_larbs);
-
-	if (larb_num <= 0) {
-		LOG_INF("%s: find no larb", pDev->dev.of_node->name);
-		return;
-	}
-
-	for (i = 0; i < larb_num; i++) {
-		larb_node = of_parse_phandle(pDev->dev.of_node, mtk_larb_str, i);
-		if (!larb_node) {
-			LOG_INF("%s: [%d]: failed to get larb from %s\n",
-				pDev->dev.of_node->name, i, mtk_larb_str);
-			continue;
-		}
-		larb_pdev = of_find_device_by_node(larb_node);
-		if (WARN_ON(!larb_pdev)) {
-			of_node_put(larb_node);
-			LOG_INF("%s: failed to get larb pdev\n", pDev->dev.of_node->name);
-			continue;
-		}
-
-		if (of_property_read_u32(larb_node, "mediatek,larb-id", &larb_id))
-			LOG_INF("Error: get larb id from DTS fail!!\n");
-		else
-			LOG_INF("%s gets larb_id=%d\n",
-				pDev->dev.of_node->name, larb_id);
-
-		of_node_put(larb_node);
-
-		link = device_link_add(&pDev->dev, &larb_pdev->dev,
+		if (np)
+			of_property_read_u32(np, "mediatek,larb-id", &larb_id);
+		if (larb)
+			link = device_link_add(&pDev->dev, &larb->dev,
 				DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
-		if (!link)
-			LOG_INF("%s: [%d]: unable to link smi larb %d\n",
-				pDev->dev.of_node->name, i, larb_id);
+		if (link)
+			x652_isp_links[x652_isp_nr_links++] = link;
+		else
+			LOG_INF("%s: unable to link smi larb %u\n",
+				pDev->dev.of_node->name, larb_id);
+		if (larb)
+			put_device(&larb->dev);
+		of_node_put(np);
 	}
 }
+
+static void x652_isp_del_links(void)
+{
+	while (x652_isp_nr_links > 0)
+		device_link_del(x652_isp_links[--x652_isp_nr_links]);
+}
+
 /******************************************************************************
  *
  *****************************************************************************/
@@ -8611,11 +8544,40 @@ static signed int ISP_probe(struct platform_device *pDev)
 		return -ENXIO;
 	}
 
+	/*
+	 * X652: isp_devs[] is filled in probe order and indexed by
+	 * ISP_DEV_NODE_ENUM, which only works if the nodes probe in
+	 * isp_of_ids order (the DT order). Check it; a node that comes early
+	 * waits (deferred probes are retried in order).
+	 */
+	{
+		const struct of_device_id *match =
+			of_match_device(isp_of_ids, &pDev->dev);
+		int idx = match ? (int)(match - isp_of_ids) : -1;
+
+		if (idx != nr_isp_devs) {
+			dev_info(&pDev->dev,
+				 "x652: node %s is #%d, expected #%d; deferring\n",
+				 pDev->dev.of_node->name, idx, nr_isp_devs);
+			return -EPROBE_DEFER;
+		}
+		if (idx == ISP_IMGSYS_CONFIG_IDX) {
+			Ret = x652_isp_larbs_ready(pDev);
+			if (Ret)
+				return Ret;
+		}
+	}
+
 	nr_isp_devs += 1;
 	atomic_inc(&G_u4DevNodeCt);
 #if ISP_WORK
-	_ispdev = krealloc(isp_devs, sizeof(struct isp_device) * nr_isp_devs,
-		GFP_KERNEL);
+	/*
+	 * X652: room for every ISP_DEV_NODE_ENUM entry, zeroed, so code
+	 * that indexes an absent node (CAMSV4/5, not in the MT6765 DT) sees
+	 * NULL and not memory past the array.
+	 */
+	_ispdev = krealloc(isp_devs, sizeof(struct isp_device) * ISP_DEV_NODE_NUM,
+		GFP_KERNEL | __GFP_ZERO);
 	if (!_ispdev) {
 		dev_dbg(&pDev->dev, "Unable to allocate isp_devs\n");
 		return -ENOMEM;
@@ -8643,6 +8605,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 #endif
 
 	isp_dev = &(isp_devs[nr_isp_devs - 1]);
+	memset(isp_dev, 0, sizeof(*isp_dev));
 	isp_dev->dev = &pDev->dev;
 
 	/* iomap registers */
@@ -8694,6 +8657,7 @@ static signed int ISP_probe(struct platform_device *pDev)
 
 				/* Reset irq ref cnt after request_irq by disable_irq. */
 				disable_irq(isp_dev->irq);
+				isp_dev->x652_irq_requested = true;
 
 				pr_info(
 					"nr_isp_devs=%d, devnode(%s), irq=%d, ISR: %s\n",
@@ -8762,6 +8726,8 @@ static signed int ISP_probe(struct platform_device *pDev)
 		spin_lock_init(&(SpinLock_P2FrameList));
 		spin_lock_init(&(SpinLockRegScen));
 		spin_lock_init(&(SpinLock_UserKey));
+		x652_isp_ion_lock_init();
+		x652_isp_mm_clk_get();
 
 #ifndef EP_NO_CLKMGR
 
@@ -8917,6 +8883,10 @@ EXIT:
 	}
 
 	pr_info("- X. ISP driver probe.\n");
+	if (Ret == 0 && nr_isp_devs == ISP_CAMSV3_IDX + 1)
+		pr_info("x652-isp: /dev/%s ready (%d nodes, %d larb links, ISP clock %u MHz)\n",
+			ISP_DEV_NAME, nr_isp_devs, x652_isp_nr_links,
+			x652_isp_mm_mhz());
 
 	return Ret;
 }
@@ -8924,36 +8894,57 @@ EXIT:
 /******************************************************************************
  * Called when the device is being detached from the driver
  *****************************************************************************/
+/*
+ * X652 6.12: per node, release what that node's probe took (the MGK
+ * remove() destroyed the char device and class once per node, freed the
+ * wrong irq and never unmapped). The char device, class, links and clocks
+ * belong to imgsys, the first node.
+ */
 static void ISP_remove(struct platform_device *pDev)
 {
-	/*    struct resource *pRes;*/
-	signed int IrqNum;
 	int i;
-	/*  */
-	pr_info("- E.");
 
-	if (strncmp(pDev->dev.of_node->name, "imgsys", strlen("imgsys")) == 0)
-		pm_runtime_disable(&pDev->dev);
+	pr_info("- E. %s", pDev->dev.of_node->name);
 
-	/* unregister char driver. */
-	ISP_UnregCharDev();
+	for (i = 0; i < nr_isp_devs; i++) {
+		struct isp_device *d = &isp_devs[i];
 
-	/* Release IRQ */
-	disable_irq(IspInfo.IrqNum);
-	IrqNum = platform_get_irq(pDev, 0);
-	free_irq(IrqNum, NULL);
+		if (d->dev != &pDev->dev)
+			continue;
+		if (d->x652_irq_requested)
+			free_irq(d->irq, NULL);
+		d->x652_irq_requested = false;
+		if (d->regs)
+			iounmap(d->regs);
+		d->regs = NULL;
+		d->dev = NULL;
+	}
+
+	if (strncmp(pDev->dev.of_node->name, "imgsys", strlen("imgsys")) != 0)
+		return;
+
+	pm_runtime_disable(&pDev->dev);
+	x652_isp_del_links();
+	x652_isp_mm_clk_put();
 
 	/* kill tasklet */
 	for (i = 0; i < ISP_IRQ_TYPE_AMOUNT; i++)
 		tasklet_kill(isp_tasklet[i].pIsp_tkt);
+#if (ISP_BOTTOMHALF_WORKQ == 1)
+	for (i = 0; i < ISP_IRQ_TYPE_AMOUNT; i++)
+		cancel_work_sync(&isp_workque[i].isp_bh_work);
+#endif
 
-	/*  */
-	device_destroy(pIspClass, IspDevNo);
-	/*  */
-	class_destroy(pIspClass);
-	pIspClass = NULL;
-	/*  */
-	return 0;
+	if (pIspClass) {
+		device_destroy(pIspClass, IspDevNo);
+		class_destroy(pIspClass);
+		pIspClass = NULL;
+	}
+	/* unregister char driver. */
+	ISP_UnregCharDev();
+	if (isp_wake_lock)
+		wakeup_source_unregister(isp_wake_lock);
+	isp_wake_lock = NULL;
 }
 
 static signed int ISP_suspend(
@@ -9701,24 +9692,64 @@ static const struct file_operations fcameraio_proc_fops __maybe_unused = {
  *
  *****************************************************************************/
 
+/*
+ * X652 6.12: what ISP_Init() sets up, undone on failure and at exit (the
+ * MGK driver left the driver registered on an init failure and never
+ * removed /proc/isp_p2 or the mappings).
+ */
+static struct proc_dir_entry *x652_isp_p2_dir;
+
+static void x652_isp_unmap(void __iomem **base)
+{
+	if (*base)
+		iounmap(*base);
+	*base = NULL;
+}
+
+static void x652_isp_init_undo(void)
+{
+	proc_remove(x652_isp_p2_dir);
+	x652_isp_p2_dir = NULL;
+	x652_isp_unmap(&ISP_SENINF0_BASE);
+	x652_isp_unmap(&ISP_SENINF1_BASE);
+	x652_isp_unmap(&ISP_SENINF2_BASE);
+	x652_isp_unmap(&ISP_SENINF3_BASE);
+	x652_isp_unmap(&CLOCK_CELL_BASE);
+	x652_isp_unmap(&ISP_MMSYS_CONFIG_BASE);
+}
+
+static void x652_isp_free_bufs(void)
+{
+	int i, j;
+
+	for (j = 0; j < ISP_IRQ_TYPE_AMOUNT; j++) {
+		if (pTbl_RTBuf[j] != NULL) {
+			for (i = 0; i < Tbl_RTBuf_MMPSize[j] * PAGE_SIZE;
+			     i += PAGE_SIZE)
+				ClearPageReserved(virt_to_page(
+					(void *)(((unsigned long)pTbl_RTBuf[j]) + i)));
+			pTbl_RTBuf[j] = NULL;
+		}
+		kfree(pBuf_kmalloc[j]);
+		pBuf_kmalloc[j] = NULL;
+	}
+	kfree(pLog_kmalloc);
+	pLog_kmalloc = NULL;
+}
+
 static signed int __init ISP_Init(void)
 {
 	signed int Ret = 0, j;
 	void *tmp;
 	struct device_node *node = NULL;
 	struct proc_dir_entry *proc_entry __maybe_unused;
-	struct proc_dir_entry *isp_p2_dir;
 
 	int i;
 	/*  */
 	pr_info("- E.");
 	atomic_set(&G_u4DevNodeCt, 0);
 	/*  */
-	Ret = platform_driver_register(&IspDriver);
-	if ((Ret) < 0) {
-		LOG_INF("platform_driver_register fail");
-		return Ret;
-	}
+	/* X652: the platform driver is registered last (below) */
 	/*  */
 
 	/* Use of_find_compatible_node() sensor registers from device tree */
@@ -9731,7 +9762,7 @@ static signed int __init ISP_Init(void)
 
 		comp_str = kmalloc(64, GFP_KERNEL);
 		if (comp_str == NULL)
-			return -ENOMEM;
+			{ Ret = -ENOMEM; goto x652_fail; }
 
 		for (i = 0; i < ARRAY_SIZE(SMI_LARB_BASE); i++) {
 
@@ -9762,84 +9793,85 @@ static signed int __init ISP_Init(void)
 	node = of_find_compatible_node(NULL, NULL, "mediatek,seninf1");
 	if (!node) {
 		LOG_INF("find mediatek,seninf1 node failed!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	ISP_SENINF0_BASE = of_iomap(node, 0);
 	if (!ISP_SENINF0_BASE) {
 		LOG_INF("unable to map ISP_SENINF0_BASE registers!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	pr_info("ISP_SENINF0_BASE: %p\n", ISP_SENINF0_BASE);
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,seninf2");
 	if (!node) {
 		LOG_INF("find mediatek,seninf2 node failed!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	ISP_SENINF1_BASE = of_iomap(node, 0);
 	if (!ISP_SENINF1_BASE) {
 		LOG_INF("unable to map ISP_SENINF1_BASE registers!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	pr_info("ISP_SENINF1_BASE: %p\n", ISP_SENINF1_BASE);
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,seninf3");
 	if (!node) {
 		LOG_INF("find mediatek,seninf3 node failed!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	ISP_SENINF2_BASE = of_iomap(node, 0);
 	if (!ISP_SENINF2_BASE) {
 		LOG_INF("unable to map ISP_SENINF2_BASE registers!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	pr_info("ISP_SENINF2_BASE: %p\n", ISP_SENINF2_BASE);
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,seninf4");
 	if (!node) {
 		LOG_INF("find mediatek,seninf4 node failed!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	ISP_SENINF3_BASE = of_iomap(node, 0);
 	if (!ISP_SENINF3_BASE) {
 		LOG_INF("unable to map ISP_SENINF3_BASE registers!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	pr_info("ISP_SENINF3_BASE: %p\n", ISP_SENINF3_BASE);
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6765-apmixedsys");
 	if (!node) {
 		LOG_INF("find mediatek,mt6765-apmixedsys node failed!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	CLOCK_CELL_BASE = of_iomap(node, 0);
 	if (!CLOCK_CELL_BASE) {
 		LOG_INF("unable to map CLOCK_CELL_BASE registers!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	pr_info("CLOCK_CELL_BASE: %p\n", CLOCK_CELL_BASE);
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6765-mmsys");
 	if (!node) {
 		LOG_INF("find mmsys_config node failed!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	ISP_MMSYS_CONFIG_BASE = of_iomap(node, 0);
 	if (!ISP_MMSYS_CONFIG_BASE) {
 		LOG_INF("unable to map ISP_MMSYS_CONFIG_BASE registers!!!\n");
-		return -ENODEV;
+		{ Ret = -ENODEV; goto x652_fail; }
 	}
 	pr_info("ISP_MMSYS_CONFIG_BASE: %p\n", ISP_MMSYS_CONFIG_BASE);
 
-	isp_p2_dir = proc_mkdir("isp_p2", NULL);
-	if (!isp_p2_dir) {
+	/* X652: the MGK init returned 0 here and skipped the rest */
+	x652_isp_p2_dir = proc_mkdir("isp_p2", NULL);
+	if (!x652_isp_p2_dir) {
 		LOG_INF("fail to mkdir /proc/isp_p2\n");
-		return 0;
+	} else {
+		proc_entry = proc_create("isp_p2_dump", 0444, x652_isp_p2_dir,
+					&isp_p2_dump_proc_fops);
+		proc_entry = proc_create("isp_p2_kedump", 0444, x652_isp_p2_dir,
+					&isp_p2_ke_dump_proc_fops);
 	}
-	proc_entry = proc_create("isp_p2_dump", 0444, isp_p2_dir,
-				&isp_p2_dump_proc_fops);
-	proc_entry = proc_create("isp_p2_kedump", 0444, isp_p2_dir,
-				&isp_p2_ke_dump_proc_fops);
 	for (j = 0; j < ISP_IRQ_TYPE_AMOUNT; j++) {
 		switch (j) {
 		case ISP_IRQ_TYPE_INT_CAM_A_ST:
@@ -9860,17 +9892,22 @@ static signed int __init ISP_Init(void)
 					i + 2 * PAGE_SIZE, GFP_KERNEL);
 				if ((pBuf_kmalloc[j]) == NULL) {
 					LOG_INF("mem not enough\n");
-					return -ENOMEM;
+					{ Ret = -ENOMEM; goto x652_fail; }
 				}
 				memset(pBuf_kmalloc[j], 0x00, i);
-				Tbl_RTBuf_MMPSize[j] = i;
+				/*
+				 * X652: in pages, as the other branch and the
+				 * (Clear|Set)PageReserved loops count it (MGK
+				 * and 4.9 isp:11178 stored bytes here).
+				 */
+				Tbl_RTBuf_MMPSize[j] = i / PAGE_SIZE;
 			} else {
 				pBuf_kmalloc[j] = kmalloc(
 					(RT_BUF_TBL_NPAGES + 2) * PAGE_SIZE,
 					GFP_KERNEL);
 				if ((pBuf_kmalloc[j]) == NULL) {
 					LOG_INF("mem not enough\n");
-					return -ENOMEM;
+					{ Ret = -ENOMEM; goto x652_fail; }
 				}
 				memset(pBuf_kmalloc[j], 0x00,
 					(RT_BUF_TBL_NPAGES + 2)*PAGE_SIZE);
@@ -9906,7 +9943,7 @@ static signed int __init ISP_Init(void)
 	pLog_kmalloc = kmalloc(i, GFP_KERNEL);
 	if ((pLog_kmalloc) == NULL) {
 		LOG_INF("mem not enough\n");
-		return -ENOMEM;
+		{ Ret = -ENOMEM; goto x652_fail; }
 	}
 	memset(pLog_kmalloc, 0x00, i);
 	tmp = pLog_kmalloc;
@@ -9936,19 +9973,7 @@ static signed int __init ISP_Init(void)
 		}
 	}
 
-#ifndef EP_CODE_MARK_CMDQ
-	/* Register ISP callback */
-	pr_info("register isp callback for MDP");
-	cmdqCoreRegisterCB(mdp_get_group_isp(),
-			   ISP_MDPClockOnCallback,
-			   ISP_MDPDumpCallback,
-			   ISP_MDPResetCallback,
-			   ISP_MDPClockOffCallback);
-	/* Register GCE callback for dumping ISP register */
-	pr_info("register isp callback for GCE");
-	cmdqCoreRegisterDebugRegDumpCB(ISP_BeginGCECallback,
-				ISP_EndGCECallback);
-#endif
+	/* X652 6.12: cmdq/MDP not ported, its ISP callbacks are not registered */
 	/* m4u_enable_tf(M4U_PORT_CAM_IMGI, 0);*/
 
 #ifdef _MAGIC_NUM_ERR_HANDLING_
@@ -9962,14 +9987,20 @@ static signed int __init ISP_Init(void)
 	for (i = 0; i < ISP_DEV_NODE_NUM; i++)
 		SuspnedRecord[i] = 0;
 
-	for (j = ISP_IRQ_TYPE_INT_CAM_A_ST; j <= ISP_IRQ_TYPE_INT_CAM_B_ST; j++)
-		ISP4_SetPMQOS(E_BW_ADD, j, NULL);
+	/* X652 6.12: no mmqos bandwidth requests (cam_qos_4.c not ported) */
 
-	for (j = ISP_IRQ_TYPE_INT_CAMSV_0_ST;
-			j <= ISP_IRQ_TYPE_INT_CAMSV_5_ST; j++)
-		ISP4_SV_SetPMQOS(E_BW_ADD, j, NULL);
+	Ret = platform_driver_register(&IspDriver);
+	if ((Ret) < 0) {
+		LOG_INF("platform_driver_register fail");
+		goto x652_fail;
+	}
 
 	pr_info("- X. Ret: %d.", Ret);
+	return Ret;
+
+x652_fail:
+	x652_isp_free_bufs();
+	x652_isp_init_undo();
 	return Ret;
 }
 
@@ -9978,46 +10009,15 @@ static signed int __init ISP_Init(void)
  *****************************************************************************/
 static void __exit ISP_Exit(void)
 {
-	int i, j;
-
 	pr_info("- E.");
 	/*  */
 	platform_driver_unregister(&IspDriver);
 	/*  */
-#ifndef EP_CODE_MARK_CMDQ
-	/* Unregister ISP callback */
-	cmdqCoreRegisterCB(mdp_get_group_isp(),
-			   NULL,
-			   NULL,
-			   NULL,
-			   NULL);
-	/* Un-Register GCE callback */
-	pr_info("Un-register isp callback for GCE");
-	cmdqCoreRegisterDebugRegDumpCB(NULL, NULL);
-#endif
-
-	for (i = ISP_IRQ_TYPE_INT_CAMSV_0_ST;
-			i <= ISP_IRQ_TYPE_INT_CAMSV_5_ST; i++)
-		ISP4_SV_SetPMQOS(E_BW_REMOVE, i, NULL);
-
-	for (i = ISP_IRQ_TYPE_INT_CAM_A_ST; i <= ISP_IRQ_TYPE_INT_CAM_B_ST; i++)
-		ISP4_SetPMQOS(E_BW_REMOVE, i, NULL);
-
-	for (j = 0; j < ISP_IRQ_TYPE_AMOUNT; j++) {
-		if (pTbl_RTBuf[j] != NULL) {
-			/* unreserve the pages */
-			for (i = 0; i < Tbl_RTBuf_MMPSize[j] * PAGE_SIZE;
-			     i += PAGE_SIZE)
-				ClearPageReserved(virt_to_page(
-					(void *)(((unsigned long)pTbl_RTBuf[j]) + i)));
-
-			/* free the memory areas */
-			kfree(pBuf_kmalloc[j]);
-		}
-	}
-
-	/* free the memory areas */
-	kfree(pLog_kmalloc);
+	x652_isp_init_undo();
+	x652_isp_free_bufs();
+	kfree(isp_devs);
+	isp_devs = NULL;
+	nr_isp_devs = 0;
 
 	/*  */
 }
@@ -13708,7 +13708,7 @@ static void SMI_INFO_DUMP(enum ISP_IRQ_TYPE_ENUM irq_module)
 		if (g_ISPIntErr_SMI[irq_module] &
 			(DMA_ERR_ST | INT_ST_MASK_CAM_WARN | CQ_VS_ERR_ST | TG_ERR_ST)) {
 			pr_info("ERR:SMI_DUMP by module:%d\n", irq_module);
-			mtk_smi_dbg_hang_detect("camera_isp_cam");
+			/* X652: no mtk_smi_dbg_hang_detect() on 6.12 */
 			g_ISPIntErr_SMI[irq_module] = 0;
 		}
 		break;
@@ -13721,7 +13721,7 @@ static void SMI_INFO_DUMP(enum ISP_IRQ_TYPE_ENUM irq_module)
 		if (g_ISPIntErr_SMI[irq_module] &
 			(SV_IMGO_ERR | SV_IMGO_OVERRUN)) {
 			pr_info("ERR:SMI_DUMP by module:%d\n", irq_module);
-			mtk_smi_dbg_hang_detect("camera_isp_camsv");
+			/* X652: no mtk_smi_dbg_hang_detect() on 6.12 */
 
 			g_ISPIntErr_SMI[irq_module] = 0;
 		}
@@ -13798,6 +13798,6 @@ static void ISP_BH_Workqueue(struct work_struct *pWork)
  *****************************************************************************/
 late_initcall(ISP_Init);
 module_exit(ISP_Exit);
-MODULE_DESCRIPTION("Camera ISP driver");
+MODULE_DESCRIPTION("Camera ISP driver (X652: MGK isp_4 mt6765 on the 4.9 ABI)");
 MODULE_AUTHOR("ME8");
 MODULE_LICENSE("GPL");

@@ -118,3 +118,24 @@ define_mgk_ddk_ko(
         "-Wno-error",
     ],
 )
+
+# /dev/camera-isp: the MGK isp_4 mt6765 driver (camera_isp_4_c.c) with the 4.9 MT6765
+# ABI restored for the stock HAL (isp/x652_isp49.inc: TRANSFOR_CCU_REG, DFS/PM QoS
+# without mmdvfs, ION_* keep as dma-buf references, the 4.9 SET_PM_QOS_INFO size).
+# Powers ISP/CAM through runtime-PM links to the x652-smi larbs: load x652-smi first.
+define_mgk_ddk_ko(
+    name = "x652-isp",
+    srcs = [
+        "isp/camera_isp_4_c.c",
+    ],
+    hdrs = glob([
+        "isp/inc/*.h",
+        "isp/*.inc",
+    ]),
+    includes = [
+        "isp",
+    ],
+    copts = [
+        "-Wno-error",
+    ],
+)

@@ -594,6 +594,17 @@ struct ISP_PM_QOS_INFO_STRUCT {
 	struct ISP_BW      port_bw[_cam_max_]; /* For k510 */
 };
 
+/*
+ * X652: the 4.9 MT6765 layout (4.9 inc/camera_isp.h:595-599), which the
+ * stock 4.9 camera HAL passes. Its ioctl number differs from the MGK one
+ * by the size field only; the driver accepts both.
+ */
+struct ISP_PM_QOS_INFO_STRUCT_49 {
+	unsigned int       bw_value;
+	unsigned int       module;
+	unsigned int       fps;
+};
+
 /*******************************************************************************
  * pass1 real time buffer control use cq0c
  ******************************************************************************/
@@ -765,6 +776,9 @@ enum ISP_HALT_DMA_ENUM {
 	_IOWR(ISP_MAGIC, ISP_CMD_SET_PM_QOS, unsigned int)
 #define ISP_SET_PM_QOS_INFO         \
 	_IOWR(ISP_MAGIC, ISP_CMD_SET_PM_QOS_INFO, struct ISP_PM_QOS_INFO_STRUCT)
+#define ISP_SET_PM_QOS_INFO_49      \
+	_IOWR(ISP_MAGIC, ISP_CMD_SET_PM_QOS_INFO, \
+	      struct ISP_PM_QOS_INFO_STRUCT_49)
 #define ISP_REGISTER_IRQ_USER_KEY   \
 	_IOR(ISP_MAGIC, ISP_CMD_REGISTER_IRQ_USER_KEY,\
 					   struct ISP_REGISTER_USERKEY_STRUCT)
