@@ -69,7 +69,11 @@ define_mgk_ddk_ko(
         "$(location x652_config.h)",
         "-Wno-error",
     ],
-    ko_deps = ["//kernel_device_modules-6.12/drivers/clk/mediatek:clk-common"],
+    ko_deps = [
+        "//kernel_device_modules-6.12/drivers/clk/mediatek:clk-common",
+        # x652_mmdvfs_*: the camera clock steps (4.9 PM_QOS_CAM_FREQ)
+        "//kernel_device_modules-6.12/drivers/media/platform/x652:x652-smi",
+    ],
 )
 
 # /dev/CAM_CAL_DRV: 4.9 cam_cal (EEPROM reads for S5K3P9SX/S5KGD1, the GC5035 OTP words
@@ -120,8 +124,9 @@ define_mgk_ddk_ko(
 )
 
 # /dev/camera-isp: the MGK isp_4 mt6765 driver (camera_isp_4_c.c) with the 4.9 MT6765
-# ABI restored for the stock HAL (isp/x652_isp49.inc: TRANSFOR_CCU_REG, DFS/PM QoS
-# without mmdvfs, ION_* keep as dma-buf references, the 4.9 SET_PM_QOS_INFO size).
+# ABI restored for the stock HAL (isp/x652_isp49.inc: TRANSFOR_CCU_REG, DFS through the
+# x652-smi camera MMDVFS, PM QoS bandwidth without mmqos, ION_* keep as dma-buf references,
+# the 4.9 SET_PM_QOS_INFO size).
 # Powers ISP/CAM through runtime-PM links to the x652-smi larbs: load x652-smi first.
 define_mgk_ddk_ko(
     name = "x652-isp",
@@ -138,4 +143,5 @@ define_mgk_ddk_ko(
     copts = [
         "-Wno-error",
     ],
+    ko_deps = ["//kernel_device_modules-6.12/drivers/media/platform/x652:x652-smi"],
 )

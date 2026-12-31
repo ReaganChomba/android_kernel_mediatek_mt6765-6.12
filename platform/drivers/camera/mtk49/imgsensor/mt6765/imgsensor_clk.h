@@ -20,7 +20,7 @@
 #include <kd_imgsensor_define.h>
 #define IMGSENSOR_DFS_CTRL_ENABLE
 
-/* X652 6.12: no pm_qos PM_QOS_CAM_FREQ / mmdvfs_pmqos (see imgsensor_clk.c) */
+/* X652 6.12: PM_QOS_CAM_FREQ is the camera MMDVFS of x652-smi (see imgsensor_clk.c) */
 
 enum IMGSENSOR_CCF {
 	IMGSENSOR_CCF_MCLK_TG_MIN_NUM,

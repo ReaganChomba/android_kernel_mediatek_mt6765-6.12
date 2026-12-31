@@ -8136,6 +8136,15 @@ static signed int ISP_release(
 		IspInfo.UserCount, current->comm, current->pid, current->tgid,
 		pr_detect_count);
 
+	/*
+	 * X652 6.12: a HAL that died between ISP_DFS_CTRL on and off leaves no
+	 * camera clock request behind (4.9 kept it until the next DFS_CTRL off).
+	 */
+	if (x652_isp_camsys_qos) {
+		x652_isp_camsys_qos = 0;
+		x652_mmdvfs_cam_request(X652_MMDVFS_CAM_ISP, false);
+	}
+
 	/* Close VF when ISP_release.
 	 * reason of close vf is to make sure camera can serve regular after
 	 * previous abnormal exit
