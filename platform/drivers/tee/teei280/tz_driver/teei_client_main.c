@@ -253,7 +253,8 @@ struct init_cmdbuf_struct init_cmdbuf_entry;
 struct boot_switch_core_struct boot_switch_core_entry;
 
 DECLARE_COMPLETION(global_down_lock);
-DEFINE_KTHREAD_WORKER(ut_fastcall_worker);
+/* X652 6.12: DEFINE_KTHREAD_WORKER() is gone; initialised in teei_client_init() */
+struct kthread_worker ut_fastcall_worker;
 
 struct semaphore smc_lock;
 
@@ -644,13 +645,13 @@ int set_soter_version(void)
 	unsigned int versionlen = 0;
 	char *version = NULL;
 
-	memcpy(&versionlen, message_buff, sizeof(unsigned int));
+	memcpy(&versionlen, (void *)message_buff, sizeof(unsigned int));	/* X652 6.12: cast (int-conversion) */
 	if (versionlen > 0 && versionlen < 100) {
 		version = kmalloc(versionlen + 1, GFP_KERNEL);
 		if (version == NULL)
 			return -1;
 		memset(version, 0, versionlen + 1);
-		memcpy(version, message_buff + 4, versionlen);
+		memcpy(version, (void *)(message_buff + 4), versionlen);	/* X652 6.12: cast */
 	} else {
 		return -2;
 	}
@@ -2136,6 +2137,7 @@ int teei_client_init(void)
 	IMSG_DEBUG("begin to create sub_thread.\n");
 
 	/* create the switch thread */
+	kthread_init_worker(&ut_fastcall_worker);	/* X652 6.12, see above */
 	teei_switch_task = kthread_create(kthread_worker_fn,
 				&ut_fastcall_worker, "teei_switch_thread");
 
