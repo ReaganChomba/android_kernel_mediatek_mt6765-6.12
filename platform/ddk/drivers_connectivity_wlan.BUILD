@@ -185,11 +185,14 @@ define_mgk_ddk_ko(
         # UBSAN_BOUNDS (trap) any access past a 4.9-style trailing [0]/[1]
         # "variable part" member traps (phone run 3: brk #0x5512 in
         # nicCmdEventQueryNicCapabilityV2 on aucBuffer[0]). The [0] members
-        # are converted to [] (size-neutral, as in the MTK 6.12 gen4m); the
-        # ~87 trailing [1] members are still sized into wire structs via
-        # sizeof, so until each is audited, level 1 treats trailing [0]/[1]
-        # as flexible for this module only (later -fstrict-flex-arrays wins).
-        # All other array bounds checks stay on.
+        # are converted to [] (size-neutral, as in the MTK 6.12 gen4m). The
+        # 87 trailing [1] members are audited (PORTING.md "Trailing [1]
+        # audit"): 71 are [] with their sizeof users kept byte-identical by
+        # FLEX1_SIZEOF, 14 are real 1-byte reserved fields, and 2 stay [1]
+        # (PARAM_BSSID_EX.aucIEs, PARAM_NETWORK_ADDRESS.aucAddress: used as
+        # array elements) but are indexed past [0], so level 1 still treats
+        # trailing [0]/[1] as flexible for this module only (later
+        # -fstrict-flex-arrays wins). All other array bounds checks stay on.
         "-fstrict-flex-arrays=1",
         "-Wno-format",
         "-Wno-parentheses",

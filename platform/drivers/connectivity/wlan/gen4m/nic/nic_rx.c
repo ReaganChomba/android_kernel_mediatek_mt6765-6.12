@@ -197,7 +197,7 @@ static struct RX_EVENT_HANDLER arEventTable[] = {
 
 static const struct ACTION_FRAME_SIZE_MAP arActionFrameReservedLen[] = {
 	{(uint16_t)(CATEGORY_QOS_ACTION | ACTION_QOS_MAP_CONFIGURE << 8),
-	 sizeof(struct _ACTION_QOS_MAP_CONFIGURE_FRAME)},
+	 FLEX1_SIZEOF(struct _ACTION_QOS_MAP_CONFIGURE_FRAME, qosMapSet)},
 	{(uint16_t)(CATEGORY_PUBLIC_ACTION | ACTION_PUBLIC_20_40_COEXIST << 8),
 	 OFFSET_OF(struct ACTION_20_40_COEXIST_FRAME, rChnlReport)},
 	{(uint16_t)
@@ -213,15 +213,15 @@ static const struct ACTION_FRAME_SIZE_MAP arActionFrameReservedLen[] = {
 	 (CATEGORY_WNM_ACTION | ACTION_WNM_TIMING_MEASUREMENT_REQUEST << 8),
 	 sizeof(struct ACTION_WNM_TIMING_MEAS_REQ_FRAME)},
 	{(uint16_t)(CATEGORY_SPEC_MGT | ACTION_MEASUREMENT_REQ << 8),
-	 sizeof(struct ACTION_SM_REQ_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_SM_REQ_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_SPEC_MGT | ACTION_MEASUREMENT_REPORT << 8),
-	 sizeof(struct ACTION_SM_REQ_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_SM_REQ_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_SPEC_MGT | ACTION_TPC_REQ << 8),
-	 sizeof(struct ACTION_SM_REQ_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_SM_REQ_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_SPEC_MGT | ACTION_TPC_REPORT << 8),
-	 sizeof(struct ACTION_SM_REQ_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_SM_REQ_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_SPEC_MGT | ACTION_CHNL_SWITCH << 8),
-	 sizeof(struct ACTION_SM_REQ_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_SM_REQ_FRAME, aucInfoElem)},
 	{(uint16_t)
 	 (CATEGORY_VHT_ACTION | ACTION_OPERATING_MODE_NOTIFICATION << 8),
 	 sizeof(struct ACTION_OP_MODE_NOTIFICATION_FRAME)},
@@ -234,13 +234,13 @@ static const struct ACTION_FRAME_SIZE_MAP arActionFrameReservedLen[] = {
 	 sizeof(struct _ACTION_TWT_INFO_FRAME)},
 #endif
 	{(uint16_t)(CATEGORY_RM_ACTION | RM_ACTION_RM_REQUEST << 8),
-	 sizeof(struct ACTION_RM_REQ_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_RM_REQ_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_RM_ACTION | RM_ACTION_REIGHBOR_RESPONSE << 8),
-	 sizeof(struct ACTION_NEIGHBOR_REPORT_FRAME)},
+	 FLEX1_SIZEOF(struct ACTION_NEIGHBOR_REPORT_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_WME_MGT_NOTIFICATION | ACTION_ADDTS_RSP << 8),
-	 sizeof(struct WMM_ACTION_TSPEC_FRAME)},
+	 FLEX1_SIZEOF(struct WMM_ACTION_TSPEC_FRAME, aucInfoElem)},
 	{(uint16_t)(CATEGORY_WME_MGT_NOTIFICATION | ACTION_DELTS << 8),
-	 sizeof(struct WMM_ACTION_TSPEC_FRAME)},
+	 FLEX1_SIZEOF(struct WMM_ACTION_TSPEC_FRAME, aucInfoElem)},
 };
 
 /*******************************************************************************
@@ -4424,7 +4424,21 @@ uint8_t nicIsActionFrameValid(IN struct SW_RFB *prSwRfb)
 	uint16_t u2ActionIndex = 0, u2ExpectedLen = 0;
 	uint32_t u4Idx, u4Size;
 
-	if (prSwRfb->u2PacketLen < sizeof(struct WLAN_ACTION_FRAME) - 1)
+	/* trailing [1] -> []: minimum lengths stay the 4.9 sizeof values */
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct WLAN_ACTION_FRAME,
+				  ucActionDetails) != 27);
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct _ACTION_QOS_MAP_CONFIGURE_FRAME,
+				  qosMapSet) != 28);
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct ACTION_SM_REQ_FRAME,
+				  aucInfoElem) != 28);
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct ACTION_RM_REQ_FRAME,
+				  aucInfoElem) != 30);
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct ACTION_NEIGHBOR_REPORT_FRAME,
+				  aucInfoElem) != 28);
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct WMM_ACTION_TSPEC_FRAME,
+				  aucInfoElem) != 29);
+
+	if (prSwRfb->u2PacketLen < FLEX1_SIZEOF(struct WLAN_ACTION_FRAME, ucActionDetails) - 1)
 		return FALSE;
 	prActFrame = (struct WLAN_ACTION_FRAME *) prSwRfb->pvHeader;
 

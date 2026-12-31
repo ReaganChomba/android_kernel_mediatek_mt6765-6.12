@@ -1710,7 +1710,7 @@ int mtk_cfg80211_vendor_acs(struct wiphy *wiphy,
 		goto exit;
 	}
 
-	msg_size = sizeof(struct MSG_P2P_ACS_REQUEST) +
+	msg_size = FLEX1_SIZEOF(struct MSG_P2P_ACS_REQUEST, arChannelListInfo) +
 			(ch_list_count * sizeof(struct RF_CHANNEL_INFO));
 
 	prMsgAcsRequest = cnmMemAlloc(prGlueInfo->prAdapter,

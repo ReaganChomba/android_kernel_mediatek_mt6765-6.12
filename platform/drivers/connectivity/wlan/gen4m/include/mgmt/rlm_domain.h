@@ -731,7 +731,7 @@ struct TX_PWR_CTRL_ELEMENT {
 	uint8_t index; /* scenario index */
 	enum ENUM_TX_POWER_CTRL_TYPE eCtrlType;
 	uint8_t settingCount;
-	struct TX_PWR_CTRL_CHANNEL_SETTING rChlSettingList[1];
+	struct TX_PWR_CTRL_CHANNEL_SETTING rChlSettingList[];
 };
 
 struct PARAM_TX_PWR_CTRL_IOCTL {

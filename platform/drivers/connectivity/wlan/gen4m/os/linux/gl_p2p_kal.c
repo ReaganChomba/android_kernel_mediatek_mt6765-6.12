@@ -795,13 +795,13 @@ kalP2PInvitationIndication(IN struct GLUE_INFO *prGlueInfo,
 		prP2pConnReq = (struct MSG_P2P_CONNECTION_REQUEST *)
 			cnmMemAlloc(prGlueInfo->prAdapter,
 			    RAM_TYPE_MSG,
-			    sizeof(struct MSG_P2P_CONNECTION_REQUEST));
+			    FLEX1_SIZEOF(struct MSG_P2P_CONNECTION_REQUEST, aucIEBuf));
 
 		if (prP2pConnReq == NULL)
 			break;
 
 		kalMemZero(prP2pConnReq,
-			sizeof(struct MSG_P2P_CONNECTION_REQUEST));
+			FLEX1_SIZEOF(struct MSG_P2P_CONNECTION_REQUEST, aucIEBuf));
 
 		prP2pConnReq->rMsgHdr.eMsgId = MID_MNY_P2P_CONNECTION_REQ;
 

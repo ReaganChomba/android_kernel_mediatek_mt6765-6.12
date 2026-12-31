@@ -190,6 +190,15 @@ typedef void(*remove_card) (void);
 #define OFFSET_OF(_type, _field)         offsetof(_type, _field)
 #endif /* OFFSET_OF */
 
+/* sizeof(_type) as it was while its trailing flexible array _field was
+ * declared [1] (4.9 layout): offset of _field plus one element, rounded up
+ * to the alignment of _type. Used where a converted [1] -> [] struct is sized
+ * with sizeof, so frame, command and allocation lengths stay byte-identical.
+ */
+#define FLEX1_SIZEOF(_type, _field) \
+	((OFFSET_OF(_type, _field) + sizeof(((_type *)0)->_field[0]) + \
+	  __alignof__(_type) - 1) / __alignof__(_type) * __alignof__(_type))
+
 /* This macro returns the base address of an instance of a structure
  * given the type of the structure and the address of a field within the
  * containing structure.
