@@ -39,7 +39,8 @@
  * - No secure jobs (-EOPNOTSUPP, as 4.9), no WRITE_FD (-EINVAL, as 4.9: M4U off), no prefetch
  *   (only display thread 0 has prefetch_size in the stock DT).
  *
- * M4U: none. The larbs are in physical mode, so the buffer addresses the library writes into
+ * M4U: none. The larbs are in physical mode (x652_larb0_physical clears the MDP ports' MMU
+ * enable in larb0; x652-smi does larb2/larb3), so the buffer addresses the library writes into
  * MDP/DIP registers are physical; the library takes them from the ion MVA query of
  * ion-compat (contiguous buffers only).
  */
@@ -227,6 +228,7 @@ struct x652_mdp {
 	struct cmdqDTSDataStruct *dts;
 
 	void __iomem *mmsys, *rdma0, *rsz0, *rsz1, *wdma, *wrot0, *tdshp, *ccorr;
+	void __iomem *larb0;	/* SMI larb0 (gce node mediatek,larb), MDP port MMU bits */
 	struct clk *clk[CLK_NUM];
 	bool eng_on[CMDQ_MAX_ENGINE_COUNT];
 
@@ -865,6 +867,35 @@ static void x652_job_finish(struct x652_mdp *mdp, struct x652_thr *t, int status
 	complete_all(&job->done);
 }
 
+/*
+ * Physical mode for the MDP ports of larb0 (4.9 mt6765-larb-port.h: MDP_RDMA0 4, MDP_WDMA0 5,
+ * MDP_WROT0 6): clear F_SMI_MMU_EN, NON_SEC_CON bit 0, as 4.9 _m4u_config_port(virt = 0)
+ * (m4u/mt6765/m4u_hw.c:1082). LK clears it only for the display ports; larb2/larb3 came out
+ * of power-on with it set on every port (device run 2026-12-31 20:01). larb0 is in the DIS
+ * domain, which the display and x652-smi keep powered, with its SMI clocks on.
+ */
+#define X652_LARB_NON_SEC_CON(p)	(0x380 + ((p) << 2))
+
+static void x652_larb0_physical(struct x652_mdp *mdp)
+{
+	static const unsigned int ports[] = { 4, 5, 6 };
+	unsigned int i, set = 0;
+
+	if (!mdp->larb0)
+		return;
+	for (i = 0; i < ARRAY_SIZE(ports); i++) {
+		void __iomem *reg = mdp->larb0 + X652_LARB_NON_SEC_CON(ports[i]);
+		u32 v = readl(reg);
+
+		if (v & BIT(0)) {
+			writel(v & ~BIT(0), reg);
+			set |= BIT(ports[i]);
+		}
+	}
+	if (set)
+		dev_info(mdp->dev, "larb0: MMU bit was set on MDP ports %#x, cleared\n", set);
+}
+
 /* 4.9 mailbox cmdq_task_exec, empty thread branch. Caller holds mdp->lock. */
 static int x652_job_start(struct x652_mdp *mdp, struct x652_thr *t, struct x652_job *job)
 {
@@ -873,6 +904,7 @@ static int x652_job_start(struct x652_mdp *mdp, struct x652_thr *t, struct x652_
 	if (ret)
 		return ret;
 	x652_mdp_clock_on(mdp, job->engines);
+	x652_larb0_physical(mdp);
 	t->job = job;
 	atomic_set(&t->irq_flag, 0);
 	if (x652_thr_reset(mdp, t)) {
@@ -1493,7 +1525,7 @@ static void __iomem *x652_map_ref(struct x652_mdp *mdp, struct device_node *np,
 static void x652_put_resources(struct x652_mdp *mdp)
 {
 	void __iomem *maps[] = { mdp->mmsys, mdp->rdma0, mdp->rsz0, mdp->rsz1, mdp->wdma,
-				 mdp->wrot0, mdp->tdshp, mdp->ccorr };
+				 mdp->wrot0, mdp->tdshp, mdp->ccorr, mdp->larb0 };
 	int i;
 
 	for (i = 0; i < CLK_NUM; i++)
@@ -1519,6 +1551,7 @@ static int x652_init_mdp(struct x652_mdp *mdp, struct device_node *np)
 	mdp->wrot0 = x652_map_ref(mdp, np, "mdp_wrot0", NULL, CLK_WROT0);
 	mdp->tdshp = x652_map_ref(mdp, np, "mdp_tdshp0", NULL, CLK_TDSHP);
 	mdp->ccorr = x652_map_ref(mdp, np, "mdp_ccorr0", NULL, CLK_CCORR);
+	mdp->larb0 = x652_map_ref(mdp, np, "mediatek,larb", NULL, -1);	/* optional */
 	if (!mdp->mmsys || !mdp->rdma0 || !mdp->rsz0 || !mdp->rsz1 || !mdp->wdma ||
 	    !mdp->wrot0 || !mdp->tdshp || !mdp->ccorr)
 		return -ENODEV;

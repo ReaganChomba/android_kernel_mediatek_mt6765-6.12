@@ -29,9 +29,10 @@
  * no power domain). The common is therefore resumed at probe and kept active while this module
  * is loaded, so that this driver never lets genpd consider DIS idle.
  *
- * M4U: none. 4.9 sets NON_SEC_CON bit 0 (MMU enable) only from the M4U driver
- * (mtk-smi.c mtk_smi_larb_config_port, m4u/mt6765/m4u_hw.c); this driver never sets it, and
- * logs every port's bit 0 after power-on so a test can show the larbs are in physical mode.
+ * M4U: none. NON_SEC_CON bit 0 is the per-port MMU enable (4.9 m4u/mt6765/m4u_reg.h
+ * F_SMI_MMU_EN), written only by the M4U driver (_m4u_config_port, m4u_hw.c:1082). The
+ * hardware comes out of power-on with it set on every port, so after each power-on this
+ * driver clears it, as 4.9 _m4u_config_port(virt = 0) would, and logs the result.
  * Larb registers are read only inside runtime resume or with the larb held active.
  *
  * MMDVFS: 4.9 notifies mmdvfs on each scenario and serves MTK_IOC_MMDVFS_CMD through the
@@ -243,11 +244,27 @@ static void x652_larb_golden(struct x652_larb *l)
 	x652_larb_scen(l, smi_scen_map[smi.scen]);
 	for (p = d->bw_thrt[0]; p < d->bw_thrt[1]; p++)
 		writel(readl(l->base + SMI_LARB_NON_SEC_CON(p)) | 0x8, l->base + SMI_LARB_NON_SEC_CON(p));
-	for (p = 0; p < d->ports; p++)
+	/*
+	 * Physical mode: 4.9 _m4u_config_port(virt = 0) clears F_SMI_MMU_EN (NON_SEC_CON bit 0,
+	 * m4u/mt6765/m4u_reg.h) per port. The larbs come out of power-on with it set (device
+	 * run 2026-12-31 20:01: larb2 0xfff, larb3 0x1fffff), and with no M4U every camera DMA
+	 * then fails (CQ_CODE/CQ_APB/DMA_ERR, LSCI DMA error, no P1 done, seninf overrun).
+	 */
+	for (p = 0; p < d->ports; p++) {
+		u32 v = readl(l->base + SMI_LARB_NON_SEC_CON(p));
+
+		if (v & BIT(0)) {
+			mmu |= BIT(p);
+			writel(v & ~BIT(0), l->base + SMI_LARB_NON_SEC_CON(p));
+		}
+	}
+	if (mmu)
+		dev_info(l->dev, "larb%u on: MMU bit was set on ports %#x, cleared\n", d->id, mmu);
+	for (p = 0, mmu = 0; p < d->ports; p++)
 		if (readl(l->base + SMI_LARB_NON_SEC_CON(p)) & BIT(0))
 			mmu |= BIT(p);
 	if (mmu)
-		dev_warn(l->dev, "larb%u on: MMU bit set on ports %#x\n", d->id, mmu);
+		dev_warn(l->dev, "larb%u on: MMU bit still set on ports %#x\n", d->id, mmu);
 	else
 		dev_info(l->dev, "larb%u on: all %u ports physical (NON_SEC_CON bit0 = 0), stat %#x\n",
 			 d->id, d->ports, readl(l->base + SMI_LARB_STAT));
