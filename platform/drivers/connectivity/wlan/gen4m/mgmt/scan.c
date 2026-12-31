@@ -2190,7 +2190,7 @@ struct BSS_DESC *scanAddToBssDesc(IN struct ADAPTER *prAdapter,
 	}
 #if CFG_SUPPORT_802_11K
 	if (prCountryIE && prCountryIE->ucLength ==
-			(sizeof(struct IE_COUNTRY) - 2)) {
+			(FLEX1_SIZEOF(struct IE_COUNTRY, arCountryStr) - 2)) {
 		uint8_t ucRemainLen = prCountryIE->ucLength - 3;
 		struct COUNTRY_INFO_SUBBAND_TRIPLET *prSubBand =
 			&prCountryIE->arCountryStr[0];

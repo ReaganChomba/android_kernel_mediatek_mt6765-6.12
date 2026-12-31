@@ -414,7 +414,7 @@ enum ENUM_PARAM_NETWORK_TYPE {
 
 struct PARAM_NETWORK_TYPE_LIST {
 	uint32_t NumberOfItems;	/*!< At least 1 */
-	enum ENUM_PARAM_NETWORK_TYPE eNetworkType[1];
+	enum ENUM_PARAM_NETWORK_TYPE eNetworkType[];
 };
 
 enum ENUM_PARAM_PRIVACY_FILTER {
@@ -524,7 +524,7 @@ struct PARAM_BSSID_EX {
 
 struct PARAM_BSSID_LIST_EX {
 	uint32_t u4NumberOfItems;	/*!< at least 1 */
-	struct PARAM_BSSID_EX arBssid[1];
+	struct PARAM_BSSID_EX arBssid[];
 };
 
 struct PARAM_WEP {
@@ -672,7 +672,7 @@ struct PARAM_CAPABILITY {
 	uint32_t u4Version;
 	uint32_t u4NoOfAuthEncryptPairsSupported;
 	struct PARAM_AUTH_ENCRYPTION
-		arAuthenticationEncryptionSupported[1];
+		arAuthenticationEncryptionSupported[];
 };
 
 #define NL80211_KCK_LEN                 16

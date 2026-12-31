@@ -84,7 +84,7 @@
 /*For GTK Frame Filter*/
 struct IPV4_NETWORK_ADDRESS_LIST {
 	uint8_t ucAddrCount;
-	struct CMD_IPV4_NETWORK_ADDRESS arNetAddr[1];
+	struct CMD_IPV4_NETWORK_ADDRESS arNetAddr[];
 };
 #endif
 

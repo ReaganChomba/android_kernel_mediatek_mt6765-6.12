@@ -726,7 +726,7 @@ struct _IE_SR_PARAM_T {
 	u_int8_t  ucLength;
 	u_int8_t  ucExtId;
 	u_int8_t  ucSRControl;
-	u_int8_t  aucVarInfo[1];
+	u_int8_t  aucVarInfo[];
 } __KAL_ATTRIB_PACKED__;
 
 #endif /* CFG_SUPPORT_802_11AX == 1 */

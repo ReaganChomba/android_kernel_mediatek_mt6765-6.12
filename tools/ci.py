@@ -574,6 +574,11 @@ def x652_package():
     package_x652.ci_validate(sys.modules[__name__])
 
 
+def vendor_modules():
+    import vendor_modules
+    vendor_modules.ci_validate(sys.modules[__name__])
+
+
 def platform_acceptance():
     checks = {}
     for stage in ["stock_dt_preservation", "x652_board_dt", "compile_kernel", "x652_module_closure", "x652_package"]:
@@ -629,7 +634,7 @@ def main():
     parser.add_argument("stage", choices=["provision", "source_patch", "preflight", "stock_dt_preservation",
                                          "x652_board_dt", "analyze",
                                          "configuration", "compile_kernel", "x652_module_closure", "x652_package",
-                                         "platform_acceptance", "collect"])
+                                         "platform_acceptance", "collect", "vendor_modules"])
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Build/provisioning stages run only on GitHub Actions")

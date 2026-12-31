@@ -160,6 +160,10 @@ jobs:
     - name: Collect available products and diagnostics
       run: python3 "$INTEGRATION/tools/ci.py" collect
       if: always()
+    - name: Package the vendor-loaded modules (Wi-Fi, BT, camera, GPU, modem; stripped, with manifest)
+      if: always() && inputs.build_mode == 'platform'
+      continue-on-error: true
+      run: python3 "$INTEGRATION/tools/ci.py" vendor_modules
     - name: Upload stage metadata separately (small, readable without the products)
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -170,6 +174,14 @@ jobs:
           ci/logs/
           ci/board-x652/x652-board-dt.json
         include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Upload the vendor-loaded modules alone (small; fetch this instead of the products)
+      if: always() && inputs.build_mode == 'platform'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x652-6.12-vendor-modules-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ci/vendor-modules/
         if-no-files-found: warn
         retention-days: 14
     - name: Upload stage evidence and available build products

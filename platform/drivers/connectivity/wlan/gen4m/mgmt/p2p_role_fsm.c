@@ -4101,7 +4101,7 @@ void p2pRoleFsmRunEventAcs(IN struct ADAPTER *prAdapter,
 
 	initAcsChnlMask(prAdapter, prMsgAcsRequest, prAcsReqInfo);
 
-	u4MsgSize = sizeof(struct MSG_P2P_SCAN_REQUEST) + (
+	u4MsgSize = FLEX1_SIZEOF(struct MSG_P2P_SCAN_REQUEST, arChannelListInfo) + (
 			prMsgAcsRequest->u4NumChannel *
 				sizeof(struct RF_CHANNEL_INFO));
 

@@ -3898,7 +3898,7 @@ struct TX_PWR_CTRL_ELEMENT *txPwrCtrlStringToStruct(char *pcContent,
 	char acTmpName[MAX_TX_PWR_CTRL_ELEMENT_NAME_SIZE];
 	char *pcContCur = NULL, *pcContCur2 = NULL, *pcContEnd = NULL;
 	char *pcContTmp = NULL, *pcContNext = NULL, *pcContOld = NULL;
-	uint32_t u4MemSize = sizeof(struct TX_PWR_CTRL_ELEMENT);
+	uint32_t u4MemSize = FLEX1_SIZEOF(struct TX_PWR_CTRL_ELEMENT, rChlSettingList);
 	uint32_t copySize = 0;
 	uint8_t i, j, op, ucSettingCount = 0;
 	uint8_t value, value2, count = 0;
@@ -4455,7 +4455,7 @@ void _txPwrCtrlDeleteElement(struct ADAPTER *prAdapter,
 {
 	struct LINK_ENTRY *prCur, *prNext;
 	struct TX_PWR_CTRL_ELEMENT *prCurElement = NULL;
-	uint32_t u4MemSize = sizeof(struct TX_PWR_CTRL_ELEMENT);
+	uint32_t u4MemSize = FLEX1_SIZEOF(struct TX_PWR_CTRL_ELEMENT, rChlSettingList);
 	uint32_t u4MemSize2;
 	uint32_t u4SettingSize = sizeof(struct TX_PWR_CTRL_CHANNEL_SETTING);
 	uint8_t ucSettingCount;
@@ -4704,7 +4704,7 @@ void txPwrCtrlUninit(struct ADAPTER *prAdapter)
 		&prAdapter->rTxPwr_DefaultList,
 		&prAdapter->rTxPwr_DynamicList
 	};
-	uint32_t u4MemSize = sizeof(struct TX_PWR_CTRL_ELEMENT);
+	uint32_t u4MemSize = FLEX1_SIZEOF(struct TX_PWR_CTRL_ELEMENT, rChlSettingList);
 	uint32_t u4MemSize2;
 	uint32_t u4SettingSize = sizeof(struct TX_PWR_CTRL_CHANNEL_SETTING);
 	uint8_t ucSettingCount;

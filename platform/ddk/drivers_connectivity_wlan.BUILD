@@ -51,9 +51,10 @@ define_mgk_ddk_ko(
 # MTK_ANDROID_EMI=y (evaluated with GNU make), plus
 # os/linux/plat/mt6765/plat_priv.c (the 4.9 platform Kbuild object), except:
 #  - CFG_BUILT_IN_DRIVER=0: loadable module, as the X652 4.9 module build.
-#  - CONFIG_MTK_EMI is not defined: no mt_emi_api on 6.12; the Wi-Fi EMI MPU
-#    region is not reprogrammed by the driver (weak kalSetEmiMpuProtection /
-#    kalSetDrvEmiMpuProtection in gl_kal.c), the same as wmt_drv.
+#  - CONFIG_MTK_EMI is not defined: no mt_emi_api on 6.12. plat_priv.c's
+#    !CONFIG_MTK_EMI branch locks Wi-Fi EMI MPU region 29 itself with the 4.9
+#    ATF SMCs and the stock permissions (x652_emi_mpu=0 skips it); wmt_drv
+#    still does not program CONNSYS region 25.
 #  - X652_NO_FB_NOTIFY: no fbdev blank notifier on 6.12 (DRM display); the
 #    PM notifier is kept.
 #  - WMT_IDC_SUPPORT=0 as wmt_drv.
@@ -185,11 +186,14 @@ define_mgk_ddk_ko(
         # UBSAN_BOUNDS (trap) any access past a 4.9-style trailing [0]/[1]
         # "variable part" member traps (phone run 3: brk #0x5512 in
         # nicCmdEventQueryNicCapabilityV2 on aucBuffer[0]). The [0] members
-        # are converted to [] (size-neutral, as in the MTK 6.12 gen4m); the
-        # ~87 trailing [1] members are still sized into wire structs via
-        # sizeof, so until each is audited, level 1 treats trailing [0]/[1]
-        # as flexible for this module only (later -fstrict-flex-arrays wins).
-        # All other array bounds checks stay on.
+        # are converted to [] (size-neutral, as in the MTK 6.12 gen4m). The
+        # 87 trailing [1] members are audited (PORTING.md "Trailing [1]
+        # audit"): 71 are [] with their sizeof users kept byte-identical by
+        # FLEX1_SIZEOF, 14 are real 1-byte reserved fields, and 2 stay [1]
+        # (PARAM_BSSID_EX.aucIEs, PARAM_NETWORK_ADDRESS.aucAddress: used as
+        # array elements) but are indexed past [0], so level 1 still treats
+        # trailing [0]/[1] as flexible for this module only (later
+        # -fstrict-flex-arrays wins). All other array bounds checks stay on.
         "-fstrict-flex-arrays=1",
         "-Wno-format",
         "-Wno-parentheses",
