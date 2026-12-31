@@ -51,9 +51,10 @@ define_mgk_ddk_ko(
 # MTK_ANDROID_EMI=y (evaluated with GNU make), plus
 # os/linux/plat/mt6765/plat_priv.c (the 4.9 platform Kbuild object), except:
 #  - CFG_BUILT_IN_DRIVER=0: loadable module, as the X652 4.9 module build.
-#  - CONFIG_MTK_EMI is not defined: no mt_emi_api on 6.12; the Wi-Fi EMI MPU
-#    region is not reprogrammed by the driver (weak kalSetEmiMpuProtection /
-#    kalSetDrvEmiMpuProtection in gl_kal.c), the same as wmt_drv.
+#  - CONFIG_MTK_EMI is not defined: no mt_emi_api on 6.12. plat_priv.c's
+#    !CONFIG_MTK_EMI branch locks Wi-Fi EMI MPU region 29 itself with the 4.9
+#    ATF SMCs and the stock permissions (x652_emi_mpu=0 skips it); wmt_drv
+#    still does not program CONNSYS region 25.
 #  - X652_NO_FB_NOTIFY: no fbdev blank notifier on 6.12 (DRM display); the
 #    PM notifier is kept.
 #  - WMT_IDC_SUPPORT=0 as wmt_drv.

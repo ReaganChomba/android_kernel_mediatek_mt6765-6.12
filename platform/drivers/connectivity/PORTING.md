@@ -337,10 +337,18 @@ item 3 (providers, dropping `x652-consys-probe`) waits for the device gates.
 1. Run 22 read HIF_ON 0x18007000 = 0 after CONN MTCMOS on (CPU reset asserted).
    Is that normal before the CPU runs, or is a clock missing? 4.9 never reads
    it there; stage 1c answers it.
-2. EMI MPU: does the X652 ATF implement `MTK_SIP_EMIMPU_CONTROL` as 6.12 MGK
-   `emimpu.c` calls it, and what does 4.9 `emi_mpu_set_protection()` call on
-   MT6765? Until known, WMT does not program region 25 (and WLAN region 29);
-   whether CONNSYS can reach its EMI without it is untested.
+2. EMI MPU: 4.9 `emi_mpu_set_protection()` on MT6765 (emi/submodule/mpu_v1.c:213)
+   is not `MTK_SIP_EMIMPU_CONTROL` but the older `MTK_SIP_KERNEL_EMIMPU_SET`
+   SMC 0xC2000262 (mt-plat/mtk_secure_api.h:121,199), one call per domain
+   group (group 1 first): start = addr>>16 | region<<24, end = end>>16 |
+   group<<24, apc word. CONNSYS reached its EMI on 6.12 without any MPU
+   programming (Wi-Fi/BT work). x652/agent-harden: gen4m plat_priv.c now locks
+   WLAN region 29 with exactly the stock request (stock wlan_drv_gen4m.ko
+   kalSetDrvEmiMpuProtection: region 29, apc 0x80b6da28/0x00b6db6d = LOCK,
+   d0 AP + d2 CONNSYS no protection, rest forbidden), after reading the region
+   back (SMC 0xC2000261) and only if it is unused; `x652_emi_mpu=0` skips it.
+   WMT region 25 (stock words identical, wmt_power_reset_emi_report.md) is
+   still not programmed: same mechanism, separate change.
 3. 344-byte stock ops vs 512-byte reference ops: callbacks the reference has
    and stock lacks beyond the three already removed (not enumerated yet; the
    stock table is in `recovered_connectivity/binary_evidence/wmt_platform.json`).
