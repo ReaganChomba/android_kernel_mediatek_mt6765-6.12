@@ -64,6 +64,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # X652 6.12 diagnostic build: clang reports these as errors by default;
+        # demoted so one CI run lists every site (modpost still fails on any
+        # undefined symbol). To be removed once the sites are fixed.
+        "-Wno-error=implicit-function-declaration",
+        "-Wno-error=int-conversion",
+        "-Wno-error=incompatible-pointer-types",
+        "-Wno-error=incompatible-function-pointer-types",
     ],
     local_defines = [
         "UT_DMA_ZONE",

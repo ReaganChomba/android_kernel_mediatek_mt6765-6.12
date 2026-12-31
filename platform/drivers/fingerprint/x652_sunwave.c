@@ -28,6 +28,7 @@
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/of_platform.h>
+#include <linux/platform_device.h>	/* X652 6.12: 4.9 got it via of_platform.h */
 #include <linux/pinctrl/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/pm_wakeup.h>

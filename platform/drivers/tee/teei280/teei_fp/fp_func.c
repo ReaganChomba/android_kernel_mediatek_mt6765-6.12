@@ -25,7 +25,7 @@
 #include <linux/io.h>
 #include <linux/uaccess.h>
 #include <asm/cacheflush.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>	/* X652 6.12: 4.9 <asm/unaligned.h> moved */
 #include <linux/semaphore.h>
 #include <linux/slab.h>
 #include "fp_func.h"

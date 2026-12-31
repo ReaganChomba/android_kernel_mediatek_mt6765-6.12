@@ -201,7 +201,7 @@ int __reetime_handle(struct service_handler *handler)
 	int time_type = 0;
 
 	ptr = handler->param_buf;
-	Invalidate_Dcache_By_Area((unsigned long)ptr, ptr + 4);
+	Invalidate_Dcache_By_Area((unsigned long)ptr, (unsigned long)ptr + 4);	/* X652 6.12: 4.9 passed void * (int-conversion is an error in clang) */
 	time_type = *((int *)ptr);
 	if (time_type == GET_UPTIME) {
 		ktime_get_boottime_ts64(&tp);	/* 4.9: get_monotonic_boottime() */
