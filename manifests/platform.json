@@ -138,6 +138,29 @@
       "reason": "Own package below the donor connectivity directory. Stage-4 Bluetooth module (bt_drv.ko, /dev/stpbt) for manual or vendor-script loading only: listed under test_modules, not providers."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_gps/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_connectivity_gps.BUILD",
+      "copy_port_tree": [
+        {
+          "source": "platform/drivers/connectivity/gps",
+          "exclude": [
+            "Makefile.4.9-reference",
+            "README.md"
+          ],
+          "upstream": [
+            {
+              "repo": "danya2271/kuroneko_r_mt6765",
+              "commit": "9c94c431cb4bc0b184ab525bc1619c4b35b9782e",
+              "path": "drivers/misc/mediatek/connectivity/gps",
+              "use": "verbatim import (gps/README.md), then the 6.12 API port and the stock X652 gps_drv.ko feature set"
+            }
+          ]
+        }
+      ],
+      "reason": "Own package below the donor connectivity directory. Stage-5 GNSS module (gps_drv.ko, /dev/stpgps, /dev/gps_emi, /dev/fw_log_gps) for manual or vendor-script loading only: listed under test_modules, not providers."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/media/platform/x652/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_camera.BUILD",
@@ -1294,6 +1317,16 @@
       ],
       "load": "manual",
       "note": "/dev/stpbt (H4 over STP/BTIF); needs wmt_drv (and wmt_loader/wmt_launcher run, as for Wi-Fi)."
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652_gps:gps_drv.mgk_64_k612.6.12.user",
+      "out": "gps_drv.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/connectivity/gps"
+      ],
+      "load": "manual",
+      "note": "/dev/stpgps (GNSS over STP/BTIF), /dev/gps_emi, /dev/fw_log_gps; needs wmt_drv (and wmt_loader/wmt_launcher run, as for Wi-Fi)."
     }
   ],
   "required_config": {
