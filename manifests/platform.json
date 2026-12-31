@@ -457,6 +457,24 @@
       "reason": "Own package below the donor heaps directory; no donor BUILD or Kconfig changes. The GKI base has CONFIG_DMABUF_HEAPS=y without CONFIG_DMABUF_HEAPS_SYSTEM, so Android has no /dev/dma_heap/system and codec2 falls back to ION (absent on 6.12). The pinned ACK system heap is built unchanged as x652-system-heap.ko (heaps \"system\" and \"system-uncached\"). The donor mtk_system_heap.c is not used: its system_heap.ko needs the Oplus boost-pool, osvelte and aizerofs modules and the SMMU-v3 headers."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/power/x652/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_power_x652.BUILD",
+      "copy_port": [
+        "platform/drivers/power/x652-sleep.c"
+      ],
+      "copy_ack": [
+        {
+          "path": "drivers/rtc/rtc-mt6397.c",
+          "as": "x652-rtc-mt6397.c",
+          "sha256": "9ab77eeb176d87ed7eb7a456e2f350f8f73000d9ef706e951a582c49c0f601f4",
+          "git_blob": "1617063669cc58a4314957a98a9832856229cadc"
+        }
+      ],
+      "ack_commit": "f9211ef4472fbebd7b5676947356400b4bc39f0c",
+      "reason": "Own package (the donor drivers/power has no BUILD file). x652-sleep: suspend_ops after the 4.9 MT6765 SPM suspend path; mode 0 by default (every suspend refused, load-time checks read only). x652-rtc-mt6397: the pinned ACK MT6397/MT6358 RTC driver unchanged (no RTC driver in the closure, so no alarm wake-up); the GKI base has no RTC_DRV_MT6397. The donor rtc-mt6397.c is not used: it adds power-off alarm, KPOC reboot and EOSC calibration writes."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/misc/x652/ccci/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_modem_ccci.BUILD",
@@ -1188,6 +1206,22 @@
       "registration": "new_native_ddk",
       "source_files": [
         "ack:drivers/dma-buf/heaps/system_heap.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/power/x652:x652-sleep.mgk_64_k612.6.12.user",
+      "out": "x652-sleep.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/power/x652-sleep.c"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/power/x652:x652-rtc-mt6397.mgk_64_k612.6.12.user",
+      "out": "x652-rtc-mt6397.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "ack:drivers/rtc/rtc-mt6397.c"
       ]
     },
     {
