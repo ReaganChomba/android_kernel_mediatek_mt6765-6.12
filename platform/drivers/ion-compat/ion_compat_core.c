@@ -448,9 +448,15 @@ err_pages:
 	return ret;
 }
 
-/* X652: multimedia buffers this large (full-screen layers) are tried in CMA first */
-#define ION_MM_CMA_MIN	SZ_1M
-
+/*
+ * X652: every multimedia buffer (heap 10 mm, heap 12 mm_for_camera) is tried in CMA first.
+ * The M4U is off, so an engine can only use a buffer with one physical range, and the MVA
+ * query answers only for those. The stock camera stack allocates many small mm buffers that
+ * engines read or write: libdpframework/libmtkcam_imem/libcam.ccudrv use ion_alloc_mm (heap
+ * mask 0x400), libmtkcam_imgbuf ion_alloc_camera (0x1000), e.g. 3A statistics, tuning and CQ
+ * buffers and small preview frames (640x480 NV21 is 460 KiB). The earlier 1 MiB limit sent
+ * those to the scattered system heap. The system heap stays the fallback.
+ */
 static struct ion_buffer *ion_buffer_create(struct ion_device *dev,
 					    struct ion_heap *heap,
 					    size_t len, unsigned int flags)
@@ -501,8 +507,7 @@ static struct ion_buffer *ion_buffer_create(struct ion_device *dev,
 	} else if ((unsigned int)heap->type == ION_HEAP_TYPE_MULTIMEDIA_SEC) {
 		ret = -EOPNOTSUPP;
 		goto err_free;
-	} else if (ion_is_mm_heap(heap->type) && len >= ION_MM_CMA_MIN &&
-		   !ion_cma_alloc(buf, len)) {
+	} else if (ion_is_mm_heap(heap->type) && !ion_cma_alloc(buf, len)) {
 		/* contiguous; otherwise the system heap below, as before */
 	} else {
 		buf->backing_dmabuf = ion_alloc_from_dma_heap(len, flags);

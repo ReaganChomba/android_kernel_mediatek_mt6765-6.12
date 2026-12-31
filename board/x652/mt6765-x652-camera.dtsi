@@ -23,3 +23,101 @@
 &{/ccu@1a0b1000} {
 	/delete-property/ iommus;
 };
+
+/*
+ * GCE/MDP for x652-mdp.ko (/dev/mtk_cmdq, platform/drivers/camera/mdp). The driver reads the
+ * GCE event IDs by the 4.9 property names (cmdq_event_common.c DECLAR_EVENT table, parsed as
+ * 4.9 cmdq_device.c cmdq_dev_init_event_table does). The pinned 6.12 node names its events
+ * with dashes and 6.12 constants; the values below are the stock 4.9 DT gce@10238000 values
+ * (running-stock.dtb), every stock event property that the 4.9 table names. The subsys
+ * properties (*_base) are already identical in the 6.12 node. mboxes is dropped: no driver
+ * binds gce_mbox/gce_mbox_sec on the X652, so fw_devlink would hold the node back
+ * (as the iommus above); x652-mdp drives the GCE threads itself.
+ */
+&{/gce@10238000} {
+	/delete-property/ mboxes;
+	mdp_rdma0_sof = <0x0>;
+	mdp_rsz0_sof = <0x2>;
+	mdp_rsz1_sof = <0x3>;
+	mdp_tdshp0_sof = <0x6>;
+	mdp_wdma_sof = <0x4>;
+	mdp_wrot0_sof = <0x5>;
+	disp_ovl0_sof = <0x7>;
+	disp_2l_ovl0_sof = <0x8>;
+	disp_rdma0_sof = <0x9>;
+	disp_wdma0_sof = <0xa>;
+	disp_color0_sof = <0xb>;
+	disp_ccorr0_sof = <0xc>;
+	disp_aal0_sof = <0xd>;
+	disp_gamma0_sof = <0xe>;
+	disp_dither0_sof = <0xf>;
+	disp_pwm0_sof = <0x13>;
+	mdp_rdma0_frame_done = <0x14>;
+	mdp_rsz0_frame_done = <0x16>;
+	mdp_rsz1_frame_done = <0x17>;
+	mdp_tdshp0_frame_done = <0x1a>;
+	mdp_wdma_frame_done = <0x19>;
+	mdp_wrot0_write_frame_done = <0x18>;
+	disp_ovl0_frame_done = <0x1b>;
+	disp_2l_ovl0_frame_done = <0x1c>;
+	disp_rdma0_frame_done = <0x1e>;
+	disp_wdma0_frame_done = <0x1f>;
+	disp_color0_frame_done = <0x20>;
+	disp_ccorr0_frame_done = <0x21>;
+	disp_aal0_frame_done = <0x22>;
+	disp_gamma0_frame_done = <0x23>;
+	disp_dither0_frame_done = <0x24>;
+	disp_dsi0_frame_done = <0x25>;
+	stream_done_0 = <0x82>;
+	stream_done_1 = <0x83>;
+	stream_done_2 = <0x84>;
+	stream_done_3 = <0x85>;
+	stream_done_4 = <0x86>;
+	stream_done_5 = <0x87>;
+	stream_done_6 = <0x88>;
+	stream_done_7 = <0x89>;
+	stream_done_8 = <0x8a>;
+	stream_done_9 = <0x8b>;
+	buf_underrun_event_0 = <0x8c>;
+	dsi0_te_event = <0x8d>;
+	disp_dsi0_sof = <0x10>;
+	dsi0_irq_event = <0x8e>;
+	dsi0_done_event = <0x8f>;
+	disp_wdma0_rst_done = <0x93>;
+	mdp_wrot0_rst_done = <0x95>;
+	mdp_wdma_rst_done = <0x94>;
+	mdp_rdma0_rst_done = <0x97>;
+	dip_cq_thread0_frame_done = <0x101>;
+	dip_cq_thread1_frame_done = <0x102>;
+	dip_cq_thread2_frame_done = <0x103>;
+	dip_cq_thread3_frame_done = <0x104>;
+	dip_cq_thread4_frame_done = <0x105>;
+	dip_cq_thread5_frame_done = <0x106>;
+	dip_cq_thread6_frame_done = <0x107>;
+	dip_cq_thread7_frame_done = <0x108>;
+	dip_cq_thread8_frame_done = <0x109>;
+	dip_cq_thread9_frame_done = <0x10a>;
+	dip_cq_thread10_frame_done = <0x10b>;
+	dip_cq_thread11_frame_done = <0x10c>;
+	dip_cq_thread12_frame_done = <0x10d>;
+	dip_cq_thread13_frame_done = <0x10e>;
+	dip_cq_thread14_frame_done = <0x10f>;
+	dip_cq_thread15_frame_done = <0x110>;
+	dip_cq_thread16_frame_done = <0x111>;
+	dip_cq_thread17_frame_done = <0x112>;
+	dip_cq_thread18_frame_done = <0x113>;
+	dve_frame_done = <0x114>;
+	wmf_frame_done = <0x115>;
+	rsc_frame_done = <0x116>;
+	venc_done = <0x121>;
+	jpgenc_done = <0x122>;
+	jpgdec_done = <0x123>;
+	venc_mb_done = <0x124>;
+	venc_128byte_cnt_done = <0x125>;
+	disp_rsz0_sof = <0x11>;
+	disp_rsz0_frame_done = <0x1d>;
+	disp_ovl0_frame_rst_done_pusle = <0x98>;
+	mdp_ccorr0_sof = <0x1>;
+	mdp_ccorr0_frame_done = <0x15>;
+	img_dl_relay_sof = <0x12>;
+};
