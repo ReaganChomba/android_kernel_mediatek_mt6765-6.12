@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Modules the X652 Android 17 vendor image (a17_vendor_next layers) or the vendor test scripts load from /vendor or /metadata, not from the boot ramdisk. tools/vendor_modules.py copies each one, debug-stripped (llvm-strip --strip-debug, as the device-test payloads), into ci/vendor-modules/<group>/ with manifest.json (name, sha256, vermagic, srcversion, depends) so the integration step fetches one small artifact. A name must match exactly one non-duplicate product; 'path' (regex on the product path) picks one copy where the kernel and the device build both produce it. Loading policy stays with the vendor layers.",
+  "note": "Modules the X652 Android 17 vendor image (a17_vendor_next layers) or the vendor test scripts load from /vendor or /metadata, not from the boot ramdisk. tools/vendor_modules.py copies each one, debug-stripped (llvm-strip --strip-debug, as the device-test payloads), into ci/vendor-modules/<group>/ with manifest.json (name, sha256, vermagic, srcversion, depends) so the integration step fetches one small artifact. A name must match exactly one non-duplicate product; 'path' (regex on the product path) picks one copy where the kernel and the device build both produce it. Loading policy stays with the vendor layers. Not here: the audio modules (second-stage, /metadata/x652/audio-modules) and the first-stage modules (incl. x652-sleep, x652-rtc-mt6397) travel in the smoke ramdisk cpio, which the boot image rebuild fetches anyway; a17_vendor_next/audio/tools/extract_audio_modules.py takes the audio set from it.",
   "groups": {
     "wifi": [
       {"name": "btif_drv"},
@@ -23,7 +23,16 @@
       {"name": "x652-imgsensor"},
       {"name": "x652-camcal"},
       {"name": "x652-isp"},
-      {"name": "x652-mainaf"}
+      {"name": "x652-mainaf"},
+      {"name": "x652-mdp"},
+      {"name": "x652-mdp-sync"}
+    ],
+    "gps": [
+      {"name": "gps_drv"}
+    ],
+    "fp": [
+      {"name": "x652-teei"},
+      {"name": "x652-sunwave"}
     ],
     "gpu": [
       {"name": "ion-compat"},

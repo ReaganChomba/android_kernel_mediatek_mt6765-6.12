@@ -160,7 +160,7 @@ jobs:
     - name: Collect available products and diagnostics
       run: python3 "$INTEGRATION/tools/ci.py" collect
       if: always()
-    - name: Package the vendor-loaded modules (Wi-Fi, BT, camera, GPU, modem; stripped, with manifest)
+    - name: Package the vendor-loaded modules (Wi-Fi, BT, camera, GPS, fp, GPU, modem; stripped, with manifest)
       if: always() && inputs.build_mode == 'platform'
       continue-on-error: true
       run: python3 "$INTEGRATION/tools/ci.py" vendor_modules
