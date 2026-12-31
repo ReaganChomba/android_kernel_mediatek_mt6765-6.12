@@ -547,7 +547,7 @@ wlanoidQueryBssidList(IN struct ADAPTER *prAdapter,
 	if (u4BssidListExLen)
 		u4BssidListExLen += 4;	/* u4NumberOfItems. */
 	else
-		u4BssidListExLen = sizeof(struct PARAM_BSSID_LIST_EX);
+		u4BssidListExLen = FLEX1_SIZEOF(struct PARAM_BSSID_LIST_EX, arBssid);
 
 	*pu4QueryInfoLen = u4BssidListExLen;
 
@@ -9318,6 +9318,9 @@ wlanoidSetNetworkAddress(IN struct ADAPTER *prAdapter,
 
 	ASSERT(prAdapter);
 	ASSERT(pu4SetInfoLen);
+	/* arNetAddress [1] -> []: empty-list command stays 12 bytes */
+	BUILD_BUG_ON(FLEX1_SIZEOF(struct CMD_SET_NETWORK_ADDRESS_LIST,
+				  arNetAddress) != 12);
 
 	*pu4SetInfoLen = 4;
 
@@ -9347,7 +9350,7 @@ wlanoidSetNetworkAddress(IN struct ADAPTER *prAdapter,
 	/* 4 <2> Calculate command buffer size */
 	/* construct payload of command packet */
 	if (u4IPv4AddrCount == 0)
-		u4CmdSize = sizeof(struct CMD_SET_NETWORK_ADDRESS_LIST);
+		u4CmdSize = FLEX1_SIZEOF(struct CMD_SET_NETWORK_ADDRESS_LIST, arNetAddress);
 	else
 		u4CmdSize =
 			OFFSET_OF(struct CMD_SET_NETWORK_ADDRESS_LIST,

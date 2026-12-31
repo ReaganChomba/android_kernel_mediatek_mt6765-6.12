@@ -4502,7 +4502,7 @@ void wlanEnableATGO(IN struct ADAPTER *prAdapter)
 
 	prMsgConnReq =
 		(struct MSG_P2P_CONNECTION_REQUEST *) cnmMemAlloc(prAdapter,
-		RAM_TYPE_MSG, sizeof(struct MSG_P2P_CONNECTION_REQUEST));
+		RAM_TYPE_MSG, FLEX1_SIZEOF(struct MSG_P2P_CONNECTION_REQUEST, aucIEBuf));
 	if (!prMsgConnReq) {
 		ASSERT(FALSE);
 		return;
@@ -5737,11 +5737,11 @@ uint32_t wlanCheckSystemConfiguration(IN struct ADAPTER
 #if 0/* remove NVRAM WARNING in scan result */
 	if (fgGenErrMsg == TRUE) {
 		prBeacon = cnmMemAlloc(prAdapter, RAM_TYPE_BUF,
-				       sizeof(struct WLAN_BEACON_FRAME) +
+				       FLEX1_SIZEOF(struct WLAN_BEACON_FRAME, aucInfoElem) +
 				       sizeof(struct IE_SSID));
 
 		/* initialization */
-		kalMemZero(prBeacon, sizeof(struct WLAN_BEACON_FRAME) +
+		kalMemZero(prBeacon, FLEX1_SIZEOF(struct WLAN_BEACON_FRAME, aucInfoElem) +
 			   sizeof(struct IE_SSID));
 
 		/* prBeacon initialization */

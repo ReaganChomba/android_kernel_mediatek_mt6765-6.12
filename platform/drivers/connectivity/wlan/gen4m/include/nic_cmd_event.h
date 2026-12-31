@@ -880,7 +880,7 @@ struct PMKID_ENTRY {
 
 struct CMD_802_11_PMKID {
 	uint32_t u4BSSIDInfoCount;
-	struct PMKID_ENTRY *arPMKIDInfo[1];
+	struct PMKID_ENTRY *arPMKIDInfo[];
 };
 
 struct CMD_GTK_REKEY_DATA {
@@ -1242,7 +1242,7 @@ struct EVENT_SCAN_RESULT {
 struct EVENT_PMKID_CANDIDATE_LIST {
 	uint32_t u4Version;	/*!< Version */
 	uint32_t u4NumCandidates;	/*!< How many candidates follow */
-	struct PARAM_PMKID_CANDIDATE arCandidateList[1];
+	struct PARAM_PMKID_CANDIDATE arCandidateList[];
 };
 
 struct EVENT_CMD_RESULT {
@@ -1318,7 +1318,7 @@ struct EVENT_DUMP_MEM {
 	uint32_t eIcapContent;
 #endif				/* CFG_SUPPORT_QA_TOOL */
 	uint8_t ucFragNum;
-	uint8_t aucBuffer[1];
+	uint8_t aucBuffer[];
 };
 
 #if CFG_SUPPORT_QA_TOOL
@@ -1330,7 +1330,7 @@ struct CMD_ACCESS_RX_STAT {
 struct EVENT_ACCESS_RX_STAT {
 	uint32_t u4SeqNum;
 	uint32_t u4TotalNum;
-	uint32_t au4Buffer[1];
+	uint32_t au4Buffer[];
 };
 
 #if CFG_SUPPORT_TX_BF
@@ -2272,7 +2272,7 @@ struct EVENT_DEBUG_MSG {
 	uint32_t u4Value;	/* memory addre or ... */
 	uint16_t u2MsgSize;
 	uint8_t aucReserved0[2];
-	uint8_t aucMsg[1];
+	uint8_t aucMsg[];
 };
 
 struct CMD_EDGE_TXPWR_LIMIT {

@@ -265,8 +265,9 @@ build per stage, root shell.
   same), and gen4m gets `-fstrict-flex-arrays=1`, so its 87 trailing `[1]`
   "variable part" members (sized into wire structs via sizeof, e.g. mac.h
   aucInfoElem[1]) are treated as flexible until each is audited against
-  the MTK 6.12 tree. Every other bounds check stays (541 trap sites in the
-  module, from 563). Built in CI 52793235270, artifact 18258902419.
+  the MTK 6.12 tree (audit done: section 10). Every other bounds check
+  stays (541 trap sites in the module, from 563). Built in CI 52793235270,
+  artifact 18258902419.
   EMI MPU: `kalSetEmiMpuProtection` is empty on 4.9 MT6765 too
   (plat_priv.c:80-82); `kalSetDrvEmiMpuProtection` (axi.c:514) programmed
   MPU region 29 over the Wi-Fi reservation on 4.9 (CONFIG_MTK_EMI=y;
@@ -362,3 +363,115 @@ item 3 (providers, dropping `x652-consys-probe`) waits for the device gates.
    run unchanged from a root shell; untested.
 7. Stock wake IRQs 232/234 (`enable_irq_wake` -6 on MT_SYSIRQ) are a 4.9
    property; 6.12 irqchip behaviour for CONN wake is untested.
+
+## 10. gen4m trailing `[1]` audit
+
+All 87 trailing `[1]` struct members in `wlan/gen4m` (paths below are
+relative to it), plus 2 on continuation lines that the first count missed.
+**A** = true variable part, now `[]`; every `sizeof` user is rewritten to
+`FLEX1_SIZEOF(type, member)` (os/linux/include/gl_typedef.h): offset of the
+member plus one element, rounded up to the struct alignment, which is exactly
+the old `sizeof` (also for unpacked structs with tail padding). No offset
+changes, so firmware and on-air layouts are unchanged; old/new values were
+checked by compiling the real definitions on the host, and `BUILD_BUG_ON`
+pins the wire values in `nicIsActionFrameValid` and `wlanoidSetNetworkAddress`.
+**B** = left `[1]` (array element, or `sizeof`-based length that cannot be kept
+identical simply). **C** = a real 1-byte reserved field, left `[1]`.
+Counts: A 71 (+1 extra), B 2 (+1 extra), C 14. Because B members are written
+past `[0]` (and FORTIFY/UBSAN would see a 1-byte object at level 3),
+`-fstrict-flex-arrays=1` stays in drivers_connectivity_wlan.BUILD.
+Searched for: `sizeof(struct X)`, `sizeof(*p)`/`sizeof(p[0])` on X pointers,
+`sizeof`/`ARRAY_SIZE` of the member, non-pointer instances (stack, arrays,
+embedded members, unions), pointer arithmetic on X pointers, struct copies.
+
+| struct.member | file:line | cat | reason | sizeof users fixed |
+|---|---|---|---|---|
+| CMD_802_11_PMKID.arPMKIDInfo | include/nic_cmd_event.h:883 | A | variable part; pointer array; struct unused | none needed |
+| CAP_ANTSWP.ucReserved | include/nic_cmd_event.h:1133 | C | reserved pad (fixed layout, FW cmd/event) | - |
+| EVENT_PMKID_CANDIDATE_LIST.arCandidateList | include/nic_cmd_event.h:1245 | A | variable part; FW event, read via pointer only | none needed |
+| EVENT_DUMP_MEM.aucBuffer | include/nic_cmd_event.h:1321 | A | variable part; FW event, read via pointer only | none needed |
+| EVENT_ACCESS_RX_STAT.au4Buffer | include/nic_cmd_event.h:1333 | A | variable part; FW event, read via pointer only | none needed |
+| CMD_LINK_ATTRIB.aucReserved | include/nic_cmd_event.h:1487 | C | reserved pad; FW cmd, sizeof sent; embedded in adapter.h | - |
+| CMD_BT_OVER_WIFI.ucReserved | include/nic_cmd_event.h:1556 | C | reserved pad; FW cmd, sizeof sent; stack copies | - |
+| EVENT_BT_OVER_WIFI.ucReserved | include/nic_cmd_event.h:1615 | C | reserved pad (fixed layout, FW cmd/event) | - |
+| CMD_CHANNEL_POWER_LIMIT.aucReserved | include/nic_cmd_event.h:1668 | C | reserved pad; element of CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT array (FW cmd) | - |
+| EVENT_DEBUG_MSG.aucMsg | include/nic_cmd_event.h:2275 | A | variable part; FW event, read via pointer only | none needed |
+| PARAM_NETWORK_TYPE_LIST.eNetworkType | include/wlan_oid.h:417 | A | variable part; OID length uses OFFSET_OF | none needed |
+| PARAM_BSSID_EX.aucIEs | include/wlan_oid.h:522 | B | used as fixed array element (adapter.h rCurrBssId[], arScanResult[]; PARAM_BSSID_LIST_EX.arBssid[]); IEs copied past [0] | - |
+| PARAM_BSSID_LIST_EX.arBssid | include/wlan_oid.h:527 | A | variable part | wlan_oid.c (empty query length) |
+| TX_TONE_POWER_GAIN_T.aucReserved | include/wlan_oid.h:1812 | C | reserved pad; member of a union in wlan_oid.h | - |
+| SET_TTG_T.aucReserved | include/wlan_oid.h:1847 | C | reserved pad; member of a union in wlan_oid.h | - |
+| TTG_ON_OFF_T.aucReserved | include/wlan_oid.h:1854 | C | reserved pad; member of a union in wlan_oid.h | - |
+| PARAM_NETWORK_ADDRESS.aucAddress | include/wlan_oid.h:1967 | B | element of PARAM_NETWORK_ADDRESS_LIST.arAddress[1]; gl_kal.c sizes with `sizeof - 1` (5 incl. pad); address copied past [0] | - |
+| PARAM_SEC_CONFIG.aucReserved | include/wlan_oid.h:2056 | C | reserved pad; embedded in FW event/OID structs, sizeof copy | - |
+| PARAM_PEER_CAP.ucReserved | include/wlan_oid.h:2146 | C | reserved pad; embedded in FW event/OID structs, sizeof copy | - |
+| EXT_CMD_SER_T.aucReserve | include/wlan_oid.h:2517 | C | reserved pad; FW ext cmd, sizeof sent, stack instance | - |
+| CMD_INDICATE_PM_BSS_CONNECTED.aucReserved | include/wsys_cmd_handler_fw.h:988 | C | reserved pad; FW cmd, sizeof sent, stack instance | - |
+| CMD_SET_NETWORK_ADDRESS_LIST.arNetAddress | include/wsys_cmd_handler_fw.h:1148 | A | variable part | wlan_oid.c, wlan_p2p.c (FW cmd, empty list = 12 B; BUILD_BUG_ON) |
+| CMD_IPV6_NETWORK_ADDRESS_LIST.arNetAddress | include/wsys_cmd_handler_fw.h:1159 | A | variable part; struct unused | none needed |
+| _IE_SR_PARAM_T.aucVarInfo | include/mgmt/he_ie.h:729 | A | variable part; only he_rlm.c (not built), OFFSET_OF | none needed |
+| IPV4_NETWORK_ADDRESS_LIST.arNetAddr | include/mgmt/hs20.h:87 | A | variable part; alloc/free use OFFSET_OF | none needed |
+| MSG_P2P_SCAN_REQUEST.arChannelListInfo | include/mgmt/p2p_dev.h:74 | A | variable part | p2p_role_fsm.c, gl_p2p_cfg80211.c (msg alloc) |
+| MSG_P2P_ACS_REQUEST.arChannelListInfo | include/mgmt/p2p_dev.h:204 | A | variable part | gl_vendor.c (msg alloc) |
+| MSG_P2P_BEACON_UPDATE.aucBuffer | include/mgmt/p2p_role.h:119 | A | variable part | gl_p2p_cfg80211.c x3 (msg alloc) |
+| MSG_P2P_MGMT_FRAME_UPDATE.aucBuffer | include/mgmt/p2p_role.h:126 | A | variable part; never allocated here | none needed |
+| MSG_P2P_CONNECTION_REQUEST.aucIEBuf | include/mgmt/p2p_role.h:156 | A | variable part | gl_p2p_cfg80211.c, wlan_lib.c (CFG_TEST_WIFI_DIRECT_GO), gl_p2p_kal.c x2 (dead #else) |
+| TX_PWR_CTRL_ELEMENT.rChlSettingList | include/mgmt/rlm_domain.h:734 | A | variable part | rlm_domain.c x3 (alloc/free size) |
+| ETH_FRAME.aucData | include/nic/mac.h:1907 | A | variable part; struct unused | none needed |
+| WLAN_BEACON_FRAME.aucInfoElem | include/nic/mac.h:2051 | A | variable part | wlan_lib.c x2 (#if 0 code) |
+| WLAN_BEACON_FRAME_BODY.aucInfoElem | include/nic/mac.h:2059 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WLAN_DISASSOC_FRAME.aucInfoElem | include/nic/mac.h:2073 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WLAN_ASSOC_REQ_FRAME.aucInfoElem | include/nic/mac.h:2088 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WLAN_ASSOC_RSP_FRAME.aucInfoElem | include/nic/mac.h:2104 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WLAN_REASSOC_REQ_FRAME.aucInfoElem | include/nic/mac.h:2121 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WLAN_AUTH_FRAME.aucInfoElem | include/nic/mac.h:2143 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WLAN_DEAUTH_FRAME.aucInfoElem | include/nic/mac.h:2157 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_HDR.aucInfo | include/nic/mac.h:2165 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_TIM.aucPartialVirtualMap | include/nic/mac.h:2213 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_COUNTRY.arCountryStr | include/nic/mac.h:2263 | A | variable part | scan.c (length check, 6) |
+| IE_MBO_OCE.aucSubElements | include/nic/mac.h:2390 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| ACTION_NEIGHBOR_REPORT_FRAME.aucInfoElem | include/nic/mac.h:2406 | A | variable part | nic_rx.c table (28; BUILD_BUG_ON), rrm.c `sizeof(*prTxFrame) - 1` |
+| SUB_ELEMENT.aucOptInfo | include/nic/mac.h:2412 | A | variable part; last member of SUB_ELEMENT_LIST (size 16 either way; no sizeof users) | none needed |
+| RM_CHNL_LOAD_REQ.aucSubElements | include/nic/mac.h:2428 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| RM_BCN_REQ.aucSubElements | include/nic/mac.h:2439 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| RM_FRAME_REQ.aucSubElements | include/nic/mac.h:2449 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| RM_STA_STATS_REQ.aucSubElements | include/nic/mac.h:2457 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| RM_LCI_REQ.aucSubElements | include/nic/mac.h:2465 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| RM_TS_MEASURE_REQ.aucSubElements | include/nic/mac.h:2474 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| RM_MEASURE_PAUSE_REQ.aucSubElements | include/nic/mac.h:2479 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_EXT_CAP.aucCapabilities | include/nic/mac.h:2577 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_VENDOR_EPIGRAM_IE.pucData | include/nic/mac.h:2651 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_VENDOR_ADAPTIVE_11R_IE.pucData | include/nic/mac.h:2659 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_INTOLERANT_CHNL_REPORT.aucChannelList | include/nic/mac.h:2730 | A | variable part; last member of ACTION_20_40_COEXIST_FRAME (no sizeof users; nic_rx.c uses OFFSET_OF) | none needed |
+| WLAN_ACTION_FRAME.ucActionDetails | include/nic/mac.h:2780 | A | variable part | nic_rx.c min length (27 - 1; BUILD_BUG_ON) |
+| ACTION_SM_REQ_FRAME.aucInfoElem | include/nic/mac.h:2814 | A | variable part | nic_rx.c table x5 (28; BUILD_BUG_ON) |
+| ACTION_ADDTS_REQ_FRAME.aucInfoElem | include/nic/mac.h:2883 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| ACTION_ADDTS_RSP_FRAME.aucInfoElem | include/nic/mac.h:2901 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| _ACTION_QOS_MAP_CONFIGURE_FRAME.qosMapSet | include/nic/mac.h:2932 | A | variable part | nic_rx.c table (28, not packed; BUILD_BUG_ON) |
+| ACTION_RM_REQ_FRAME.aucInfoElem | include/nic/mac.h:3027 | A | variable part | nic_rx.c table (30; BUILD_BUG_ON) |
+| IE_MTK_OUI.aucInfoElem | include/nic/mac.h:3282 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| SUB_IE_FAST_TRANSITION.aucData | include/nic/mac.h:3383 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| ACTION_LM_REQUEST_FRAME.aucInfoElem | include/nic/mac.h:3410 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| ACTION_LM_REPORT_FRAME.aucInfoElem | include/nic/mac.h:3431 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WMM_ACTION_TSPEC_FRAME.aucInfoElem | include/nic/mac.h:3488 | A | variable part | nic_rx.c table x2 (29; BUILD_BUG_ON) |
+| IE_MBSSID.ucSubelements | include/nic/mac.h:3496 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_P2P.aucP2PAttributes | include/nic/p2p_mac.h:255 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| WSC_ATTRIBUTE.aucBody | include/nic/p2p_mac.h:262 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_PUBLIC_ACTION_FRAME.aucInfoElem | include/nic/p2p_mac.h:298 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_ACTION_FRAME.aucInfoElem | include/nic/p2p_mac.h:316 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| GAS_PUBLIC_ACTION_INITIAL_REQUEST_FRAME.aucInfoElem | include/nic/p2p_mac.h:332 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| GAS_PUBLIC_ACTION_INITIAL_RESPONSE_FRAME.aucInfoElem | include/nic/p2p_mac.h:351 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| GAS_PUBLIC_ACTION_COMEBACK_RESPONSE_FRAME.aucInfoElem | include/nic/p2p_mac.h:385 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_SD_VENDER_SPECIFIC_CONTENT.aucServiceTLV | include/nic/p2p_mac.h:392 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_SERVICE_REQUEST_TLV.aucQueryData | include/nic/p2p_mac.h:399 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_SERVICE_RESPONSE_TLV.aucResponseData | include/nic/p2p_mac.h:407 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_ATTRIBUTE.aucBody | include/nic/p2p_mac.h:414 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| P2P_ATTRI_NOA.aucNoADesc | include/nic/p2p_mac.h:423 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| CHANNEL_ENTRY_FIELD.aucChannelList | include/nic/p2p_mac.h:435 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| EVENT_BSS_ABSENCE_PRESENCE.aucReserved | include/nic/que_mgt.h:559 | C | reserved pad (fixed layout, FW cmd/event) | - |
+| EVENT_STA_UPDATE_FREE_QUOTA.aucReserved | include/nic/que_mgt.h:577 | C | reserved pad (fixed layout, FW cmd/event) | - |
+| IE_WMM_TSPEC.aucTspecBodyPart | include/nic/que_mgt.h:651 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| IE_WMM_HDR.aucBody | include/nic/que_mgt.h:661 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| PARAM_VARIABLE_IE.aucData | os/linux/include/gl_wext.h:119 | A | variable part; pointer/OFFSET_OF users only | none needed |
+| PARAM_CAPABILITY.arAuthenticationEncryptionSupported (extra, continuation line) | include/wlan_oid.h:675 | A | variable part; struct unused | none needed |
+| PARAM_NETWORK_ADDRESS_LIST.arAddress (extra, continuation line) | include/wlan_oid.h:1981 | B | elements are variable-length PARAM_NETWORK_ADDRESS (not indexable); sizeof checks in wlan_p2p.c | - |

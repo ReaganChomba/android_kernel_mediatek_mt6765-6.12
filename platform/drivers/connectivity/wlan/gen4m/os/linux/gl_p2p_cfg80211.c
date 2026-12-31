@@ -1126,7 +1126,7 @@ int mtk_p2p_cfg80211_scan(struct wiphy *wiphy,
 			ucBssIdx = prGlueInfo->prAdapter->ucP2PDevBssIdx;
 		}
 
-		u4MsgSize = sizeof(struct MSG_P2P_SCAN_REQUEST) +
+		u4MsgSize = FLEX1_SIZEOF(struct MSG_P2P_SCAN_REQUEST, arChannelListInfo) +
 		    (request->n_channels * sizeof(struct RF_CHANNEL_INFO)) +
 		    (request->n_ssids * sizeof(struct PARAM_SSID)) +
 		    request->ie_len;
@@ -1555,7 +1555,7 @@ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy,
 		prP2pBcnUpdateMsg = (struct MSG_P2P_BEACON_UPDATE *)
 			cnmMemAlloc(prGlueInfo->prAdapter,
 			    RAM_TYPE_MSG,
-			    (sizeof(struct MSG_P2P_BEACON_UPDATE)
+			    (FLEX1_SIZEOF(struct MSG_P2P_BEACON_UPDATE, aucBuffer)
 			     +
 			     settings->beacon.head_len +
 			     settings->beacon.tail_len +
@@ -2002,7 +2002,7 @@ int mtk_p2p_cfg80211_channel_switch(struct wiphy *wiphy,
 		/* Update beacon */
 		if ((params->beacon_csa.head_len != 0)
 			|| (params->beacon_csa.tail_len != 0)) {
-			u4Len = (sizeof(struct MSG_P2P_BEACON_UPDATE)
+			u4Len = (FLEX1_SIZEOF(struct MSG_P2P_BEACON_UPDATE, aucBuffer)
 				+ params->beacon_csa.head_len
 				+ params->beacon_csa.tail_len);
 
@@ -2112,7 +2112,7 @@ int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy,
 			break;
 
 		if ((info->head_len != 0) || (info->tail_len != 0)) {
-			u4Len = (sizeof(struct MSG_P2P_BEACON_UPDATE)
+			u4Len = (FLEX1_SIZEOF(struct MSG_P2P_BEACON_UPDATE, aucBuffer)
 				+ info->head_len
 				+ info->tail_len
 				+ info->assocresp_ies_len
@@ -2995,7 +2995,7 @@ int mtk_p2p_cfg80211_connect(struct wiphy *wiphy,
 		    (struct MSG_P2P_CONNECTION_REQUEST *)
 		    cnmMemAlloc(prGlueInfo->prAdapter,
 				RAM_TYPE_MSG,
-				(sizeof(struct MSG_P2P_CONNECTION_REQUEST)
+				(FLEX1_SIZEOF(struct MSG_P2P_CONNECTION_REQUEST, aucIEBuf)
 				+ sme->ie_len));
 
 		if (prConnReqMsg == NULL) {
