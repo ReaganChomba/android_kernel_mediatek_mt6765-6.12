@@ -57,11 +57,23 @@ struct charger {
 	bool bc11_used;		/* BC1.1 block and PHY switch possibly still on */
 	enum chg_type type;	/* CHG_TYPE_NONE while unplugged */
 	int irq;		/* CHRDET_EDGE, or <= 0: poll only */
+	struct wakeup_source *ws;	/* held while plugged (stay_awake_plugged) */
+	bool awake;		/* ws held */
+	int capacity;		/* last reported, -1 none */
 };
 
 static bool fast_charge;
 module_param(fast_charge, bool, 0644);
 MODULE_PARM_DESC(fast_charge, "4.9 per-type currents (CDP 1000 mA, DCP 800/1100 mA); off: 450 mA for every type");
+
+/*
+ * 4.9 holds "charger suspend wakelock" for every charger_routine_thread pass and wakes
+ * by timer (mtk_charger.c:205-217, 1520-1580). Here nothing checks the battery while
+ * asleep and charger_suspend() stops charging, so the phone stays awake while plugged.
+ */
+static bool stay_awake_plugged = true;
+module_param(stay_awake_plugged, bool, 0644);
+MODULE_PARM_DESC(stay_awake_plugged, "hold a wakeup source while a charger is plugged (suspend would stop charging)");
 
 static bool bc12 = true;
 module_param(bc12, bool, 0644);
@@ -363,6 +375,8 @@ static void charger_read(struct charger *chg, struct chg_input *in)
 	in->fault = (top & FIELD(RGS_VBAT_OV_DET)) || (con2 & FIELD(RGS_VCDT_HV_DET));
 }
 
+static int battery_capacity(struct charger *chg);
+
 static void charger_work(struct work_struct *work)
 {
 	static const char *const states[] = { "unplugged", "charging", "full", "blocked" };
@@ -375,7 +389,8 @@ static void charger_work(struct work_struct *work)
 	bool was_host = chg->host, was_chrdet = chg->chrdet, first = !chg->polled;
 	enum chg_type was_type = chg->type;
 	unsigned int cs;
-	int ret;
+	bool awake;
+	int ret, capacity;
 
 	charger_read(chg, &in);
 	chg->polled = true;
@@ -385,6 +400,14 @@ static void charger_work(struct work_struct *work)
 	charger_cable(chg, was_host, was_chrdet, first);
 	chg_update(&chg->policy, &in);
 	chg->last = in;
+	awake = in.plugged && READ_ONCE(stay_awake_plugged);
+	if (awake != chg->awake) {
+		chg->awake = awake;
+		if (awake)
+			__pm_stay_awake(chg->ws);
+		else
+			__pm_relax(chg->ws);
+	}
 	/* Both paths write every time: LK or a glitch must not leave another setting behind. */
 	cs = cs_code(chg_type_ma(chg->type, in.mcelsius, fast_charge));
 	ret = chg->policy.state == CHG_CHARGING ? charger_on(chg, cs) : charger_off(chg);
@@ -396,6 +419,7 @@ static void charger_work(struct work_struct *work)
 		dev_info(chg->dev, "top-off: %d mV, %d mA; full at %d mA x%d or after %d s\n",
 			 in.mv, in.have_ma ? in.ma : 0, CHG_FULL_MA, CHG_FULL_COUNT,
 			 CHG_TOPOFF_SECONDS);
+	capacity = battery_capacity(chg);
 	if (old.state != chg->policy.state || old.reason != chg->policy.reason ||
 	    was_type != chg->type) {
 		dev_info(chg->dev, "%s%s, %d mV, %d mA, %d mC, %s at %d mA\n", states[chg->policy.state],
@@ -404,7 +428,10 @@ static void charger_work(struct work_struct *work)
 		power_supply_changed(chg->battery);
 		power_supply_changed(chg->usb);
 		power_supply_changed(chg->ac);
+	} else if (capacity != chg->capacity) {
+		power_supply_changed(chg->battery);	/* healthd updates the percentage now */
 	}
+	chg->capacity = capacity;
 	queue_delayed_work(system_freezable_wq, &chg->work, POLL_SECONDS * HZ);
 }
 
@@ -460,6 +487,13 @@ static int battery_get(struct power_supply *psy, enum power_supply_property prop
 	default:
 		return -EINVAL;
 	}
+}
+
+static int battery_capacity(struct charger *chg)
+{
+	union power_supply_propval val;
+
+	return battery_get(chg->battery, POWER_SUPPLY_PROP_CAPACITY, &val) ? -1 : val.intval;
 }
 
 static int usb_get(struct power_supply *psy, enum power_supply_property prop,
@@ -537,6 +571,11 @@ static void charger_stop(struct charger *chg)
 	charger_off(chg);
 }
 
+static void charger_ws_free(void *ws)
+{
+	wakeup_source_unregister(ws);	/* also relaxes it */
+}
+
 static int charger_probe(struct platform_device *pdev)
 {
 	struct mt6397_chip *chip = dev_get_drvdata(pdev->dev.parent);
@@ -554,6 +593,13 @@ static int charger_probe(struct platform_device *pdev)
 	chg->dev = dev;
 	chg->map = chip->regmap;
 	INIT_DELAYED_WORK(&chg->work, charger_work);
+	chg->capacity = -1;
+	chg->ws = wakeup_source_register(dev, "x652-charging");
+	if (!chg->ws)
+		return -ENOMEM;
+	ret = devm_add_action_or_reset(dev, charger_ws_free, chg->ws);
+	if (ret)
+		return ret;
 	platform_set_drvdata(pdev, chg);
 	chg->vbat = devm_iio_channel_get(dev, "vbat");
 	if (IS_ERR(chg->vbat))
@@ -619,6 +665,9 @@ static void charger_remove(struct platform_device *pdev)
 		disable_irq(chg->irq);	/* no new check after the last one */
 	}
 	charger_stop(chg);
+	if (chg->awake)
+		__pm_relax(chg->ws);
+	chg->awake = false;
 	if (chg->bc11_used)
 		bc11_done(chg);
 }

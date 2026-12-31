@@ -92,6 +92,8 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/gpu/x652:x652-display.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/gpu/rgx:pvrsrvkm.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/dma-buf/heaps/x652:x652-system-heap.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/power/x652:x652-sleep.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/power/x652:x652-rtc-mt6397.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/x652/ion-compat:ion-compat.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/x652/ccci:ccci_util_lib.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/x652/ccci:ccmni.mgk_64_k612.6.12.user',

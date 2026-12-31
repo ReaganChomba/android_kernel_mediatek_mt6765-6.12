@@ -17,3 +17,15 @@
 	interrupts-extended = <&main_pmic 54 IRQ_TYPE_LEVEL_HIGH>;
 	interrupt-names = "chrdet";
 };
+
+/*
+ * MT6357 RTC: alarm wake-up from suspend and /dev/rtc0. The donor MFD creates the
+ * "mt6397-rtc" cell for this node (base 0x588, MT6357_IRQ_RTC); the pinned ACK
+ * rtc-mt6397.c (x652-rtc-mt6397.ko) matches only mt6323/mt6358/mt6397. MT6357 has the
+ * MT6358 layout: 4.9 upmu_hw.h:264-293 BBPU 0x588, IRQ_STA +2, IRQ_EN +4, AL_MASK +8,
+ * TC_SEC +0xa, AL_SEC +0x18, WRTGR 0x5c2 = +0x3a (ACK RTC_WRTGR_MT6358), and the same
+ * year base 1968 (4.9 mtk_rtc_common.c:82,97). mt6357-rtc stays first.
+ */
+&mtk_rtc {
+	compatible = "mediatek,mt6357-rtc", "mediatek,mt6358-rtc";
+};

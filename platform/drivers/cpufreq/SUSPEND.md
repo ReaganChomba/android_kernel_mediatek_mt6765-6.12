@@ -1,9 +1,19 @@
 # X652 system suspend on 6.12: assessment and staged plan
 
-Status: assessment only. Nothing here is implemented except the cpufreq
-suspend freeze (x652-cpufreq.c, same as 4.9). Do **not** write `mem` or
-`freeze` to `/sys/power/state` on 6.12 until stage S0 below has been read
-back from the phone.
+Status (2026-12-31): S1 and S3 are implemented in
+`platform/drivers/power/x652-sleep.c` (x652-sleep.ko), untested on the phone.
+It registers suspend_ops, so `mem` is PM_SUSPEND_MEM; parameter `mode`
+(`/sys/module/x652_sleep/parameters/mode`): 0 refuses every suspend (default),
+1 = devices + syscore suspended, one WFI, no firmware; 2 = the 4.9 SPM path
+(step 3 below; SSPM transport is a polling-only client of mailbox 1, not the
+whole S2 driver). `status` in the same directory reports the load-time checks
+(SSPM mailbox tags, SPM firmware status, spmfw index, cpuidle "suspend" index,
+INTIDs) and the last wake status. Alarm wake: x652-rtc-mt6397.ko (pinned ACK
+driver unchanged, DT compatible fallback mediatek,mt6358-rtc). Not done:
+SYS_CIRQ, PLT_INIT, MCDI pause, RGU SPM-WDT request, SCP resource requests,
+UART sleep request handshake (4.9 `mtk8250_request_to_sleep()`, absent in the
+donor 8250_mtk). Never write `freeze`: s2idle still picks PSCI state
+0x01010005 with no SPM preparation.
 
 Paths: `K49` = `mtk_base_source/android_kernel_mediatek_mt6761-62-4.9-master/android_kernel_mediatek_mt6761-62-4.9-master`,
 `SPM49` = `K49/drivers/misc/mediatek/base/power/spm`, `ACK` = pinned ACK

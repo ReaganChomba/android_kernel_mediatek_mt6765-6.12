@@ -41,6 +41,8 @@
     {"label": "mddriver", "compatible": "mediatek,mddriver", "driver": "platform/drivers/modem/x652-md-probe.c", "driver_tree": "port", "built": true},
     {"label": "kd_camera_hw1", "compatible": "mediatek,camera_hw", "driver": "platform/drivers/camera/x652-camera.c", "driver_tree": "port", "built": true},
     {"label": "mtk_gauge", "compatible": "mediatek,mt6357-gauge", "driver": "platform/drivers/gauge/mt6357-gauge-x652.c", "driver_tree": "port", "parent": "main_pmic", "built": true},
+    {"label": "mtk_rtc", "compatible": "mediatek,mt6358-rtc", "driver": "drivers/rtc/rtc-mt6397.c", "driver_tree": "ack", "parent": "main_pmic", "built": true},
+    {"label": "sleep", "compatible": "mediatek,sleep", "driver": "platform/drivers/power/x652-sleep.c", "driver_tree": "port", "built": true},
     {"label": "i2c0", "compatible": "mediatek,mt6765-i2c", "driver": "drivers/i2c/busses/i2c-mt65xx.c", "stock_path": "/i2c0@11007000", "built": true},
     {"label": "i2c1", "compatible": "mediatek,mt6765-i2c", "driver": "drivers/i2c/busses/i2c-mt65xx.c", "stock_path": "/i2c1@11008000", "built": true},
     {"label": "i2c2", "compatible": "mediatek,mt6765-i2c", "driver": "drivers/i2c/busses/i2c-mt65xx.c", "stock_path": "/i2c2@11009000", "built": true},
