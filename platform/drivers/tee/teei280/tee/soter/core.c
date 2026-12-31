@@ -38,6 +38,7 @@
 #define SOTER_SHM_NUM_PRIV_PAGES	1
 
 static struct reserved_mem *reserved_mem;
+static int soter_lookup_shared_mem(void);
 static atomic_t is_shm_pool_available = ATOMIC_INIT(0);
 static DECLARE_COMPLETION(shm_pool_registered);
 
@@ -181,7 +182,8 @@ soter_config_shm_memremap(void **memremaped_shm)
 		return ERR_PTR(-EINVAL);
 	}
 
-	va = ioremap_cache(paddr, size);
+	/* 4.9: ioremap_cache(); on arm64 memremap(MEMREMAP_WB) is the same cacheable mapping */
+	va = memremap(paddr, size, MEMREMAP_WB);
 
 	if (!va) {
 		IMSG_ERROR("shared memory ioremap failed\n");
@@ -219,12 +221,16 @@ static void soter_remove(struct soter_priv *soter)
 	kfree(soter);
 }
 
-static int __init soter_driver_init(void)
+int soter_driver_init(void)	/* X652: no __init, called from x652_teei.c */
 {
 	struct tee_shm_pool *pool = NULL;
 	struct tee_device *teedev = NULL;
 	void *memremaped_shm = NULL;
 	int rc;
+
+	rc = soter_lookup_shared_mem();
+	if (rc)
+		return rc;
 
 	soter_priv = kzalloc(sizeof(*soter_priv), GFP_KERNEL);
 	if (!soter_priv) {
@@ -265,26 +271,34 @@ err:
 		tee_shm_pool_free(pool);
 	return rc;
 }
-module_init(soter_driver_init);
 
-static void __exit soter_driver_exit(void)
+void soter_driver_exit(void)
 {
 	if (soter_priv)
 		soter_remove(soter_priv);
 	soter_priv = NULL;
 }
-module_exit(soter_driver_exit);
 
-static int __init shared_mem_pool_setup(struct reserved_mem *rmem)
+/*
+ * X652 6.12: RESERVEDMEM_OF_DECLARE() only works for built-in code (early FDT scan).
+ * As a module, look the region up the same way (compatible "microtrust,shared_mem",
+ * the 4.9 match string above); the kernel reserved it at boot (no-map), unchanged.
+ */
+static int soter_lookup_shared_mem(void)
 {
-	reserved_mem = rmem;
+	struct device_node *np;
+
+	np = of_find_compatible_node(NULL, NULL, "microtrust,shared_mem");
+	if (!np) {
+		IMSG_ERROR("no microtrust,shared_mem node\n");
+		return -ENODEV;
+	}
+	reserved_mem = of_reserved_mem_lookup(np);
+	of_node_put(np);
+	if (!reserved_mem) {
+		IMSG_ERROR("microtrust,shared_mem is not a reserved region\n");
+		return -ENOENT;
+	}
 	return 0;
 }
-RESERVEDMEM_OF_DECLARE(soter_shared_mem, "microtrust,shared_mem",
-						shared_mem_pool_setup);
 
-MODULE_AUTHOR("Microtrust");
-MODULE_DESCRIPTION("Soter driver");
-MODULE_SUPPORTED_DEVICE("");
-MODULE_VERSION("1.0");
-MODULE_LICENSE("GPL v2");

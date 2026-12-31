@@ -309,7 +309,7 @@ int vfs_init(void)
 	if (result < 0)
 		return result;
 
-	driver_class = class_create(THIS_MODULE, "tz_vfs");
+	driver_class = class_create("tz_vfs");
 
 	if (IS_ERR(driver_class)) {
 		result = -ENOMEM;
@@ -361,10 +361,6 @@ void vfs_exit(void)
 	unregister_chrdev_region(MKDEV(vfs_major, 0), 1);
 }
 
-MODULE_AUTHOR("MicroTrust");
-MODULE_LICENSE("Dual BSD/GPL");
 
 module_param(vfs_major, int, 0444);
 
-module_init(vfs_init);
-module_exit(vfs_exit);

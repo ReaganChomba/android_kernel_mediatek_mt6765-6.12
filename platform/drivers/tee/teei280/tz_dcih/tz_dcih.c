@@ -16,6 +16,8 @@
 #include <linux/list.h>
 #include <linux/slab.h>
 
+/* X652: 4.9 tz_dcih/Makefile did not define UT_DMA_ZONE (only tz_driver/Makefile:40 did) */
+#undef UT_DMA_ZONE
 #include <teei_id.h>
 #include "tz_dcih.h"
 #include <ut_drv.h>
@@ -130,7 +132,7 @@ int tz_create_share_buffer(unsigned int driver_id, unsigned int buff_size)
 	}
 
 #ifdef UT_DMA_ZONE
-	tmp_addr = __get_free_pages(GFP_KERNEL | GFP_DMA,
+	tmp_addr = __get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(buff_size, SZ_4K)));
 #else
 	tmp_addr = __get_free_pages(GFP_KERNEL,

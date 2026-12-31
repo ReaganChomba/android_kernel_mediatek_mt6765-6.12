@@ -3,6 +3,18 @@
  * Secure fingerprint messages remain owned by Microtrust teei_fp.
  * IDA evidence and intentional teardown adaptations are recorded in
  * recovered_fingerprint/native_compatibility.md in the workspace.
+ *
+ * X652 6.12 port of 4.9 drivers/input/fingerprint/sunwave/x652_sunwave.c
+ * (01af30d8e); behaviour unchanged except for these API changes:
+ *  - mt_spi_{en,dis}able_master_clk(): exported by the 6.12 spi-mt65xx module with
+ *    the 4.9 meaning (clk_prepare_enable/clk_disable_unprepare of the controller's
+ *    spi_clk, kernel_device_modules-6.12 drivers/spi/spi-mt65xx.c:2164-2185).
+ *  - wakeup source: struct wakeup_source is no longer embeddable; registered with
+ *    wakeup_source_register() under the same name "sf_wakelock".
+ *  - fb notifier (SCREEN_STATUS uevents): only built with CONFIG_FB; the 6.12
+ *    config has no CONFIG_FB (DRM only), so those two uevents are not sent.
+ *  - proc_ops for /proc/rlkdevinfo, no_llseek dropped (nonseekable_open() stays),
+ *    spi remove() returns void.
  */
 #include <linux/module.h>
 #include <linux/err.h>
@@ -42,7 +54,7 @@ struct x652_sf {
 	struct kref refs;
 	struct work_struct irq_work;
 	struct notifier_block fb;
-	struct wakeup_source wake;
+	struct wakeup_source *wake;
 	unsigned int speed;
 	int irq;
 	bool clock_on, removed, irq_wake;
@@ -92,10 +104,11 @@ static irqreturn_t x652_sf_irq(int irq, void *data)
 	struct x652_sf *sf = data;
 
 	schedule_work(&sf->irq_work);
-	__pm_wakeup_event(&sf->wake, 5000);
+	__pm_wakeup_event(sf->wake, 5000);
 	return IRQ_HANDLED;
 }
 
+#if IS_ENABLED(CONFIG_FB)
 static int x652_sf_fb(struct notifier_block *nb, unsigned long event, void *data)
 {
 	struct x652_sf *sf = container_of(nb, struct x652_sf, fb);
@@ -112,6 +125,7 @@ static int x652_sf_fb(struct notifier_block *nb, unsigned long event, void *data
 			blank == FB_BLANK_UNBLANK ? env_on : env_off);
 	return NOTIFY_OK;
 }
+#endif
 
 static int x652_sf_identify(struct x652_sf *sf)
 {
@@ -269,7 +283,6 @@ static const struct file_operations x652_sf_fops = {
 #ifdef CONFIG_COMPAT
 	.compat_ioctl = x652_sf_ioctl,
 #endif
-	.llseek = no_llseek,
 };
 
 /*
@@ -288,12 +301,11 @@ static int x652_sf_devinfo_open(struct inode *inode, struct file *file)
 	return single_open(file, x652_sf_devinfo_show, NULL);
 }
 
-static const struct file_operations x652_sf_devinfo_fops = {
-	.owner = THIS_MODULE,
-	.open = x652_sf_devinfo_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
+static const struct proc_ops x652_sf_devinfo_fops = {
+	.proc_open = x652_sf_devinfo_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
 static int x652_sf_probe(struct spi_device *spi)
@@ -377,31 +389,40 @@ static int x652_sf_probe(struct spi_device *spi)
 	ret = misc_register(&sf->misc);
 	if (ret)
 		goto fail_input;
-	wakeup_source_init(&sf->wake, "sf_wakelock");
+	sf->wake = wakeup_source_register(&spi->dev, "sf_wakelock");
+	if (!sf->wake) {
+		ret = -ENOMEM;
+		goto fail_misc_only;
+	}
 	ret = request_threaded_irq(sf->irq, x652_sf_irq, NULL,
 				  IRQF_TRIGGER_FALLING, "sf_irq", sf);
 	if (ret)
 		goto fail_misc;
 	sf->irq_wake = !irq_set_irq_wake(sf->irq, 1);
+#if IS_ENABLED(CONFIG_FB)
 	sf->fb.notifier_call = x652_sf_fb;
 	ret = fb_register_client(&sf->fb);
 	if (ret)
 		goto fail_irq;
+#endif
 	spi_set_drvdata(spi, sf);
 	if (!proc_create("rlkdevinfo", 0444, NULL, &x652_sf_devinfo_fops))
 		dev_warn(&spi->dev, "cannot create /proc/rlkdevinfo\n");
 	dev_info(&spi->dev, "X652 Sunwave accepted; /dev/sunwave_fp ready\n");
 	return 0;
+#if IS_ENABLED(CONFIG_FB)
 fail_irq:
 	if (sf->irq_wake)
 		irq_set_irq_wake(sf->irq, 0);
 	free_irq(sf->irq, sf);
 	cancel_work_sync(&sf->irq_work);
+#endif
 fail_misc:
+	wakeup_source_unregister(sf->wake);
+fail_misc_only:
 	mutex_lock(&sf->lock);
 	sf->removed = true;
 	mutex_unlock(&sf->lock);
-	wakeup_source_trash(&sf->wake);
 	misc_deregister(&sf->misc);
 fail_input:
 	input_unregister_device(sf->input);
@@ -416,7 +437,7 @@ fail:
 	return ret;
 }
 
-static int x652_sf_remove(struct spi_device *spi)
+static void x652_sf_remove(struct spi_device *spi)
 {
 	struct x652_sf *sf = spi_get_drvdata(spi);
 
@@ -425,21 +446,22 @@ static int x652_sf_remove(struct spi_device *spi)
 	sf->removed = true;
 	x652_sf_clock(sf, false);
 	mutex_unlock(&sf->lock);
+#if IS_ENABLED(CONFIG_FB)
 	fb_unregister_client(&sf->fb);
+#endif
 	if (sf->irq_wake)
 		irq_set_irq_wake(sf->irq, 0);
 	free_irq(sf->irq, sf);
 	cancel_work_sync(&sf->irq_work);
 	/* Event producers must be drained before misc.this_device is released. */
 	misc_deregister(&sf->misc);
-	wakeup_source_trash(&sf->wake);
+	wakeup_source_unregister(sf->wake);
 	input_unregister_device(sf->input);
 	pinctrl_put(sf->pins);
 	irq_dispose_mapping(sf->irq);
 	put_device(&sf->board->dev);
 	spi_set_drvdata(spi, NULL);
 	kref_put(&sf->refs, x652_sf_free);
-	return 0;
 }
 
 static const struct of_device_id x652_sf_match[] = {

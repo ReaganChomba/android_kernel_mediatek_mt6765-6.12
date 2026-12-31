@@ -18,6 +18,7 @@
 #include <linux/semaphore.h>
 #include <linux/types.h>
 #include <linux/cpu.h>
+#include <linux/timekeeping.h>
 #include "nt_smc_call.h"
 #include "backward_driver.h"
 #include "teei_id.h"
@@ -112,7 +113,7 @@ static long register_shared_param_buf(struct service_handler *handler)
 	}
 
 #ifdef UT_DMA_ZONE
-	handler->param_buf = (void *)__get_free_pages(GFP_KERNEL | GFP_DMA,
+	handler->param_buf = (void *)__get_free_pages(GFP_KERNEL | GFP_DMA32,
 				get_order(ROUND_UP(handler->size, SZ_4K)));
 #else
 	handler->param_buf = (void *)__get_free_pages(GFP_KERNEL,
@@ -191,28 +192,28 @@ static void reetime_deinit(struct service_handler *handler)
 
 int __reetime_handle(struct service_handler *handler)
 {
-	struct timeval tv;
+	struct timespec64 tv;	/* X652 6.12: 4.9 struct timeval (gone) */
 	void *ptr = NULL;
 	int tv_sec;
 	int tv_usec;
 	unsigned long smc_type = 2;
-	struct timespec tp;
+	struct timespec64 tp;	/* X652 6.12: 4.9 struct timespec */
 	int time_type = 0;
 
 	ptr = handler->param_buf;
 	Invalidate_Dcache_By_Area((unsigned long)ptr, ptr + 4);
 	time_type = *((int *)ptr);
 	if (time_type == GET_UPTIME) {
-		get_monotonic_boottime(&tp);
+		ktime_get_boottime_ts64(&tp);	/* 4.9: get_monotonic_boottime() */
 		tv_sec = tp.tv_sec;
 		*((int *)ptr) = tv_sec;
 		tv_usec = tp.tv_nsec/1000;
 		*((int *)ptr + 1) = tv_usec;
 	} else if (time_type == GET_SYSTIME) {
-		do_gettimeofday(&tv);
+		ktime_get_real_ts64(&tv);	/* 4.9: do_gettimeofday() */
 		tv_sec = tv.tv_sec;
 		*((int *)ptr) = tv_sec;
-		tv_usec = tv.tv_usec;
+		tv_usec = tv.tv_nsec / 1000;
 		*((int *)ptr + 1) = tv_usec;
 	}
 

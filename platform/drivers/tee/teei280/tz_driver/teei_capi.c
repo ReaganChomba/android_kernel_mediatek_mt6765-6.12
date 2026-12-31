@@ -2627,7 +2627,6 @@ long ut_client_open_dev(void)
 {
 	return __teei_client_open_dev();
 }
-EXPORT_SYMBOL(ut_client_open_dev);
 
 void *__teei_client_map_mem(unsigned long dev_file_id,
 				unsigned long size, unsigned long user_addr)
@@ -2662,7 +2661,7 @@ void *__teei_client_map_mem(unsigned long dev_file_id,
 
 	/* Get free pages from Kernel. */
 #ifdef UT_DMA_ZONE
-	alloc_addr =  (void *)__get_free_pages(GFP_KERNEL | GFP_DMA,
+	alloc_addr =  (void *)__get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(size, SZ_4K)));
 #else
 	alloc_addr =  (void *)__get_free_pages(GFP_KERNEL,

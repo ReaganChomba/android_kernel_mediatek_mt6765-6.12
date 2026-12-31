@@ -45,10 +45,11 @@ uint32_t get_imsg_log_level(void);
 
 static inline unsigned long now_ms(void)
 {
-	struct timeval now_time;
+	/* X652 6.12: 4.9 used struct timeval + do_gettimeofday() (both gone) */
+	struct timespec64 now_time;
 
-	do_gettimeofday(&now_time);
-	return ((now_time.tv_sec * 1000000) + now_time.tv_usec)/1000;
+	ktime_get_real_ts64(&now_time);
+	return ((now_time.tv_sec * 1000000) + now_time.tv_nsec / 1000)/1000;
 }
 
 #define IMSG_PRINTK(fmt, ...)           pr_info(fmt, ##__VA_ARGS__)

@@ -53,9 +53,7 @@ static struct class *driver_class;
 struct semaphore fp_api_lock;
 struct fp_dev *fp_devp;
 struct semaphore daulOS_rd_sem;
-EXPORT_SYMBOL_GPL(daulOS_rd_sem);
 struct semaphore daulOS_wr_sem;
-EXPORT_SYMBOL_GPL(daulOS_wr_sem);
 DECLARE_WAIT_QUEUE_HEAD(__fp_open_wq);
 DECLARE_WAIT_QUEUE_HEAD(__wait_spi_wq);
 
@@ -228,7 +226,7 @@ int fp_init(void)
 		return result;
 
 	driver_class = NULL;
-	driver_class = class_create(THIS_MODULE, DEV_NAME);
+	driver_class = class_create(DEV_NAME);
 	if (IS_ERR(driver_class)) {
 		result = -ENOMEM;
 		IMSG_ERROR("class_create failed %d.\n", result);
@@ -276,10 +274,6 @@ void fp_exit(void)
 	unregister_chrdev_region(MKDEV(fp_major, 0), 1);
 }
 
-MODULE_AUTHOR("Microtrust");
-MODULE_LICENSE("Dual BSD/GPL");
 
 module_param(fp_major, int, 0444);
 
-module_init(fp_init);
-module_exit(fp_exit);

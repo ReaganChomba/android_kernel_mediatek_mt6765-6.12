@@ -140,7 +140,7 @@ unsigned long create_cancel_fdrv(int buff_size)
 	}
 
 #ifdef UT_DMA_ZONE
-	temp_addr = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA,
+	temp_addr = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(buff_size, SZ_4K)));
 #else
 	temp_addr = (unsigned long) __get_free_pages(GFP_KERNEL,

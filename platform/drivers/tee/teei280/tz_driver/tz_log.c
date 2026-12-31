@@ -18,6 +18,7 @@
 
 #include <linux/platform_device.h>
 #include <linux/notifier.h>
+#include <linux/panic_notifier.h>	/* X652 6.12: panic_notifier_list moved here */
 #include <linux/slab.h>
 #include <linux/mm.h>
 #include <linux/log2.h>
@@ -293,7 +294,7 @@ int tz_log_probe(struct platform_device *pdev)
 	spin_lock_init(&s->lock);
 	s->dev = &pdev->dev;
 	s->get = 0;
-	s->log_pages = alloc_pages(GFP_KERNEL | __GFP_ZERO | GFP_DMA,
+	s->log_pages = alloc_pages(GFP_KERNEL | __GFP_ZERO | GFP_DMA32,
 				   get_order(TZ_LOG_SIZE));
 	if (!s->log_pages) {
 		result = -ENOMEM;
@@ -301,7 +302,7 @@ int tz_log_probe(struct platform_device *pdev)
 	}
 	s->log = page_address(s->log_pages);
 
-	s->boot_log_pages = alloc_pages(GFP_KERNEL | __GFP_ZERO | GFP_DMA,
+	s->boot_log_pages = alloc_pages(GFP_KERNEL | __GFP_ZERO | GFP_DMA32,
 				   get_order(TZ_LOG_SIZE));
 	if (!s->boot_log_pages) {
 		result = -ENOMEM;

@@ -57,7 +57,7 @@ static int create_fdrv(struct teei_fdrv *fdrv)
 	}
 
 #ifdef UT_DMA_ZONE
-	temp_addr = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA,
+	temp_addr = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA32,
 				get_order(ROUND_UP(fdrv->buff_size, SZ_4K)));
 #else
 	temp_addr = (unsigned long) __get_free_pages(GFP_KERNEL,
@@ -170,7 +170,6 @@ void register_fdrv(struct teei_fdrv *fdrv)
 {
 	list_add_tail(&fdrv->list, &fdrv_list);
 }
-EXPORT_SYMBOL(register_fdrv);
 
 int fdrv_notify(struct teei_fdrv *fdrv)
 {
@@ -217,7 +216,6 @@ int fdrv_notify(struct teei_fdrv *fdrv)
 	IMSG_LEAVE();
 	return fdrv_ent.retVal;
 }
-EXPORT_SYMBOL(fdrv_notify);
 
 int create_all_fdrv(void)
 {

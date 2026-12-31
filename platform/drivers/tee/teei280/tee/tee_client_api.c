@@ -29,31 +29,88 @@
 
 #include "tee_private.h"
 #include "tee.h"
+#include "x652_kds.h"
 
 /* How many device sequence numbers will be tried before giving up */
 #define TEEC_MAX_DEV_SEQ	10
 #define DEFAULT_CAPABILITY "bta_loader"
 
+/*
+ * X652 6.12: set_fs(KERNEL_DS) is gone; the task is marked for the same
+ * window instead and tee_core.c's user copies honour the mark (x652_kds.h).
+ */
+#define TEEI_KDS_SLOTS	16
+static DEFINE_SPINLOCK(teei_kds_lock);
+static struct task_struct *teei_kds_tasks[TEEI_KDS_SLOTS];
+
+void teei_kds_enter(void)
+{
+	int i;
+
+	for (;;) {
+		spin_lock(&teei_kds_lock);
+		for (i = 0; i < TEEI_KDS_SLOTS; i++) {
+			if (!teei_kds_tasks[i]) {
+				teei_kds_tasks[i] = current;
+				spin_unlock(&teei_kds_lock);
+				return;
+			}
+		}
+		spin_unlock(&teei_kds_lock);
+		/* more than TEEI_KDS_SLOTS kernel callers at once: wait for a slot */
+		cond_resched();
+	}
+}
+
+void teei_kds_exit(void)
+{
+	int i;
+
+	spin_lock(&teei_kds_lock);
+	for (i = 0; i < TEEI_KDS_SLOTS; i++) {
+		if (teei_kds_tasks[i] == current) {
+			teei_kds_tasks[i] = NULL;
+			break;
+		}
+	}
+	spin_unlock(&teei_kds_lock);
+}
+
+bool teei_kds_active(void)
+{
+	bool found = false;
+	int i;
+
+	spin_lock(&teei_kds_lock);
+	for (i = 0; i < TEEI_KDS_SLOTS; i++) {
+		if (teei_kds_tasks[i] == current) {
+			found = true;
+			break;
+		}
+	}
+	spin_unlock(&teei_kds_lock);
+	return found;
+}
+
 static inline long ioctl(struct file *filp, unsigned int cmd, void *arg)
 {
 	long ret;
-	mm_segment_t old_fs;
 
 	if (!filp)
 		return -EBADF;
 
-	old_fs = get_fs();
-	set_fs(KERNEL_DS);
+	teei_kds_enter();
 
 	ret = filp->f_op->compat_ioctl(filp, cmd, (unsigned long)arg);
-	set_fs(old_fs);
+	teei_kds_exit();
 
 	return ret;
 }
 
 static inline int close(int fd)
 {
-	return __close_fd(current->files, fd);
+	/* 4.9: __close_fd(current->files, fd) */
+	return close_fd(fd);
 }
 
 static DEFINE_MUTEX(teec_mutex);
@@ -70,16 +127,12 @@ static inline void teec_mutex_unlock(struct mutex *mu)
 
 static struct file *teec_open_dev(const char *devname, const char *capabilities)
 {
-	mm_segment_t old_fs;
 	struct file *file;
 	struct tee_ioctl_set_hostname_arg arg;
 	int err;
 
-	old_fs = get_fs();
-	set_fs(KERNEL_DS);
-
+	/* 4.9 wrapped this in set_fs(KERNEL_DS); filp_open() takes a kernel name now */
 	file = filp_open(devname, O_RDWR, 0);
-	set_fs(old_fs);
 
 	if (IS_ERR_OR_NULL(file))
 		return file;
@@ -143,14 +196,12 @@ TEEC_Result TEEC_InitializeContext(const char *name, struct TEEC_Context *ctx)
 
 	return TEEC_ERROR_ITEM_NOT_FOUND;
 }
-EXPORT_SYMBOL(TEEC_InitializeContext);
 
 void TEEC_FinalizeContext(struct TEEC_Context *ctx)
 {
 	if (ctx)
 		filp_close(ctx->fd, NULL);
 }
-EXPORT_SYMBOL(TEEC_FinalizeContext);
 
 static TEEC_Result teec_pre_process_tmpref(struct TEEC_Context *ctx,
 			uint32_t param_type,
@@ -536,7 +587,6 @@ out:
 		*ret_origin = eorig;
 	return res;
 }
-EXPORT_SYMBOL(TEEC_OpenSession);
 
 void TEEC_CloseSession(struct TEEC_Session *session)
 {
@@ -550,7 +600,6 @@ void TEEC_CloseSession(struct TEEC_Session *session)
 		IMSG_ERROR("Failed to close session 0x%x",
 				session->session_id);
 }
-EXPORT_SYMBOL(TEEC_CloseSession);
 
 TEEC_Result TEEC_InvokeCommand(struct TEEC_Session *session, uint32_t cmd_id,
 		struct TEEC_Operation *operation, uint32_t *error_origin)
@@ -614,7 +663,6 @@ out:
 		*error_origin = eorig;
 	return res;
 }
-EXPORT_SYMBOL(TEEC_InvokeCommand);
 
 void TEEC_RequestCancellation(struct TEEC_Operation *operation)
 {
@@ -639,7 +687,6 @@ void TEEC_RequestCancellation(struct TEEC_Operation *operation)
 	if (ret)
 		IMSG_ERROR("TEE_IOC_CANCEL: %d", ret);
 }
-EXPORT_SYMBOL(TEEC_RequestCancellation);
 
 TEEC_Result TEEC_RegisterSharedMemory(struct TEEC_Context *ctx,
 					struct TEEC_SharedMemory *shm)
@@ -678,7 +725,6 @@ TEEC_Result TEEC_RegisterSharedMemory(struct TEEC_Context *ctx,
 	shm->registered_fd = -1;
 	return TEEC_SUCCESS;
 }
-EXPORT_SYMBOL(TEEC_RegisterSharedMemory);
 
 TEEC_Result TEEC_RegisterSharedMemoryFileDescriptor(struct TEEC_Context *ctx,
 						struct TEEC_SharedMemory *shm,
@@ -707,7 +753,6 @@ TEEC_Result TEEC_RegisterSharedMemoryFileDescriptor(struct TEEC_Context *ctx,
 	shm->size = data.size;
 	return TEEC_SUCCESS;
 }
-EXPORT_SYMBOL(TEEC_RegisterSharedMemoryFileDescriptor);
 
 TEEC_Result TEEC_AllocateSharedMemory(struct TEEC_Context *ctx,
 					struct TEEC_SharedMemory *shm)
@@ -747,7 +792,6 @@ TEEC_Result TEEC_AllocateSharedMemory(struct TEEC_Context *ctx,
 	shm->registered_fd = -1;
 	return TEEC_SUCCESS;
 }
-EXPORT_SYMBOL(TEEC_AllocateSharedMemory);
 
 void TEEC_ReleaseSharedMemory(struct TEEC_SharedMemory *shm)
 {
@@ -769,4 +813,3 @@ void TEEC_ReleaseSharedMemory(struct TEEC_SharedMemory *shm)
 	shm->buffer = NULL;
 	shm->registered_fd = -1;
 }
-EXPORT_SYMBOL(TEEC_ReleaseSharedMemory);

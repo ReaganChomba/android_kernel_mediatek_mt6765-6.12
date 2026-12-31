@@ -27,6 +27,7 @@
 #include <asm/cacheflush.h>
 #include <imsg_log.h>
 #include "tee_private.h"
+#include "x652_kds.h"
 #include "capi_proxy.h"
 
 #define TEE_NUM_DEVICES	32
@@ -120,7 +121,7 @@ static int tee_ioctl_version(struct tee_context *ctx,
 	if (ctx->teedev->desc->flags & TEE_DESC_PRIVILEGED)
 		vers.gen_caps |= TEE_GEN_CAP_PRIVILEGED;
 
-	if (copy_to_user(uvers, &vers, sizeof(vers)))
+	if (teei_copy_to_user(uvers, &vers, sizeof(vers)))
 		return -EFAULT;
 
 	return 0;
@@ -133,7 +134,7 @@ static int tee_ioctl_shm_alloc(struct tee_context *ctx,
 	struct tee_ioctl_shm_alloc_data data;
 	struct tee_shm *shm;
 
-	if (copy_from_user(&data, udata, sizeof(data)))
+	if (teei_copy_from_user(&data, udata, sizeof(data)))
 		return -EFAULT;
 
 	/* Currently no input flags are supported */
@@ -150,7 +151,7 @@ static int tee_ioctl_shm_alloc(struct tee_context *ctx,
 	data.flags = shm->flags;
 	data.size = shm->size;
 
-	if (copy_to_user(udata, &data, sizeof(data)))
+	if (teei_copy_to_user(udata, &data, sizeof(data)))
 		ret = -EFAULT;
 	else
 		ret = tee_shm_get_fd(shm);
@@ -183,7 +184,7 @@ static int tee_ioctl_shm_kern_op(struct tee_context *ctx,
 	struct tee_ioctl_shm_kern_op_arg data;
 	struct tee_shm *shm;
 
-	if (copy_from_user(&data, udata, sizeof(data)))
+	if (teei_copy_from_user(&data, udata, sizeof(data)))
 		return -EFAULT;
 
 
@@ -203,7 +204,7 @@ static int tee_ioctl_shm_kern_op(struct tee_context *ctx,
 		goto out;
 	}
 
-	if (copy_to_user(udata, &data, sizeof(data)))
+	if (teei_copy_to_user(udata, &data, sizeof(data)))
 		ret = -EFAULT;
 
 	/*
@@ -229,7 +230,7 @@ static int params_from_user(struct tee_context *ctx, struct tee_param *params,
 		struct tee_shm *shm;
 		struct tee_ioctl_param ip;
 
-		if (copy_from_user(&ip, uparams + n, sizeof(ip)))
+		if (teei_copy_from_user(&ip, uparams + n, sizeof(ip)))
 			return -EFAULT;
 
 		/* All unused attribute bits has to be zero */
@@ -286,14 +287,14 @@ static int params_to_user(struct tee_ioctl_param __user *uparams,
 		switch (p->attr) {
 		case TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT:
 		case TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INOUT:
-			if (put_user(p->u.value.a, &up->a) ||
-			    put_user(p->u.value.b, &up->b) ||
-			    put_user(p->u.value.c, &up->c))
+			if (teei_put_user(p->u.value.a, &up->a) ||
+			    teei_put_user(p->u.value.b, &up->b) ||
+			    teei_put_user(p->u.value.c, &up->c))
 				return -EFAULT;
 			break;
 		case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT:
 		case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT:
-			if (put_user((u64)p->u.memref.size, &up->b))
+			if (teei_put_user((u64)p->u.memref.size, &up->b))
 				return -EFAULT;
 		default:
 			break;
@@ -317,7 +318,7 @@ static int tee_ioctl_open_session(struct tee_context *ctx,
 	if (!ctx->teedev->desc->ops->open_session)
 		return -EINVAL;
 
-	if (copy_from_user(&buf, ubuf, sizeof(buf)))
+	if (teei_copy_from_user(&buf, ubuf, sizeof(buf)))
 		return -EFAULT;
 
 	if (buf.buf_len > TEE_MAX_ARG_SIZE ||
@@ -325,7 +326,7 @@ static int tee_ioctl_open_session(struct tee_context *ctx,
 		return -EINVAL;
 
 	uarg = u64_to_user_ptr(buf.buf_ptr);
-	if (copy_from_user(&arg, uarg, sizeof(arg)))
+	if (teei_copy_from_user(&arg, uarg, sizeof(arg)))
 		return -EFAULT;
 
 	if (sizeof(arg) + TEE_IOCTL_PARAM_SIZE(arg.num_params) != buf.buf_len)
@@ -347,9 +348,9 @@ static int tee_ioctl_open_session(struct tee_context *ctx,
 		goto out;
 	have_session = true;
 
-	if (put_user(arg.session, &uarg->session) ||
-	    put_user(arg.ret, &uarg->ret) ||
-	    put_user(arg.ret_origin, &uarg->ret_origin)) {
+	if (teei_put_user(arg.session, &uarg->session) ||
+	    teei_put_user(arg.ret, &uarg->ret) ||
+	    teei_put_user(arg.ret_origin, &uarg->ret_origin)) {
 		rc = -EFAULT;
 		goto out;
 	}
@@ -388,7 +389,7 @@ static int tee_ioctl_invoke(struct tee_context *ctx,
 	if (!ctx->teedev->desc->ops->invoke_func)
 		return -EINVAL;
 
-	if (copy_from_user(&buf, ubuf, sizeof(buf)))
+	if (teei_copy_from_user(&buf, ubuf, sizeof(buf)))
 		return -EFAULT;
 
 	if (buf.buf_len > TEE_MAX_ARG_SIZE ||
@@ -396,7 +397,7 @@ static int tee_ioctl_invoke(struct tee_context *ctx,
 		return -EINVAL;
 
 	uarg = u64_to_user_ptr(buf.buf_ptr);
-	if (copy_from_user(&arg, uarg, sizeof(arg)))
+	if (teei_copy_from_user(&arg, uarg, sizeof(arg)))
 		return -EFAULT;
 
 	if (sizeof(arg) + TEE_IOCTL_PARAM_SIZE(arg.num_params) != buf.buf_len)
@@ -417,8 +418,8 @@ static int tee_ioctl_invoke(struct tee_context *ctx,
 	if (rc)
 		goto out;
 
-	if (put_user(arg.ret, &uarg->ret) ||
-	    put_user(arg.ret_origin, &uarg->ret_origin)) {
+	if (teei_put_user(arg.ret, &uarg->ret) ||
+	    teei_put_user(arg.ret_origin, &uarg->ret_origin)) {
 		rc = -EFAULT;
 		goto out;
 	}
@@ -443,7 +444,7 @@ static int tee_ioctl_cancel(struct tee_context *ctx,
 	if (!ctx->teedev->desc->ops->cancel_req)
 		return -EINVAL;
 
-	if (copy_from_user(&arg, uarg, sizeof(arg)))
+	if (teei_copy_from_user(&arg, uarg, sizeof(arg)))
 		return -EFAULT;
 
 	return ctx->teedev->desc->ops->cancel_req(ctx, arg.cancel_id,
@@ -459,7 +460,7 @@ tee_ioctl_close_session(struct tee_context *ctx,
 	if (!ctx->teedev->desc->ops->close_session)
 		return -EINVAL;
 
-	if (copy_from_user(&arg, uarg, sizeof(arg)))
+	if (teei_copy_from_user(&arg, uarg, sizeof(arg)))
 		return -EFAULT;
 
 	return ctx->teedev->desc->ops->close_session(ctx, arg.session);
@@ -502,7 +503,7 @@ static int params_to_supp(struct tee_context *ctx,
 			break;
 		}
 
-		if (copy_to_user(uparams + n, &ip, sizeof(ip)))
+		if (teei_copy_to_user(uparams + n, &ip, sizeof(ip)))
 			return -EFAULT;
 	}
 
@@ -522,7 +523,7 @@ static int tee_ioctl_supp_recv(struct tee_context *ctx,
 	if (!ctx->teedev->desc->ops->supp_recv)
 		return -EINVAL;
 
-	if (copy_from_user(&buf, ubuf, sizeof(buf)))
+	if (teei_copy_from_user(&buf, ubuf, sizeof(buf)))
 		return -EFAULT;
 
 	if (buf.buf_len > TEE_MAX_ARG_SIZE ||
@@ -530,7 +531,7 @@ static int tee_ioctl_supp_recv(struct tee_context *ctx,
 		return -EINVAL;
 
 	uarg = u64_to_user_ptr(buf.buf_ptr);
-	if (get_user(num_params, &uarg->num_params))
+	if (teei_get_user(num_params, &uarg->num_params))
 		return -EFAULT;
 
 	if (sizeof(*uarg) + TEE_IOCTL_PARAM_SIZE(num_params) != buf.buf_len)
@@ -548,8 +549,8 @@ static int tee_ioctl_supp_recv(struct tee_context *ctx,
 	if (rc)
 		goto out;
 
-	if (put_user(func, &uarg->func) ||
-	    put_user(num_params, &uarg->num_params)) {
+	if (teei_put_user(func, &uarg->func) ||
+	    teei_put_user(num_params, &uarg->num_params)) {
 		rc = -EFAULT;
 		goto out;
 	}
@@ -569,7 +570,7 @@ static int params_from_supp(struct tee_param *params, size_t num_params,
 		struct tee_param *p = params + n;
 		struct tee_ioctl_param ip;
 
-		if (copy_from_user(&ip, uparams + n, sizeof(ip)))
+		if (teei_copy_from_user(&ip, uparams + n, sizeof(ip)))
 			return -EFAULT;
 
 		/* All unused attribute bits has to be zero */
@@ -620,7 +621,7 @@ static int tee_ioctl_supp_send(struct tee_context *ctx,
 	if (!ctx->teedev->desc->ops->supp_send)
 		return -EINVAL;
 
-	if (copy_from_user(&buf, ubuf, sizeof(buf)))
+	if (teei_copy_from_user(&buf, ubuf, sizeof(buf)))
 		return -EFAULT;
 
 	if (buf.buf_len > TEE_MAX_ARG_SIZE ||
@@ -628,8 +629,8 @@ static int tee_ioctl_supp_send(struct tee_context *ctx,
 		return -EINVAL;
 
 	uarg = u64_to_user_ptr(buf.buf_ptr);
-	if (get_user(ret, &uarg->ret) ||
-	    get_user(num_params, &uarg->num_params))
+	if (teei_get_user(ret, &uarg->ret) ||
+	    teei_get_user(num_params, &uarg->num_params))
 		return -EFAULT;
 
 	if (sizeof(*uarg) + TEE_IOCTL_PARAM_SIZE(num_params) > buf.buf_len)
@@ -654,7 +655,7 @@ static int tee_ioctl_set_hostname(struct tee_context *ctx,
 {
 	struct tee_ioctl_set_hostname_arg arg;
 
-	if (copy_from_user(&arg, uarg, sizeof(arg)))
+	if (teei_copy_from_user(&arg, uarg, sizeof(arg)))
 		return -EFAULT;
 
 	memcpy(ctx->hostname, arg.hostname, TEE_MAX_HOSTNAME_SIZE-1);
@@ -810,7 +811,6 @@ err:
 	kfree(teedev);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(tee_device_alloc);
 
 static ssize_t implementation_id_show(struct device *dev,
 				      struct device_attribute *attr, char *buf)
@@ -884,7 +884,6 @@ err_device_add:
 	cdev_del(&teedev->cdev);
 	return rc;
 }
-EXPORT_SYMBOL_GPL(tee_device_register);
 
 void tee_device_put(struct tee_device *teedev)
 {
@@ -943,7 +942,6 @@ void tee_device_unregister(struct tee_device *teedev)
 
 	put_device(&teedev->dev);
 }
-EXPORT_SYMBOL_GPL(tee_device_unregister);
 
 /**
  * tee_get_drvdata() - Return driver_data pointer
@@ -954,7 +952,6 @@ void *tee_get_drvdata(struct tee_device *teedev)
 {
 	return dev_get_drvdata(&teedev->dev);
 }
-EXPORT_SYMBOL_GPL(tee_get_drvdata);
 
 struct match_dev_data {
 	struct tee_ioctl_version_data *vers;
@@ -1001,20 +998,17 @@ struct tee_context *tee_client_open_context(struct tee_context *start,
 	put_device(put_dev);
 	return ctx;
 }
-EXPORT_SYMBOL_GPL(tee_client_open_context);
 
 void tee_client_close_context(struct tee_context *ctx)
 {
 	teedev_close_context(ctx);
 }
-EXPORT_SYMBOL_GPL(tee_client_close_context);
 
 void tee_client_get_version(struct tee_context *ctx,
 			struct tee_ioctl_version_data *vers)
 {
 	ctx->teedev->desc->ops->get_version(ctx->teedev, vers);
 }
-EXPORT_SYMBOL_GPL(tee_client_get_version);
 
 
 int tee_client_open_session(struct tee_context *ctx,
@@ -1025,7 +1019,6 @@ int tee_client_open_session(struct tee_context *ctx,
 		return -EINVAL;
 	return ctx->teedev->desc->ops->open_session(ctx, arg, param);
 }
-EXPORT_SYMBOL_GPL(tee_client_open_session);
 
 int tee_client_close_session(struct tee_context *ctx, u32 session)
 {
@@ -1033,7 +1026,6 @@ int tee_client_close_session(struct tee_context *ctx, u32 session)
 		return -EINVAL;
 	return ctx->teedev->desc->ops->close_session(ctx, session);
 }
-EXPORT_SYMBOL_GPL(tee_client_close_session);
 
 int tee_client_invoke_func(struct tee_context *ctx,
 			struct tee_ioctl_invoke_arg *arg,
@@ -1043,13 +1035,12 @@ int tee_client_invoke_func(struct tee_context *ctx,
 		return -EINVAL;
 	return ctx->teedev->desc->ops->invoke_func(ctx, arg, param);
 }
-EXPORT_SYMBOL_GPL(tee_client_invoke_func);
 
-static int __init tee_init(void)
+int tee_init(void)	/* X652: no __init, called from x652_teei.c */
 {
 	int rc;
 
-	tee_class = class_create(THIS_MODULE, "tee");
+	tee_class = class_create("tee");
 	if (IS_ERR(tee_class)) {
 		IMSG_ERROR("couldn't create class\n");
 		return PTR_ERR(tee_class);
@@ -1065,17 +1056,11 @@ static int __init tee_init(void)
 	return rc;
 }
 
-static void __exit tee_exit(void)
+void tee_exit(void)
 {
 	class_destroy(tee_class);
 	tee_class = NULL;
 	unregister_chrdev_region(tee_devt, TEE_NUM_DEVICES);
 }
 
-subsys_initcall(tee_init);
-module_exit(tee_exit);
 
-MODULE_AUTHOR("MICROTRUST");
-MODULE_DESCRIPTION("TEE Driver");
-MODULE_VERSION("1.0");
-MODULE_LICENSE("GPL v2");

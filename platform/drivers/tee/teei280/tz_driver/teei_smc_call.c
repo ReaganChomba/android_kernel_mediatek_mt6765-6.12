@@ -127,7 +127,6 @@ int teei_forward_call(u32 cmd, unsigned long cmd_addr, int size)
 
 	return 0;
 }
-EXPORT_SYMBOL(teei_forward_call);
 
 /**
  * @brief

@@ -43,6 +43,12 @@
 #include <linux/smp.h>
 #include <linux/cpu.h>
 #include <linux/of_platform.h>
+#include <linux/cpuhotplug.h>
+#include <linux/suspend.h>
+
+#ifndef CPU_DOWN_PREPARE
+#define CPU_DOWN_PREPARE	0x0005	/* 4.9 include/linux/cpu.h:70 */
+#endif
 
 #include "teei_client.h"
 #include "teei_common.h"
@@ -174,9 +180,20 @@ static int current_cpu_id;
 #if !defined(CONFIG_ARCH_MT6580) && !defined(CONFIG_ARCH_MT6570)
 static int tz_driver_cpu_callback(struct notifier_block *nfb,
 		unsigned long action, void *hcpu);
-static struct notifier_block tz_driver_cpu_notifer = {
-	.notifier_call = tz_driver_cpu_callback,
-};
+/*
+ * X652 6.12: register_cpu_notifier() is gone. The 4.9 callback only acts on
+ * CPU_DOWN_PREPARE(_FROZEN), i.e. before a CPU goes offline; a dynamic
+ * CPUHP_AP_ONLINE_DYN state's teardown runs at that point, and calls the same
+ * callback with CPU_DOWN_PREPARE.
+ */
+static enum cpuhp_state tz_driver_cpuhp_state;
+
+static int tz_driver_cpu_down_prepare(unsigned int cpu)
+{
+	tz_driver_cpu_callback(NULL, CPU_DOWN_PREPARE,
+			(void *)(unsigned long)cpu);
+	return 0;
+}
 #endif
 
 #ifdef TUI_SUPPORT
@@ -202,8 +219,7 @@ struct boot_switch_core_struct {
 	unsigned long to;
 };
 
-asmlinkage long sys_setpriority(int which, int who, int niceval);
-asmlinkage long sys_getpriority(int which, int who);
+/* X652 6.12: 4.9 declared sys_setpriority/sys_getpriority here; never called. */
 
 int forward_call_flag;
 int irq_call_flag;
@@ -224,8 +240,7 @@ static struct class *config_driver_class;
 
 struct teei_contexts_head_t  teei_contexts_head;
 
-struct timeval stime;
-struct timeval etime;
+/* X652 6.12: 4.9 struct timeval stime/etime here were never used (timeval is gone). */
 struct smc_call_struct smc_call_entry;
 struct task_struct *teei_switch_task;
 static struct cpumask mask = { CPU_BITS_NONE };
@@ -238,7 +253,6 @@ struct init_cmdbuf_struct init_cmdbuf_entry;
 struct boot_switch_core_struct boot_switch_core_entry;
 
 DECLARE_COMPLETION(global_down_lock);
-EXPORT_SYMBOL_GPL(global_down_lock);
 DEFINE_KTHREAD_WORKER(ut_fastcall_worker);
 
 struct semaphore smc_lock;
@@ -283,7 +297,7 @@ void *tz_malloc(size_t size, int flags)
 void *tz_malloc_shared_mem(size_t size, int flags)
 {
 #ifdef UT_DMA_ZONE
-	return (void *) __get_free_pages(flags | GFP_DMA,
+	return (void *) __get_free_pages(flags | GFP_DMA32,
 					get_order(ROUND_UP(size, SZ_4K)));
 #else
 	return (void *) __get_free_pages(flags,
@@ -296,9 +310,27 @@ void tz_free_shared_mem(void *addr, size_t size)
 	free_pages((unsigned long)addr, get_order(ROUND_UP(size, SZ_4K)));
 }
 
+/*
+ * X652 6.12: 4.9 callers pass &pm_mutex, the kernel's system sleep mutex
+ * (4.9 include/linux/suspend.h:411; lock_system_sleep() there is
+ * mutex_lock(&pm_mutex), :441-445), so secure calls and system suspend exclude each
+ * other. 6.12 renamed it system_transition_mutex and does not export it; the
+ * exported lock_system_sleep()/unlock_system_sleep() take that same mutex.
+ * pm_mutex below only identifies that case. The holder keeps the flags of
+ * lock_system_sleep(); the mutex serialises holders.
+ */
+DEFINE_MUTEX(pm_mutex);
+static unsigned int ut_pm_sleep_flags;
+
 void ut_pm_mutex_lock(struct mutex *lock)
 {
 	/* add_work_entry(LOCK_PM_MUTEX, (unsigned long)lock); */
+	if (lock == &pm_mutex) {
+		unsigned int flags = lock_system_sleep();
+
+		ut_pm_sleep_flags = flags;
+		return;
+	}
 	mutex_lock(lock);
 }
 
@@ -306,6 +338,10 @@ void ut_pm_mutex_lock(struct mutex *lock)
 void ut_pm_mutex_unlock(struct mutex *lock)
 {
 	/* add_work_entry(UNLOCK_PM_MUTEX, (unsigned long)lock); */
+	if (lock == &pm_mutex) {
+		unlock_system_sleep(ut_pm_sleep_flags);
+		return;
+	}
 	mutex_unlock(lock);
 }
 
@@ -519,7 +555,6 @@ static int tz_driver_cpu_callback(struct notifier_block *self,
 
 	switch (action) {
 	case CPU_DOWN_PREPARE:
-	case CPU_DOWN_PREPARE_FROZEN:
 		if (cpu == sched_cpu) {
 			IMSG_DEBUG("cpu down prepare for %d.\n", cpu);
 			add_work_entry(SWITCH_CORE,
@@ -628,7 +663,7 @@ int set_soter_version(void)
 long create_cmd_buff(void)
 {
 #ifdef UT_DMA_ZONE
-	message_buff = (unsigned long)__get_free_pages(GFP_KERNEL | GFP_DMA,
+	message_buff = (unsigned long)__get_free_pages(GFP_KERNEL | GFP_DMA32,
 				get_order(ROUND_UP(MESSAGE_LENGTH, SZ_4K)));
 #else
 	message_buff = (unsigned long)__get_free_pages(GFP_KERNEL,
@@ -641,7 +676,7 @@ long create_cmd_buff(void)
 	}
 #ifdef UT_DMA_ZONE
 	fdrv_message_buff = (unsigned long)__get_free_pages(
-				GFP_KERNEL | GFP_DMA,
+				GFP_KERNEL | GFP_DMA32,
 				get_order(ROUND_UP(MESSAGE_LENGTH, SZ_4K)));
 #else
 	fdrv_message_buff = (unsigned long)__get_free_pages(GFP_KERNEL,
@@ -660,7 +695,7 @@ long create_cmd_buff(void)
 
 #ifdef UT_DMA_ZONE
 	bdrv_message_buff = (unsigned long)__get_free_pages(
-				GFP_KERNEL | GFP_DMA,
+				GFP_KERNEL | GFP_DMA32,
 				get_order(ROUND_UP(MESSAGE_LENGTH, SZ_4K)));
 #else
 	bdrv_message_buff = (unsigned long)__get_free_pages(GFP_KERNEL,
@@ -831,7 +866,7 @@ static int init_teei_framework(void)
 	TEEI_BOOT_FOOTPRINT("TEEI WorkQueue Created");
 
 #ifdef UT_DMA_ZONE
-	boot_vfs_addr = (unsigned long)__get_free_pages(GFP_KERNEL | GFP_DMA,
+	boot_vfs_addr = (unsigned long)__get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(VFS_SIZE, SZ_4K)));
 #else
 	boot_vfs_addr = (unsigned long) __get_free_pages(GFP_KERNEL,
@@ -925,7 +960,6 @@ int is_teei_ready(void)
 {
 	return teei_flags;
 }
-EXPORT_SYMBOL(is_teei_ready);
 
 static long teei_config_ioctl(struct file *file,
 				unsigned int cmd, unsigned long arg)
@@ -1057,7 +1091,7 @@ static int teei_config_init(void)
 		return retVal;
 	}
 
-	config_driver_class = class_create(THIS_MODULE, TEEI_CONFIG_DEV);
+	config_driver_class = class_create(TEEI_CONFIG_DEV);
 	if (IS_ERR(config_driver_class)) {
 		retVal = -ENOMEM;
 		IMSG_ERROR("class_create failed %x\n", retVal);
@@ -1835,15 +1869,9 @@ void show_utdriver_lock_status(void)
 		up(&smc_lock);
 	}
 
-	retVal = mutex_trylock(&pm_mutex);
-	if (retVal == 0)
-		IMSG_PRINTK("[%s][%d] pm_mutex is locked\n",
+	/* X652 6.12: system_transition_mutex cannot be inspected from a module */
+	IMSG_PRINTK("[%s][%d] pm_mutex is the system sleep lock (not shown)\n",
 							__func__, __LINE__);
-	else {
-		IMSG_PRINTK("[%s][%d] pm_mutex is unlocked\n",
-							__func__, __LINE__);
-		mutex_unlock(&pm_mutex);
-	}
 
 	IMSG_PRINTK("[%s][%d] how_utdriver_lock_status end.\n",
 							__func__, __LINE__);
@@ -1895,7 +1923,7 @@ static int teei_client_mmap(struct file *filp, struct vm_area_struct *vma)
 		return -ENOMEM;
 	}
 
-	vma->vm_flags = vma->vm_flags | VM_IO;
+	vm_flags_set(vma, VM_IO);	/* 4.9: vma->vm_flags |= VM_IO */
 
 	/* Remap the free pages to the VMA */
 	retVal = remap_pfn_range(vma, vma->vm_start,
@@ -1983,10 +2011,9 @@ static int teei_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int teei_remove(struct platform_device *pdev)
+static void teei_remove(struct platform_device *pdev)
 {
 	remove_sysfs(pdev);
-	return 0;
 }
 
 static const struct of_device_id teei_of_ids[] = {
@@ -2013,7 +2040,7 @@ static struct platform_driver teei_driver = {
  * initialize service framework
  * @return
  */
-static int teei_client_init(void)
+int teei_client_init(void)
 {
 	int ret_code = 0;
 	struct device *class_dev = NULL;
@@ -2062,7 +2089,7 @@ static int teei_client_init(void)
 		goto del_pdev;
 	}
 
-	driver_class = class_create(THIS_MODULE, TEEI_CLIENT_DEV);
+	driver_class = class_create(TEEI_CLIENT_DEV);
 	if (IS_ERR(driver_class)) {
 		ret_code = -ENOMEM;
 		IMSG_ERROR("class_create failed %x\n", ret_code);
@@ -2128,7 +2155,13 @@ static int teei_client_init(void)
 #if defined(CONFIG_ARCH_MT6580) || defined(CONFIG_ARCH_MT6570)
 	/* Core migration not supported */
 #else
-	register_cpu_notifier(&tz_driver_cpu_notifer);
+	ret_code = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
+			"x652/teei:online", NULL, tz_driver_cpu_down_prepare);
+	if (ret_code < 0)
+		IMSG_ERROR("cpuhp_setup_state_nocalls failed %d\n", ret_code);
+	else
+		tz_driver_cpuhp_state = ret_code;
+	ret_code = 0;
 
 	IMSG_DEBUG("after  register cpu notify\n");
 #endif
@@ -2166,9 +2199,13 @@ return_fn:
 /**
  * @brief
  */
-static void teei_client_exit(void)
+void teei_client_exit(void)
 {
 	IMSG_INFO("teei_client exit");
+#if !defined(CONFIG_ARCH_MT6580) && !defined(CONFIG_ARCH_MT6570)
+	if (tz_driver_cpuhp_state > 0)
+		cpuhp_remove_state_nocalls(tz_driver_cpuhp_state);
+#endif
 #ifdef TUI_SUPPORT
 	unregister_reboot_notifier(&tui_notifier);
 #endif
@@ -2186,12 +2223,6 @@ static void teei_client_exit(void)
 }
 
 
-MODULE_LICENSE("GPL v2");
-MODULE_AUTHOR("TEEI <www.microtrust.com>");
-MODULE_DESCRIPTION("TEEI Agent");
-MODULE_VERSION("1.00");
 
-module_init(teei_client_init);
 
-module_exit(teei_client_exit);
 

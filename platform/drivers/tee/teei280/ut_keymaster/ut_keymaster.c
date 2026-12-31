@@ -207,7 +207,7 @@ int keymaster_init(void)
 		return result;
 
 	driver_class = NULL;
-	driver_class = class_create(THIS_MODULE, DEV_NAME);
+	driver_class = class_create(DEV_NAME);
 	if (IS_ERR(driver_class)) {
 		result = -ENOMEM;
 		IMSG_ERROR("ut_keymaster class_create failed %d.\n", result);
@@ -253,7 +253,3 @@ void keymaster_exit(void)
 	unregister_chrdev_region(MKDEV(keymaster_major, 0), 1);
 }
 
-MODULE_AUTHOR("Microtrust");
-MODULE_LICENSE("Dual BSD/GPL");
-module_init(keymaster_init);
-module_exit(keymaster_exit);

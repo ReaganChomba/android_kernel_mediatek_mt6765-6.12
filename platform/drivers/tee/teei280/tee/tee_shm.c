@@ -44,7 +44,8 @@ static void tee_shm_release(struct tee_shm *shm)
 		struct tee_shm_dmabuf_ref *ref;
 
 		ref = container_of(shm, struct tee_shm_dmabuf_ref, shm);
-		dma_buf_unmap_attachment(ref->attach, ref->sgt,
+		/* 6.12: the unlocked variant takes the reservation lock as 4.9 did */
+		dma_buf_unmap_attachment_unlocked(ref->attach, ref->sgt,
 					 DMA_BIDIRECTIONAL);
 		dma_buf_detach(shm->dmabuf, ref->attach);
 		dma_buf_put(ref->dmabuf);
@@ -82,15 +83,7 @@ static void tee_shm_op_release(struct dma_buf *dmabuf)
 	tee_shm_release(shm);
 }
 
-static void *tee_shm_op_kmap_atomic(struct dma_buf *dmabuf, unsigned long pgnum)
-{
-	return NULL;
-}
-
-static void *tee_shm_op_kmap(struct dma_buf *dmabuf, unsigned long pgnum)
-{
-	return NULL;
-}
+/* X652 6.12: dma_buf_ops lost .kmap/.kmap_atomic (4.9 returned NULL from both). */
 
 static int tee_shm_op_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
@@ -101,12 +94,10 @@ static int tee_shm_op_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 			       size, vma->vm_page_prot);
 }
 
-static struct dma_buf_ops tee_shm_dma_buf_ops = {
+static const struct dma_buf_ops tee_shm_dma_buf_ops = {
 	.map_dma_buf = tee_shm_op_map_dma_buf,
 	.unmap_dma_buf = tee_shm_op_unmap_dma_buf,
 	.release = tee_shm_op_release,
-	.kmap_atomic = tee_shm_op_kmap_atomic,
-	.kmap = tee_shm_op_kmap,
 	.mmap = tee_shm_op_mmap,
 };
 
@@ -209,7 +200,6 @@ err_dev_put:
 	tee_device_put(teedev);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(tee_shm_alloc);
 
 /**
  * tee_shm_get_fd() - Increase reference count and return file descriptor
@@ -247,7 +237,6 @@ void tee_shm_free(struct tee_shm *shm)
 	else
 		tee_shm_release(shm);
 }
-EXPORT_SYMBOL_GPL(tee_shm_free);
 
 /**
  * tee_shm_va2pa() - Get physical address of a virtual address
@@ -269,7 +258,6 @@ int tee_shm_va2pa(struct tee_shm *shm, void *va, phys_addr_t *pa)
 	return tee_shm_get_pa(
 			shm, (unsigned long)va - (unsigned long)shm->kaddr, pa);
 }
-EXPORT_SYMBOL_GPL(tee_shm_va2pa);
 
 /**
  * tee_shm_pa2va() - Get virtual address of a physical address
@@ -297,7 +285,6 @@ int tee_shm_pa2va(struct tee_shm *shm, phys_addr_t pa, void **va)
 	}
 	return 0;
 }
-EXPORT_SYMBOL_GPL(tee_shm_pa2va);
 
 /**
  * tee_shm_get_va() - Get virtual address of a shared memory plus an offset
@@ -314,7 +301,6 @@ void *tee_shm_get_va(struct tee_shm *shm, size_t offs)
 		return ERR_PTR(-EINVAL);
 	return (char *)shm->kaddr + offs;
 }
-EXPORT_SYMBOL_GPL(tee_shm_get_va);
 
 /**
  * tee_shm_get_pa() - Get physical address of a shared memory plus an offset
@@ -332,7 +318,6 @@ int tee_shm_get_pa(struct tee_shm *shm, size_t offs, phys_addr_t *pa)
 		*pa = shm->paddr + offs;
 	return 0;
 }
-EXPORT_SYMBOL_GPL(tee_shm_get_pa);
 
 /**
  * tee_shm_get_from_id() - Find shared memory object and increase reference
@@ -359,7 +344,6 @@ struct tee_shm *tee_shm_get_from_id(struct tee_context *ctx, int id)
 	mutex_unlock(&teedev->mutex);
 	return shm;
 }
-EXPORT_SYMBOL_GPL(tee_shm_get_from_id);
 
 /**
  * tee_shm_get_id() - Get id of a shared memory object
@@ -370,7 +354,6 @@ int tee_shm_get_id(struct tee_shm *shm)
 {
 	return shm->id;
 }
-EXPORT_SYMBOL_GPL(tee_shm_get_id);
 
 /**
  * tee_shm_put() - Decrease reference count on a shared memory handle
@@ -381,4 +364,3 @@ void tee_shm_put(struct tee_shm *shm)
 	if (shm->flags & TEE_SHM_DMA_BUF)
 		dma_buf_put(shm->dmabuf);
 }
-EXPORT_SYMBOL_GPL(tee_shm_put);

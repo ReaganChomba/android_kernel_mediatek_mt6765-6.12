@@ -63,7 +63,7 @@ static long create_notify_queue(unsigned long msg_buff, unsigned long size)
 
 	/* Create the double NQ buffer. */
 #ifdef UT_DMA_ZONE
-	nt_t_buffer = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA,
+	nt_t_buffer = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(size, SZ_4K)));
 #else
 	nt_t_buffer = (unsigned long) __get_free_pages(GFP_KERNEL,
@@ -77,7 +77,7 @@ static long create_notify_queue(unsigned long msg_buff, unsigned long size)
 	}
 
 #ifdef UT_DMA_ZONE
-	t_nt_buffer = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA,
+	t_nt_buffer = (unsigned long) __get_free_pages(GFP_KERNEL | GFP_DMA32,
 					get_order(ROUND_UP(size, SZ_4K)));
 #else
 	t_nt_buffer = (unsigned long) __get_free_pages(GFP_KERNEL,

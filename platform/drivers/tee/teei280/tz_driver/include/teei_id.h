@@ -85,6 +85,41 @@ enum teei_cmd_type {
 #define ROUND_UP(N, S) ((((N) + (S) - 1) / (S)) * (S))
 
 #define Cache_line_size 32
+
+#ifdef CONFIG_ARM64
+/*
+ * X652 6.12: the 4.9 arm64 __flush_dcache_area() (clean+invalidate to PoC,
+ * 4.9 arch/arm64/mm/cache.S:92-95 = dcache_by_line_op civac, sy,
+ * asm/assembler.h:369-388, line size from CTR_EL0.DminLine) is not available
+ * to modules in 6.12; the same loop, written like __Invalidate_Dcache_By_Area
+ * below.
+ */
+static inline void teei_flush_dcache_area(void *addr, size_t len)
+{
+	uint64_t temp[2];
+
+	temp[0] = (uint64_t)addr;
+	temp[1] = (uint64_t)addr + len;
+	__asm__ volatile(
+		"ldr x0, [%[temp], #0]\n\t"
+		"ldr x1, [%[temp], #8]\n\t"
+		"mrs    x3, ctr_el0\n\t"
+		"ubfm   x3, x3, #16, #19\n\t"
+		"mov	x2, #4\n\t"
+		"lsl	x2, x2, x3\n\t"
+		"sub	x3, x2, #1\n\t"
+		"bic	x0, x0, x3\n\t"
+		"1:	dc      civac, x0\n\t"
+		"add	x0, x0, x2\n\t"
+		"cmp	x0, x1\n\t"
+		"b.lo	1b\n\t"
+		"dsb	sy\n\t"
+		: :
+		[temp] "r" (temp)
+		: "x0", "x1", "x2", "x3", "memory");
+}
+#define __flush_dcache_area(addr, len) teei_flush_dcache_area(addr, len)
+#endif
 /****************************************************************
  * @brief:
  *     Flush_Dcache_By_Area
