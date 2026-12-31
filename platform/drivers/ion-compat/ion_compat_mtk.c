@@ -185,53 +185,39 @@ static int ion_mm_config_buffer_locked(struct ion_buffer *buffer,
 	return 0;
 }
 
-static enum dma_data_direction ion_sync_to_dir(enum ION_CACHE_SYNC_TYPE type)
+/*
+ * Cache maintenance as 4.9 ion_drv.c does it (ion_cache_sync_kernel, ion_dma_op):
+ *   CLEAN   = dmac_map_area(DMA_TO_DEVICE)      clean
+ *   INVALID = dmac_unmap_area(DMA_FROM_DEVICE)  invalidate
+ *   FLUSH   = __dma_flush_area                  clean + invalidate
+ * and for ION_SYS_DMA_OP the arm64 __dma_map_area (FROM_DEVICE: invalidate, else clean) /
+ * __dma_unmap_area (TO_DEVICE: nothing, else invalidate) rules (arch/arm64/mm/cache.S).
+ * On 6.12 arm64 a clean is dma_sync_*_for_device (any direction) = end_cpu_access, and an
+ * invalidate is dma_sync_*_for_cpu with a direction other than TO_DEVICE = begin_cpu_access.
+ * The clean must come first: begin_cpu_access(BIDIRECTIONAL) alone invalidates, so the old
+ * begin-then-end order threw away the CPU's writes on every FLUSH (and on BIDIRECTIONAL
+ * MAP_AREA), e.g. the camera CQ/tuning buffers the HAL fills and flushes for the ISP.
+ */
+static int ion_sync_one(struct dma_buf *dmabuf, bool clean, bool inval)
 {
-	switch (type) {
-	case ION_CACHE_CLEAN_BY_RANGE:
-	case ION_CACHE_CLEAN_BY_RANGE_USE_PA:
-	case ION_CACHE_CLEAN_ALL:
-		return DMA_TO_DEVICE;
-	case ION_CACHE_INVALID_BY_RANGE:
-	case ION_CACHE_INVALID_BY_RANGE_USE_PA:
-	case ION_CACHE_INVALID_ALL:
-		return DMA_FROM_DEVICE;
-	default:
-		return DMA_BIDIRECTIONAL;
-	}
+	int ret = 0;
+
+	if (clean)
+		ret = dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
+	if (!ret && inval)
+		ret = dma_buf_begin_cpu_access(dmabuf, DMA_FROM_DEVICE);
+	return ret;
 }
 
-static enum dma_data_direction ion_dma_to_dir(enum ION_DMA_DIR dir)
+static int ion_sync_buffer_dma(struct ion_buffer *buffer, bool clean, bool inval)
 {
-	switch (dir) {
-	case ION_DMA_FROM_DEVICE:
-		return DMA_FROM_DEVICE;
-	case ION_DMA_TO_DEVICE:
-		return DMA_TO_DEVICE;
-	default:
-		return DMA_BIDIRECTIONAL;
-	}
-}
-
-static int ion_sync_buffer_dma(struct ion_buffer *buffer,
-			       enum dma_data_direction dir)
-{
-	int ret;
-
 	if (!buffer->backing_dmabuf) {
 		/* X652: CMA buffers sync through their own dma-buf ops */
 		if (!buffer->fb_pages)
 			return 0;
-		ret = dma_buf_begin_cpu_access(buffer->ion_dmabuf, dir);
-		if (!ret)
-			ret = dma_buf_end_cpu_access(buffer->ion_dmabuf, dir);
-		return ret;
+		return ion_sync_one(buffer->ion_dmabuf, clean, inval);
 	}
-
-	ret = dma_buf_begin_cpu_access(buffer->backing_dmabuf, dir);
-	if (!ret)
-		ret = dma_buf_end_cpu_access(buffer->backing_dmabuf, dir);
-	return ret;
+	return ion_sync_one(buffer->backing_dmabuf, clean, inval);
 }
 
 long ion_compat_sys_ioctl(struct ion_client *client,
@@ -243,8 +229,15 @@ long ion_compat_sys_ioctl(struct ion_client *client,
 
 	switch (data->sys_cmd) {
 	case ION_SYS_CACHE_SYNC: {
-		enum dma_data_direction dir =
-			ion_sync_to_dir(data->cache_sync_param.sync_type);
+		enum ION_CACHE_SYNC_TYPE type = data->cache_sync_param.sync_type;
+		bool clean = type == ION_CACHE_CLEAN_BY_RANGE ||
+			     type == ION_CACHE_CLEAN_BY_RANGE_USE_PA ||
+			     type == ION_CACHE_FLUSH_BY_RANGE ||
+			     type == ION_CACHE_FLUSH_BY_RANGE_USE_PA;
+		bool inval = type == ION_CACHE_INVALID_BY_RANGE ||
+			     type == ION_CACHE_INVALID_BY_RANGE_USE_PA ||
+			     type == ION_CACHE_FLUSH_BY_RANGE ||
+			     type == ION_CACHE_FLUSH_BY_RANGE_USE_PA;
 
 		if (data->cache_sync_param.sync_type == ION_CACHE_CLEAN_ALL ||
 		    data->cache_sync_param.sync_type == ION_CACHE_INVALID_ALL ||
@@ -258,7 +251,7 @@ long ion_compat_sys_ioctl(struct ion_client *client,
 		if (IS_ERR(handle))
 			return PTR_ERR(handle);
 
-		ret = ion_sync_buffer_dma(handle->buffer, dir);
+		ret = ion_sync_buffer_dma(handle->buffer, clean, inval);
 		ion_handle_put(handle);
 		return ret;
 	}
@@ -312,8 +305,13 @@ long ion_compat_sys_ioctl(struct ion_client *client,
 		return 0;
 
 	case ION_SYS_DMA_OP: {
-		enum dma_data_direction dir =
-			ion_dma_to_dir(data->dma_param.dma_dir);
+		enum ION_DMA_TYPE type = data->dma_param.dma_type;
+		enum ION_DMA_DIR ddir = data->dma_param.dma_dir;
+		bool clean = (type == ION_DMA_MAP_AREA && ddir != ION_DMA_FROM_DEVICE) ||
+			     type == ION_DMA_FLUSH_BY_RANGE;
+		bool inval = (type == ION_DMA_MAP_AREA && ddir == ION_DMA_FROM_DEVICE) ||
+			     (type == ION_DMA_UNMAP_AREA && ddir != ION_DMA_TO_DEVICE) ||
+			     type == ION_DMA_FLUSH_BY_RANGE;
 
 		if (data->dma_param.dma_type == ION_DMA_CACHE_FLUSH_ALL)
 			return 0;
@@ -324,7 +322,7 @@ long ion_compat_sys_ioctl(struct ion_client *client,
 		if (IS_ERR(handle))
 			return PTR_ERR(handle);
 
-		ret = ion_sync_buffer_dma(handle->buffer, dir);
+		ret = ion_sync_buffer_dma(handle->buffer, clean, inval);
 		ion_handle_put(handle);
 		return ret;
 	}
