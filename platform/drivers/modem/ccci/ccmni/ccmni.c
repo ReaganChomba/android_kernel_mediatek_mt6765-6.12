@@ -50,6 +50,9 @@
 
 struct ccmni_ctl_block *ccmni_ctl_blk[MAX_MD_NUM];
 
+/* X652: GRO outside a NAPI poll stalls rx on 6.12; see ccmni_rx_callback */
+#define X652_CCMNI_WQ_GRO 0
+
 /* Time in ns. This number must be less than 500ms. */
 #ifdef ENABLE_WQ_GRO
 long int gro_flush_timer __read_mostly = 2000000L;
@@ -1538,7 +1541,19 @@ static int ccmni_rx_callback(int md_id, int ccmni_idx, struct sk_buff *skb,
 #endif
 	} else {
 #ifdef ENABLE_WQ_GRO
-		if (is_skb_gro(skb)) {
+		/*
+		 * X652: 6.12 GRO hands every finished skb (merged or not) to
+		 * napi->rx_list and delivers that list only when
+		 * gro_normal_batch (8) skbs are queued or the NAPI poll
+		 * completes. This driver calls napi_gro_receive() and
+		 * napi_gro_flush() outside any NAPI poll (no MODEM_CAP_NAPI),
+		 * so on 6.12 TCP packets (and UDP above 500 Mbit/s) waited in
+		 * rx_list until 8 of them had arrived: DNS (UDP) and ICMP
+		 * got through, TCP handshakes stalled. 4.9 had no rx_list and
+		 * delivered at once. Deliver every packet with netif_rx(), as
+		 * the non-GRO 4.9 build does.
+		 */
+		if (X652_CCMNI_WQ_GRO && is_skb_gro(skb)) {
 			preempt_disable();
 			spin_lock_bh(ccmni->spinlock);
 			napi_gro_receive(ccmni->napi, skb);
