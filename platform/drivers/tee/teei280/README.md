@@ -27,6 +27,9 @@ Every 6.12 change is marked `X652 6.12` in the source:
 | `do_gettimeofday`, `get_monotonic_boottime`, `struct timeval/timespec` | `ktime_get_real_ts64`, `ktime_get_boottime_ts64`, `timespec64` (same int seconds/usec written to the secure OS) |
 | `class_create(THIS_MODULE, n)`, `vma->vm_flags |=`, `int remove()`, dma-buf `kmap` ops | 6.12 forms |
 | `MICROTRUST_TZ_DRIVER_MTK_BOOTPROF=y` (`log_boot`) | no bootprof in 6.12: footprints go to the kernel log |
+| `<asm/unaligned.h>`, `DEFINE_KTHREAD_WORKER()` | `<linux/unaligned.h>`, `kthread_init_worker()` before the switch thread is created |
+| zero-length `params[0]` (optee_msg.h), `data[0]` (tz_log.h) | flexible `[]` (same layout): GKI has `UBSAN_BOUNDS`+`UBSAN_TRAP`, which traps on indexing a `[0]` array (soter/call.c:231) |
+| implicit `void *`/`unsigned long` conversions (backward_driver.c:204, set_soter_version) | explicit casts (clang rejects them) |
 
 Not built (as in the X652 4.9 build): TUI (`utr_tui_cmd.c`, `ut_tui`), test drivers
 (`capi_proxy.c`, `tests`, `ut_tester`), `tz_socket`.
