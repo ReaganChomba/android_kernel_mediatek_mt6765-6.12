@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "note": "Modules the X652 Android 17 vendor image (a17_vendor_next layers) or the vendor test scripts load from /vendor or /metadata, not from the boot ramdisk. tools/vendor_modules.py copies each one, debug-stripped (llvm-strip --strip-debug, as the device-test payloads), into ci/vendor-modules/<group>/ with manifest.json (name, sha256, vermagic, srcversion, depends) so the integration step fetches one small artifact. A name must match exactly one non-duplicate product; 'path' (regex on the product path) picks one copy where the kernel and the device build both produce it. Loading policy stays with the vendor layers.",
+  "groups": {
+    "wifi": [
+      {"name": "btif_drv"},
+      {"name": "connadp"},
+      {"name": "mtk_low_battery_throttling"},
+      {"name": "pmic_lbat_service"},
+      {"name": "pmic_lvsys_notify"},
+      {"name": "wmt_drv"},
+      {"name": "wmt_chrdev_wifi"},
+      {"name": "wlan_drv_gen4m"},
+      {"name": "cfg80211", "path": "/mgk_64_k612\\.user/net/wireless/cfg80211\\.ko$"},
+      {"name": "rfkill", "path": "/mgk_64_k612\\.user/net/rfkill/rfkill\\.ko$"}
+    ],
+    "bt": [
+      {"name": "bt_drv"}
+    ],
+    "camera": [
+      {"name": "x652-camera"},
+      {"name": "x652-smi"},
+      {"name": "x652-imgsensor"},
+      {"name": "x652-camcal"},
+      {"name": "x652-isp"},
+      {"name": "x652-mainaf"}
+    ],
+    "gpu": [
+      {"name": "ion-compat"},
+      {"name": "ged"},
+      {"name": "pvrsrvkm"}
+    ],
+    "modem": [
+      {"name": "ccci_util_lib"},
+      {"name": "ccmni"},
+      {"name": "ccci_md_all"}
+    ]
+  }
+}

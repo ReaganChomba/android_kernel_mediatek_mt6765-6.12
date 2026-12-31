@@ -1160,3 +1160,50 @@ class BazelDiskCacheTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VendorModulesTests(unittest.TestCase):
+    @staticmethod
+    def elf(modinfo):
+        shstr = b"\0.modinfo\0.shstrtab\0"
+        body = modinfo + shstr
+        shoff = 64 + len(body)
+        header = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+        header += struct.pack("<HHIQQQIHHHHHH", 1, 183, 1, 0, 0, shoff, 0, 64, 0, 0, 64, 3, 2)
+        def sh(name, offset, size, kind):
+            return struct.pack("<IIQQQQIIQQ", name, kind, 0, 0, offset, size, 0, 0, 1, 0)
+        sections = sh(0, 0, 0, 0) + sh(1, 64, len(modinfo), 1) + sh(10, 64 + len(modinfo), len(shstr), 3)
+        return header + body + sections
+
+    def test_modinfo_and_selection(self):
+        import vendor_modules as vm
+        info = b"license=GPL\0depends=wmt_drv,cfg80211\0name=wlan_drv_gen4m\0vermagic=6.12.97 SMP preempt mod_unload aarch64\0"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "products"
+            plain = root / "x652_wlan/wlan_drv_gen4m.mgk_64_k612.6.12.user/wlan_drv_gen4m.ko"
+            other = root / "x652_wlan/wlan_drv_gen4m.mgk_64_k612.6.12.user/unstripped/wlan_drv_gen4m.ko"
+            for path in (plain, other):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(self.elf(info))
+            manifest = {"groups": {"wifi": [{"name": "wlan_drv_gen4m"}, {"name": "absent"}]}}
+            result = vm.build(root, Path(temp) / "out", manifest,
+                              lambda s, d: shutil.copyfile(s, d), ci.digest)
+            self.assertFalse(result["complete"])
+            self.assertTrue(result["same_vermagic"])
+            module, = result["modules"]
+            self.assertEqual(module["depends"], ["wmt_drv", "cfg80211"])
+            self.assertEqual(module["vermagic"], "6.12.97 SMP preempt mod_unload aarch64")
+            self.assertNotIn("unstripped", module["source"])
+            self.assertEqual(result["missing"], [{"group": "wifi", "name": "absent", "reason": "not built"}])
+            self.assertTrue((Path(temp) / "out/wifi/wlan_drv_gen4m.ko").is_file())
+
+    def test_vendor_module_names_are_unique_and_known(self):
+        manifest = json.loads((ci.SOURCE / "manifests/vendor_modules.json").read_text())
+        names = [e["name"] for entries in manifest["groups"].values() for e in entries]
+        self.assertEqual(len(names), len(set(names)))
+        platform = json.loads((ci.SOURCE / "manifests/platform.json").read_text())
+        outs = {p["out"][:-3] for p in platform["providers"] + platform.get("test_modules", [])}
+        # wifi helpers and the GKI cfg80211/rfkill come in as ko_deps or kernel modules
+        extra = {"btif_drv", "connadp", "mtk_low_battery_throttling", "pmic_lbat_service",
+                 "pmic_lvsys_notify", "cfg80211", "rfkill"}
+        self.assertEqual(set(names) - outs - extra, set())
