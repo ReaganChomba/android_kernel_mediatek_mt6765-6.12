@@ -197,4 +197,6 @@ jobs:
           ci/board-x652/
         include-hidden-files: true
         if-no-files-found: error
-        retention-days: 14
+        # ~800 MB per run; only small members are ever read (zipfetch range reads), so keep 2 days
+        # (14 days filled the account's artifact quota on 2026-12-31).
+        retention-days: 2
