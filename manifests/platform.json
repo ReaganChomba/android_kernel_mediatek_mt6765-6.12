@@ -2436,6 +2436,78 @@
         "drivers/watchdog/mediatek/wdt/common/wdt_v2/mtk_wdt_v2.c",
         "drivers/misc/mediatek/base/power/spm/mt6765/mtk_spm_suspend.c"
       ]
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "16398b91e226745f0c5c4c5d714881a7ccc4a686f3c3ac1e291f948261e64f40",
+      "before": "static struct mt63xx_accdet_data *accdet;\n\nstatic struct head_dts_data accdet_dts;\n",
+      "after": "static struct mt63xx_accdet_data *accdet;\n/*\n * X652: accdet is the probe's working pointer and is set before the probe can still defer.\n * accdet_probed is set only when accdet_probe returns 0; jack init checks it, not accdet.\n */\nstatic bool accdet_probed;\n\nstatic struct head_dts_data accdet_dts;\n",
+      "reason": "Publish the accdet object only once its probe has succeeded. The global accdet is set by devm_kzalloc long before the probe defers on iio/nvmem; devres then frees it and the pointer dangles.",
+      "evidence": "donor mt6357-accdet.c:125 (global accdet), :2025-2027 (devm_kzalloc, 0x598 bytes, kmalloc-2k), :2049-2054 (wakeup sources), :2066-2080 (iio/nvmem -EPROBE_DEFER), :1984-2007 (mt6357_accdet_init: snd_soc_card_jack_new into accdet->jack); common_int/mtk-soc-machine.c:533-541 (mt6357_codec_init ignores the result); boot panic 'Unable to handle kernel paging request at fffa58504a1052f3' in __kmalloc_cache_noprof from syslog_print (kmalloc-2k freelist corruption at object offset 0x400)"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "6a4fb146a92d0bc8de001f05f334d880811c54b642b3395997943645b2604147",
+      "before": "int mt6357_accdet_init(struct snd_soc_component *component,\n\t\t\tstruct snd_soc_card *card)\n{\n\tint ret;\n\n\t/* Enable Headset and 4 Buttons Jack detection */\n",
+      "after": "/* X652: 0 once accdet_probe has returned 0, else -EPROBE_DEFER. */\nint mt6357_accdet_probe_status(void)\n{\n\treturn smp_load_acquire(&accdet_probed) ? 0 : -EPROBE_DEFER;\n}\nEXPORT_SYMBOL_GPL(mt6357_accdet_probe_status);\n\n/* X652: devres actions, so a failed (deferred) probe leaves no pointer and no wakeup source. */\nstatic void x652_accdet_clear(void *data)\n{\n\tif (accdet == data)\n\t\taccdet = NULL;\n}\n\nstatic void x652_accdet_ws_release(void *ws)\n{\n\twakeup_source_unregister(ws);\n}\n\nint mt6357_accdet_init(struct snd_soc_component *component,\n\t\t\tstruct snd_soc_card *card)\n{\n\tint ret;\n\n\t/* X652: never put the card's jack into an object a deferred probe frees. */\n\tret = mt6357_accdet_probe_status();\n\tif (ret)\n\t\treturn ret;\n\n\t/* Enable Headset and 4 Buttons Jack detection */\n",
+      "reason": "mt6357_accdet_init ran snd_soc_card_jack_new on &accdet->jack while accdet pointed at an object freed by a deferred probe (INIT_LIST_HEAD(&jack->pins) overwrote the SLUB free pointer at offset 0x400), and the live object's jack.jack stayed NULL. It now returns -EPROBE_DEFER until the probe has succeeded. Adds the devres helpers used by the probe.",
+      "evidence": "donor mt6357-accdet.c:125 (global accdet), :2025-2027 (devm_kzalloc, 0x598 bytes, kmalloc-2k), :2049-2054 (wakeup sources), :2066-2080 (iio/nvmem -EPROBE_DEFER), :1984-2007 (mt6357_accdet_init: snd_soc_card_jack_new into accdet->jack); common_int/mtk-soc-machine.c:533-541 (mt6357_codec_init ignores the result); boot panic 'Unable to handle kernel paging request at fffa58504a1052f3' in __kmalloc_cache_noprof from syslog_print (kmalloc-2k freelist corruption at object offset 0x400)"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "da03d4838b1b5f4609d80221d688048112716768518a7cc9e3a524d33de3cca9",
+      "before": "\taccdet = devm_kzalloc(&pdev->dev, sizeof(*accdet), GFP_KERNEL);\n\tif (!accdet)\n\t\treturn -ENOMEM;\n",
+      "after": "\taccdet = devm_kzalloc(&pdev->dev, sizeof(*accdet), GFP_KERNEL);\n\tif (!accdet)\n\t\treturn -ENOMEM;\n\t/* X652: devres frees accdet when the probe fails; drop the global with it. */\n\tret = devm_add_action_or_reset(&pdev->dev, x652_accdet_clear, accdet);\n\tif (ret)\n\t\treturn ret;\n",
+      "reason": "Clear the global accdet on every probe failure path: the devres action is registered right after the allocation, so it runs after the later devres resources (IRQs, iio, nvmem) are released and just before the object is freed.",
+      "evidence": "donor mt6357-accdet.c:125 (global accdet), :2025-2027 (devm_kzalloc, 0x598 bytes, kmalloc-2k), :2049-2054 (wakeup sources), :2066-2080 (iio/nvmem -EPROBE_DEFER), :1984-2007 (mt6357_accdet_init: snd_soc_card_jack_new into accdet->jack); common_int/mtk-soc-machine.c:533-541 (mt6357_codec_init ignores the result); ACK f9211ef4 sound/soc/soc-core.c:1457-1468 (soc_init_pcm_runtime runs dai_link->init after soc_probe_link_components), :2107-2150 (soc_cleanup_card_resources), :2323-2325; sound/soc/soc-link.c:20-49 (-EPROBE_DEFER not logged); drivers/base/dd.c really_probe -> devres_release_all on probe failure"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "31bbec16f0ebb49cfb3a00b7711cb9edfee9929be7aa249411702f3a361ac7bd",
+      "before": "\taccdet->wake_lock = wakeup_source_register(NULL, \"accdet_wake_lock\");\n\tif (!accdet->wake_lock)\n\t\treturn -ENOMEM;\n\taccdet->timer_lock = wakeup_source_register(NULL, \"accdet_timer_lock\");\n\tif (!accdet->timer_lock)\n\t\treturn -ENOMEM;\n",
+      "after": "\taccdet->wake_lock = wakeup_source_register(NULL, \"accdet_wake_lock\");\n\tif (!accdet->wake_lock)\n\t\treturn -ENOMEM;\n\t/* X652: unregister on probe failure; each deferral leaked two wakeup sources. */\n\tret = devm_add_action_or_reset(&pdev->dev, x652_accdet_ws_release, accdet->wake_lock);\n\tif (ret)\n\t\treturn ret;\n\taccdet->timer_lock = wakeup_source_register(NULL, \"accdet_timer_lock\");\n\tif (!accdet->timer_lock)\n\t\treturn -ENOMEM;\n\tret = devm_add_action_or_reset(&pdev->dev, x652_accdet_ws_release, accdet->timer_lock);\n\tif (ret)\n\t\treturn ret;\n",
+      "reason": "Each -EPROBE_DEFER leaked the two wakeup sources registered before the iio/nvmem lookups. Unregister them through devres (the wakeup source pointer is the action data, so the release does not read accdet).",
+      "evidence": "donor mt6357-accdet.c:125 (global accdet), :2025-2027 (devm_kzalloc, 0x598 bytes, kmalloc-2k), :2049-2054 (wakeup sources), :2066-2080 (iio/nvmem -EPROBE_DEFER), :1984-2007 (mt6357_accdet_init: snd_soc_card_jack_new into accdet->jack); common_int/mtk-soc-machine.c:533-541 (mt6357_codec_init ignores the result)"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "08869d9d9ce363a758dba6f1f0cf4e564eeae630999097e84e35c6ec93ec149f",
+      "before": "\t// Mark variables as used to prevent warnings\n\t(void)res;\n\n\treturn 0;\n",
+      "after": "\t// Mark variables as used to prevent warnings\n\t(void)res;\n\n\t/* X652: published last, for mt6357_accdet_init. */\n\tsmp_store_release(&accdet_probed, true);\n\treturn 0;\n",
+      "reason": "Publish accdet at the very end of a successful probe.",
+      "evidence": "donor mt6357-accdet.c:125 (global accdet), :2025-2027 (devm_kzalloc, 0x598 bytes, kmalloc-2k), :2049-2054 (wakeup sources), :2066-2080 (iio/nvmem -EPROBE_DEFER), :1984-2007 (mt6357_accdet_init: snd_soc_card_jack_new into accdet->jack); common_int/mtk-soc-machine.c:533-541 (mt6357_codec_init ignores the result)"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.c",
+      "source_text_sha256_lf": "7fab637d0df3bad62c60bf7018afa5b88bfc4372941969ca29e66989642491e2",
+      "before": "static void accdet_remove(struct platform_device *pdev)\n{\n",
+      "after": "static void accdet_remove(struct platform_device *pdev)\n{\n\tWRITE_ONCE(accdet_probed, false);\n",
+      "reason": "Unpublish before remove tears accdet down.",
+      "evidence": "donor mt6357-accdet.c:2280-2289 (accdet_remove devm_kfree(accdet))"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/codecs/mt6357-accdet.h",
+      "source_text_sha256_lf": "0da13b3c333f1f378bc264f9d0d09643084f7dd7206c3468777dee5c6a304b73",
+      "before": "extern int mt6357_accdet_init(struct snd_soc_component *component, struct snd_soc_card *card);\n",
+      "after": "extern int mt6357_accdet_init(struct snd_soc_component *component, struct snd_soc_card *card);\n/* X652: 0 once accdet has probed, else -EPROBE_DEFER. */\nextern int mt6357_accdet_probe_status(void);\n",
+      "reason": "Prototype for the machine driver.",
+      "evidence": "mt6357-accdet.c repair (mt6357_accdet_probe_status)"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-soc-machine.c",
+      "source_text_sha256_lf": "9d9623cb336d160cf80b2c5111414e5477d539ef81b45d913080132be17bf1e9",
+      "before": "\tret = mtk_spk_update_dai_link(mt_soc_extspk_dai, pdev);\n",
+      "after": "#if IS_ENABLED(CONFIG_SND_SOC_MT6357_ACCDET)\n\t/*\n\t * X652: bind the card only after accdet has probed. A deferral from the dai_link init\n\t * comes after the components have probed, and the MT6357 codec component probe adds its\n\t * controls once only (mInitCodec), so a card bound again would lack them.\n\t */\n\tret = mt6357_accdet_probe_status();\n\tif (ret)\n\t\treturn ret;\n#endif\n\tret = mtk_spk_update_dai_link(mt_soc_extspk_dai, pdev);\n",
+      "reason": "Defer the machine probe, before anything is set up, while accdet has not probed, so the MultiMedia1 init finds a live accdet. Deferring later, from the dai_link init, is handled by ASoC (soc_cleanup_card_resources) but would rebind the card after the MT6357 codec component probe, which returns early the second time (mInitCodec) and so would not add its controls to the new card.",
+      "evidence": "ACK f9211ef4 sound/soc/soc-core.c:1457-1468 (soc_init_pcm_runtime runs dai_link->init after soc_probe_link_components), :2107-2150 (soc_cleanup_card_resources), :2323-2325; sound/soc/soc-link.c:20-49 (-EPROBE_DEFER not logged); drivers/base/dd.c really_probe -> devres_release_all on probe failure; donor codec/mtk-soc-codec-6357.c:5998-6036 (mt6357_component_probe returns 0 when mInitCodec, no component remove); 4.9 drivers/misc/mediatek/accdet/mt6357/accdet.c:1902-2056 (mt_accdet_probe: static state, no devm, no deferral; jack events through its own 'ACCDET' input device), 4.9 sound/soc/mediatek/common_int/mtk-soc-machine.c (no dai_link init, no jack)"
+    },
+    {
+      "path": "kernel_device_modules-6.12/sound/soc/mediatek/common_int/mtk-soc-machine.c",
+      "source_text_sha256_lf": "19262c1d3217ae95b19ed77eea938197578c1950355a3e4db1f98743f726dcc4",
+      "before": "\tstruct snd_soc_component *codec_component =\n\t\tsnd_soc_rtdcom_lookup(rtd, CODEC_MT6357_NAME);\n\tmt6357_accdet_init(codec_component, rtd->card);\n#endif\n\treturn 0;\n}\n",
+      "after": "\tstruct snd_soc_component *codec_component =\n\t\tsnd_soc_rtdcom_lookup(rtd, CODEC_MT6357_NAME);\n\tint ret;\n\n\t/* X652: no jack before accdet has probed; ASoC unwinds the card on -EPROBE_DEFER. */\n\tret = mt6357_accdet_init(codec_component, rtd->card);\n\tif (ret == -EPROBE_DEFER)\n\t\treturn ret;\n#endif\n\treturn 0;\n}\n",
+      "reason": "Propagate -EPROBE_DEFER from mt6357_accdet_init instead of binding the card without a jack. Other jack errors keep the donor behaviour (card binds, no jack).",
+      "evidence": "donor mt6357-accdet.c:125 (global accdet), :2025-2027 (devm_kzalloc, 0x598 bytes, kmalloc-2k), :2049-2054 (wakeup sources), :2066-2080 (iio/nvmem -EPROBE_DEFER), :1984-2007 (mt6357_accdet_init: snd_soc_card_jack_new into accdet->jack); common_int/mtk-soc-machine.c:533-541 (mt6357_codec_init ignores the result); ACK f9211ef4 sound/soc/soc-core.c:1457-1468 (soc_init_pcm_runtime runs dai_link->init after soc_probe_link_components), :2107-2150 (soc_cleanup_card_resources), :2323-2325; sound/soc/soc-link.c:20-49 (-EPROBE_DEFER not logged); drivers/base/dd.c really_probe -> devres_release_all on probe failure"
     }
   ]
 }
