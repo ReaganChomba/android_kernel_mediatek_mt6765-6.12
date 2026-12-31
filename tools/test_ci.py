@@ -1182,7 +1182,8 @@ class VendorModulesTests(unittest.TestCase):
             root = Path(temp) / "products"
             plain = root / "x652_wlan/wlan_drv_gen4m.mgk_64_k612.6.12.user/wlan_drv_gen4m.ko"
             other = root / "x652_wlan/wlan_drv_gen4m.mgk_64_k612.6.12.user/unstripped/wlan_drv_gen4m.ko"
-            for path in (plain, other):
+            packaged = root / "x652-modules/lib/modules/0.0/wlan_drv_gen4m.ko"
+            for path in (plain, other, packaged):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(self.elf(info))
             manifest = {"groups": {"wifi": [{"name": "wlan_drv_gen4m"}, {"name": "absent"}]}}

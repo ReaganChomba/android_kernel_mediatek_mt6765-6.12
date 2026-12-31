@@ -43,7 +43,11 @@ def modinfo(data):
 
 
 def rank(path):
-    text = Path(path).as_posix()
+    """0 plain build output, 1 staging copy, 2 unstripped copy, 3 a packaged copy
+    (x652-modules/, the boot-ramdisk modules of the smoke package)."""
+    text = "/" + Path(path).as_posix()
+    if "/x652-modules/" in text:
+        return 3
     return 2 if "/unstripped/" in text else 1 if "/staging/" in text else 0
 
 
