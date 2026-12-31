@@ -311,6 +311,29 @@
       "reason": "Own package. Stage-1 Microtrust/Soter 280 contract check, no SMC; donor teei 510/Trusty are not used."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/tee/x652_teei280/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_tee_teei280.BUILD",
+      "copy_port_tree": [
+        {
+          "source": "platform/drivers/tee/teei280",
+          "exclude": [
+            "SOURCES.49",
+            "README.md"
+          ],
+          "upstream": [
+            {
+              "repo": "ReaganChomba/android_kernel_mediatek_mt6761-62-4.9",
+              "commit": "01af30d8ee286a3362db93a04227f111b9cd5bf1",
+              "path": "drivers/misc/mediatek/teei/280 (tee, tee/soter, tz_driver, tz_vfs, teei_fp, ut_keymaster, tz_dcih, common/include, public)",
+              "use": "verbatim import (SOURCES.49), then the 6.12 API port marked X652 6.12"
+            }
+          ]
+        }
+      ],
+      "reason": "Own package; the donor drivers/tee/teei (510/520) and gud (Trustonic) are not used. The X652 secure OS is Soter 280: its own 4.9 TEEI 280 driver as one module (x652-teei.ko), manual load only (test_modules)."
+    },
+    {
       "path": "kernel_device_modules-6.12/drivers/cpufreq/x652/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_cpufreq.BUILD",
@@ -439,9 +462,10 @@
       "create": true,
       "append_file": "platform/ddk/drivers_fingerprint.BUILD",
       "copy_port": [
-        "platform/drivers/fingerprint/x652-fp-probe.c"
+        "platform/drivers/fingerprint/x652-fp-probe.c",
+        "platform/drivers/fingerprint/x652_sunwave.c"
       ],
-      "reason": "Own package. Stage-1 Sunwave reset + first 4.9 identify transfer on request; normal world only, no TEE."
+      "reason": "Own package. Stage-1 Sunwave reset + first 4.9 identify transfer on request; normal world only, no TEE. x652-sunwave: the 4.9 Sunwave driver (/dev/sunwave_fp, /proc/rlkdevinfo) for the stock TEE fingerprint HAL, manual load (test_modules)."
     },
     {
       "path": "kernel_device_modules-6.12/drivers/misc/mediatek/flashlight/x652/BUILD.bazel",
@@ -1327,6 +1351,26 @@
       ],
       "load": "manual",
       "note": "/dev/stpgps (GNSS over STP/BTIF), /dev/gps_emi, /dev/fw_log_gps; needs wmt_drv (and wmt_loader/wmt_launcher run, as for Wi-Fi)."
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/tee/x652_teei280:x652-teei.mgk_64_k612.6.12.user",
+      "out": "x652-teei.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/tee/teei280"
+      ],
+      "load": "manual",
+      "note": "4.9 Microtrust TEEI 280 (/dev/tee0, /dev/teei_config, /dev/teei_client, /dev/tz_vfs, /dev/teei_fp, /dev/ut_keymaster, utos sysfs). No SMC until teei_daemon's TEEI_CONFIG_IOCTL_INIT_TEEI. Binds microtrust,utos: do not load x652-teei-probe with it. Upstream tee.ko (CONFIG_TEE=m) must not be loaded (same class name tee)."
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/input/fingerprint/x652:x652-sunwave.mgk_64_k612.6.12.user",
+      "out": "x652-sunwave.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/fingerprint/x652_sunwave.c"
+      ],
+      "load": "manual",
+      "note": "4.9 Sunwave driver: /dev/sunwave_fp, input sf-keys, /proc/rlkdevinfo. Binds sunwave-fp: unbind x652-fp-probe first. Needs spi-mt65xx (mt_spi_*_master_clk)."
     }
   ],
   "required_config": {
