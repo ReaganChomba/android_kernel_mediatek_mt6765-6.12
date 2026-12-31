@@ -34,15 +34,21 @@
  * logs every port's bit 0 after power-on so a test can show the larbs are in physical mode.
  * Larb registers are read only inside runtime resume or with the larb held active.
  *
- * MMDVFS: 4.9 notifies mmdvfs on each scenario and serves MTK_IOC_MMDVFS_CMD. There is no
- * mmdvfs here; the command returns -EACCES as 4.9 does with SMI_PARAM_DISABLE_MMDVFS
- * (smi_legacy.c:847-849), and scenarios only switch the SMI register settings.
+ * MMDVFS: 4.9 notifies mmdvfs on each scenario and serves MTK_IOC_MMDVFS_CMD through the
+ * legacy mmdvfs_mgr_v3 (smi/Makefile mt6765: -DMMDVFS_HOOK; SMI_PARAM_DISABLE_MMDVFS is 0 in
+ * mmdvfs_mgr.h:21, so smi_legacy.c:842-862 calls mmdvfs_handle_cmd()). That legacy manager is
+ * not reproduced: the command returns -EACCES (the smi_legacy.c:847-849 answer for a disabled
+ * mmdvfs) and libbwc only logs it ("MTK_IOC_MMDVFS_CMD failed", the HAL goes on to configure
+ * P1). Scenarios only switch the SMI register settings. The camera clock steps that the ISP and
+ * seninf ask for (4.9 mmdvfs_pmqos PM_QOS_CAM_FREQ) are below (x652_mmdvfs_*), exported to
+ * x652-isp and x652-imgsensor.
  */
 #include <linux/cdev.h>
 #include <linux/clk.h>
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/io.h>
+#include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -50,6 +56,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
+#include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
@@ -545,6 +552,326 @@ static struct platform_driver x652_common_driver = {
 	.remove = x652_common_remove,
 };
 
+/*
+ * ---- Camera MMDVFS: the 4.9 PM_QOS_CAM_FREQ class --------------------------------------------
+ *
+ * 4.9 (drivers/misc/mediatek/smi/mmdvfs_pmqos.c) reads the mm clock steps from the DT node
+ * mmdvfs_pmqos (stock mt6765.dts: mm_step0 457 MHz mux source mmpll_ck, mm_step1 312
+ * univpll1_d2, mm_step2 228 mmpll_d2, vopp_steps <0 1 3>; cam_freq = mm_step0..2). The camera
+ * ISP (camera_isp.c ISP_DFS_CTRL/UPDATE, isp:8081-8121) and seninf (imgsensor_clk.c
+ * DFS_CTRL_ENABLE/UPDATE/RELEASE, 4.9:70-98) each hold one PM_QOS_CAM_FREQ request (PM_QOS_MAX,
+ * default 0, kernel/power/qos.c:204-212). On a change, mm_freq_notify() picks the lowest step
+ * whose frequency is >= the request (mmdvfs_pmqos.c:329-355), update_step() takes the highest
+ * step of all classes, raises vcore before the clock and lowers it after (:274-322), and the
+ * clock change is clk_set_parent(mm_sel, source) with the mux enabled (:153-183).
+ * ISP_GET_SUPPORTED_ISP_CLOCKS and DFS_SUPPORTED_ISP_CLOCKS report the steps in step order,
+ * highest first, count = step_size (mmdvfs_qos_get_freq_steps, :357-382): "clklevelcnt:3" in
+ * the stock 4.9 seninf log of this phone.
+ *
+ * 6.12: the pinned mt6765.dts has the same steps as node mediatek,mmdvfs: operating-points-v2
+ * opp_table_mm (228/312/457 MHz at 650/700/800 mV), mediatek,mux-mm = TOP_MMPLL_D2,
+ * TOP_UNIVPLL1_D2, TOP_MMPLL in the same order, clocks "mm" (mm_sel) and those three,
+ * dvfsrc-vcore-supply. There is no 6.12 mmdvfs driver for it in the X652 closure, so this
+ * module implements the camera class with those values: step i = opp (n-1-i). The display has
+ * no vote on 6.12 and runs on the boot parent of mm_sel (syspll1_d2, 273 MHz); without any
+ * camera request the boot parent and an unconstrained vcore vote are restored, which is the
+ * state before the first request (4.9 would go to its lowest step instead; the 4.9 display
+ * kept a request of its own). The voltage is requested from dvfsrc-vcore before the clock is
+ * raised. Without the regulator, the clocks or the table nothing is switched and
+ * x652_mmdvfs_cam_steps() fails, so the callers keep their previous single-rate answer.
+ */
+#define X652_MMDVFS_MAX_STEP	6	/* 4.9 MAX_FREQ_STEP */
+
+enum { X652_MMDVFS_CAM_ISP, X652_MMDVFS_CAM_SENINF, X652_MMDVFS_CAM_USERS };
+
+/* exported to x652-isp and x652-imgsensor, which declare the same prototypes */
+int x652_mmdvfs_cam_request(unsigned int user, bool on);
+int x652_mmdvfs_cam_update(unsigned int user, u32 mhz);
+int x652_mmdvfs_cam_steps(u64 *mhz, u32 max, u32 *count);
+u32 x652_mmdvfs_cam_freq(void);
+
+static struct {
+	struct mutex lock;
+	bool ready;
+	u32 steps;			/* 4.9 step_size */
+	u64 mhz[X652_MMDVFS_MAX_STEP];	/* step 0 = highest */
+	int uv[X652_MMDVFS_MAX_STEP];
+	struct clk *src[X652_MMDVFS_MAX_STEP];
+	struct clk *mux, *boot_parent;
+	struct regulator *vcore;
+	struct device *dev;		/* the unbound mediatek,mmdvfs platform device */
+	bool active[X652_MMDVFS_CAM_USERS];
+	u32 req[X652_MMDVFS_CAM_USERS];	/* MHz, 0 = PM_QOS_MM_FREQ_DEFAULT_VALUE */
+	int step;			/* applied step, -1 = none (boot state) */
+	bool mux_held;
+} mmdvfs = {
+	.lock = __MUTEX_INITIALIZER(mmdvfs.lock),
+	.step = -1,
+};
+
+/* mm_freq_notify(): the lowest step that still covers the request */
+static int x652_mmdvfs_step_of(u32 mhz)
+{
+	int step = mmdvfs.steps - 1;
+
+	if (!mhz)
+		return -1;
+	for (; step >= 1; step--)
+		if (mhz <= mmdvfs.mhz[step])
+			break;
+	return step;
+}
+
+static void x652_mmdvfs_apply_locked(void)
+{
+	int i, s, step = -1, old = mmdvfs.step, ret;
+
+	for (i = 0; i < X652_MMDVFS_CAM_USERS; i++) {
+		if (!mmdvfs.active[i])
+			continue;
+		s = x652_mmdvfs_step_of(mmdvfs.req[i]);
+		if (s >= 0 && (step < 0 || s < step))
+			step = s;
+	}
+	if (step == old)
+		return;
+
+	if (step >= 0 && (old < 0 || step < old)) {
+		/* higher frequency: voltage first */
+		ret = regulator_set_voltage(mmdvfs.vcore, mmdvfs.uv[step], INT_MAX);
+		if (ret) {
+			pr_err("x652-mmdvfs: vcore %d uV for step %d failed (%d), clock kept\n",
+			       mmdvfs.uv[step], step, ret);
+			return;
+		}
+	}
+	if (step >= 0 && !mmdvfs.mux_held) {
+		ret = clk_prepare_enable(mmdvfs.mux);
+		if (ret) {
+			pr_err("x652-mmdvfs: enable mm_sel failed (%d)\n", ret);
+			return;
+		}
+		mmdvfs.mux_held = true;
+	}
+	ret = clk_set_parent(mmdvfs.mux, step >= 0 ? mmdvfs.src[step] : mmdvfs.boot_parent);
+	if (ret) {
+		/* clock unchanged: keep the old step (a raised vcore vote stays, which is safe) */
+		pr_err("x652-mmdvfs: mm_sel parent for step %d failed (%d)\n", step, ret);
+		if (old < 0 && mmdvfs.mux_held) {
+			clk_disable_unprepare(mmdvfs.mux);
+			mmdvfs.mux_held = false;
+		}
+		return;
+	}
+	if (step < 0 && mmdvfs.mux_held) {
+		clk_disable_unprepare(mmdvfs.mux);
+		mmdvfs.mux_held = false;
+	}
+	if (step < 0 || (old >= 0 && step > old)) {
+		/* lower frequency: voltage after the clock; no step = the lowest, i.e. no constraint */
+		regulator_set_voltage(mmdvfs.vcore,
+				      step >= 0 ? mmdvfs.uv[step] : mmdvfs.uv[mmdvfs.steps - 1],
+				      INT_MAX);
+	}
+	mmdvfs.step = step;
+	pr_info("x652-mmdvfs: cam step %d -> %d, mm_sel %lu Hz (isp %u%s, seninf %u%s MHz)\n",
+		old, step, clk_get_rate(mmdvfs.mux),
+		mmdvfs.req[X652_MMDVFS_CAM_ISP], mmdvfs.active[X652_MMDVFS_CAM_ISP] ? "" : " off",
+		mmdvfs.req[X652_MMDVFS_CAM_SENINF],
+		mmdvfs.active[X652_MMDVFS_CAM_SENINF] ? "" : " off");
+}
+
+/* pm_qos_add_request(..., PM_QOS_CAM_FREQ, 0) / pm_qos_remove_request() */
+int x652_mmdvfs_cam_request(unsigned int user, bool on)
+{
+	if (user >= X652_MMDVFS_CAM_USERS)
+		return -EINVAL;
+	mutex_lock(&mmdvfs.lock);
+	mmdvfs.active[user] = on;
+	mmdvfs.req[user] = 0;
+	if (mmdvfs.ready)
+		x652_mmdvfs_apply_locked();
+	mutex_unlock(&mmdvfs.lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(x652_mmdvfs_cam_request);
+
+/* pm_qos_update_request(): ignored for a request that is not added, as 4.9 does (WARN there) */
+int x652_mmdvfs_cam_update(unsigned int user, u32 mhz)
+{
+	if (user >= X652_MMDVFS_CAM_USERS)
+		return -EINVAL;
+	mutex_lock(&mmdvfs.lock);
+	if (!mmdvfs.active[user]) {
+		mutex_unlock(&mmdvfs.lock);
+		pr_warn_ratelimited("x652-mmdvfs: update %u MHz from user %u without a request\n",
+				    mhz, user);
+		return 0;
+	}
+	mmdvfs.req[user] = mhz;
+	if (mmdvfs.ready)
+		x652_mmdvfs_apply_locked();
+	mutex_unlock(&mmdvfs.lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(x652_mmdvfs_cam_update);
+
+/* mmdvfs_qos_get_freq_steps(PM_QOS_CAM_FREQ): MHz, step 0 (highest) first */
+int x652_mmdvfs_cam_steps(u64 *mhz, u32 max, u32 *count)
+{
+	u32 i;
+
+	mutex_lock(&mmdvfs.lock);
+	if (!mmdvfs.ready) {
+		mutex_unlock(&mmdvfs.lock);
+		return -ENXIO;
+	}
+	*count = mmdvfs.steps;
+	for (i = 0; i < mmdvfs.steps && i < max; i++)
+		mhz[i] = mmdvfs.mhz[i];
+	mutex_unlock(&mmdvfs.lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(x652_mmdvfs_cam_steps);
+
+/*
+ * mmdvfs_qos_get_freq(PM_QOS_CAM_FREQ): the frequency of the applied step. With no step 4.9
+ * returns 0; on 4.9 the display always held a step, so here the running mm_sel rate is given.
+ */
+u32 x652_mmdvfs_cam_freq(void)
+{
+	u32 mhz = 0;
+
+	mutex_lock(&mmdvfs.lock);
+	if (mmdvfs.ready)
+		mhz = mmdvfs.step >= 0 ? (u32)mmdvfs.mhz[mmdvfs.step] :
+			(u32)(clk_get_rate(mmdvfs.mux) / 1000000);
+	mutex_unlock(&mmdvfs.lock);
+	return mhz;
+}
+EXPORT_SYMBOL_GPL(x652_mmdvfs_cam_freq);
+
+static void x652_mmdvfs_put(void)
+{
+	int i;
+
+	for (i = 0; i < X652_MMDVFS_MAX_STEP; i++) {
+		if (!IS_ERR_OR_NULL(mmdvfs.src[i]))
+			clk_put(mmdvfs.src[i]);
+		mmdvfs.src[i] = NULL;
+	}
+	if (!IS_ERR_OR_NULL(mmdvfs.mux))
+		clk_put(mmdvfs.mux);
+	mmdvfs.mux = NULL;
+	if (!IS_ERR_OR_NULL(mmdvfs.vcore))
+		regulator_put(mmdvfs.vcore);
+	mmdvfs.vcore = NULL;
+	if (mmdvfs.dev)
+		put_device(mmdvfs.dev);
+	mmdvfs.dev = NULL;
+}
+
+static void x652_mmdvfs_init(void)
+{
+	struct device_node *np, *opp_np, *child;
+	struct platform_device *pdev;
+	u64 hz[X652_MMDVFS_MAX_STEP];
+	u32 uv[X652_MMDVFS_MAX_STEP];
+	const char *name;
+	int n = 0, i, nmux;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mmdvfs");
+	if (!np) {
+		pr_info("x652-mmdvfs: no mediatek,mmdvfs node, camera DFS off\n");
+		return;
+	}
+	opp_np = of_parse_phandle(np, "operating-points-v2", 0);
+	if (opp_np) {
+		for_each_available_child_of_node(opp_np, child) {
+			if (n >= X652_MMDVFS_MAX_STEP ||
+			    of_property_read_u64(child, "opp-hz", &hz[n]) ||
+			    of_property_read_u32_index(child, "opp-microvolt", 0, &uv[n])) {
+				of_node_put(child);
+				n = -1;
+				break;
+			}
+			n++;
+		}
+		of_node_put(opp_np);
+	}
+	nmux = of_property_count_strings(np, "mediatek,mux-mm");
+	if (n <= 0 || nmux != n) {
+		pr_err("x652-mmdvfs: opp table (%d) and mediatek,mux-mm (%d) do not match\n",
+		       n, nmux);
+		goto out;
+	}
+	/* opp table and mux-mm list are lowest first; 4.9 steps are highest first */
+	for (i = 0; i < n; i++) {
+		if (i && hz[i] <= hz[i - 1]) {
+			pr_err("x652-mmdvfs: opp table not ascending\n");
+			goto out;
+		}
+		of_property_read_string_index(np, "mediatek,mux-mm", i, &name);
+		mmdvfs.src[n - 1 - i] = of_clk_get_by_name(np, name);
+		if (IS_ERR(mmdvfs.src[n - 1 - i])) {
+			pr_err("x652-mmdvfs: clock %s: %ld\n", name, PTR_ERR(mmdvfs.src[n - 1 - i]));
+			goto out;
+		}
+		mmdvfs.mhz[n - 1 - i] = div_u64(hz[i], 1000000);
+		mmdvfs.uv[n - 1 - i] = uv[i];
+	}
+	mmdvfs.mux = of_clk_get_by_name(np, "mm");
+	if (IS_ERR(mmdvfs.mux)) {
+		pr_err("x652-mmdvfs: clock mm: %ld\n", PTR_ERR(mmdvfs.mux));
+		goto out;
+	}
+	mmdvfs.boot_parent = clk_get_parent(mmdvfs.mux);
+	if (!mmdvfs.boot_parent) {
+		pr_err("x652-mmdvfs: mm_sel has no parent\n");
+		goto out;
+	}
+	pdev = of_find_device_by_node(np);
+	if (!pdev) {
+		pr_err("x652-mmdvfs: no platform device for the mmdvfs node\n");
+		goto out;
+	}
+	mmdvfs.dev = &pdev->dev;
+	mmdvfs.vcore = regulator_get_optional(mmdvfs.dev, "dvfsrc-vcore");
+	if (IS_ERR(mmdvfs.vcore)) {
+		pr_err("x652-mmdvfs: dvfsrc-vcore: %ld\n", PTR_ERR(mmdvfs.vcore));
+		goto out;
+	}
+	mmdvfs.steps = n;
+	for (i = 0; i < n; i++)
+		pr_info("x652-mmdvfs: cam step %d: %llu MHz (source %lu Hz), %d uV\n", i,
+			mmdvfs.mhz[i], clk_get_rate(mmdvfs.src[i]), mmdvfs.uv[i]);
+	pr_info("x652-mmdvfs: mm_sel boot rate %lu Hz\n", clk_get_rate(mmdvfs.mux));
+	mutex_lock(&mmdvfs.lock);
+	mmdvfs.ready = true;
+	x652_mmdvfs_apply_locked();	/* a request added before init */
+	mutex_unlock(&mmdvfs.lock);
+	of_node_put(np);
+	return;
+out:
+	x652_mmdvfs_put();
+	of_node_put(np);
+}
+
+static void x652_mmdvfs_exit(void)
+{
+	int i;
+
+	mutex_lock(&mmdvfs.lock);
+	if (mmdvfs.ready) {
+		for (i = 0; i < X652_MMDVFS_CAM_USERS; i++)
+			mmdvfs.active[i] = false;
+		x652_mmdvfs_apply_locked();
+		mmdvfs.ready = false;
+	}
+	mutex_unlock(&mmdvfs.lock);
+	x652_mmdvfs_put();
+}
+
 /* No MODULE_DEVICE_TABLE: loaded by hand for the camera tests, never at boot. */
 static int __init x652_smi_init(void)
 {
@@ -553,14 +880,18 @@ static int __init x652_smi_init(void)
 	if (ret)
 		return ret;
 	ret = platform_driver_register(&x652_larb_driver);
-	if (ret)
+	if (ret) {
 		platform_driver_unregister(&x652_common_driver);
-	return ret;
+		return ret;
+	}
+	x652_mmdvfs_init();
+	return 0;
 }
 module_init(x652_smi_init);
 
 static void __exit x652_smi_exit(void)
 {
+	x652_mmdvfs_exit();
 	platform_driver_unregister(&x652_larb_driver);
 	platform_driver_unregister(&x652_common_driver);
 }

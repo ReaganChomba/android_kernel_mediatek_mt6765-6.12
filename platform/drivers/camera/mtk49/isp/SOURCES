@@ -25,8 +25,9 @@ X652 changes after the import (commit after bb88031), all marked "X652" in the c
 - includes: no smi/iommu/cmdq/cam_qos/ccu/timesync headers; mt_reg_sync_writel()
   as in 4.9 include/mt-plat/sync_write.h:25-29.
 - x652_isp49.inc (new): 4.9 ISP_TRANSFOR_CCU_REG (isp:8034-8052, timesync
-  archcounter_timesync.c:21-119), DFS/PM QoS without mmdvfs/mmqos
-  (isp:8081-8240, 5244-5279), ION_IMPORT/FREE/FREE_BY_HWMODULE keep table
+  archcounter_timesync.c:21-119), DFS through the x652-smi camera MMDVFS
+  (4.9 PM_QOS_CAM_FREQ, isp:8081-8183) and PM QoS bandwidth without mmqos
+  (isp:8184-8240, 5244-5279), ION_IMPORT/FREE/FREE_BY_HWMODULE keep table
   (isp:729-768, 6866-6997, 8277-8505) with dma-buf references.
 - inc/camera_isp.h: ISP_PM_QOS_INFO_STRUCT_49 + ISP_SET_PM_QOS_INFO_49 (the
   4.9 12-byte layout, 4.9 inc/camera_isp.h:595-599, 769-770).

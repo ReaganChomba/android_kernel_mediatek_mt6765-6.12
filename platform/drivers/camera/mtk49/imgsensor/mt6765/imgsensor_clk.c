@@ -68,14 +68,21 @@ enum {
 
 #ifdef IMGSENSOR_DFS_CTRL_ENABLE
 /*
- * X652 6.12: 4.9 voted the ISP clock through pm_qos PM_QOS_CAM_FREQ and read
- * the steps from mmdvfs (imgsensor_clk.c 4.9:70-158). The 6.12 port has no
- * mmdvfs; the camera clocks stay at their boot rate. Requests are accepted
- * and dropped; the supported/current clock is the one fixed value 4.9 itself
- * reported for KDIMGSENSORIOC_X_GET_ISP_CLK, ISP_CLK_HIGH 490 (imgsensor.c
- * 4.9:2421-2438: CONFIG_MTK_SMI_EXT is #undef'd there, so always 490).
+ * X652 6.12: 4.9 voted the ISP clock through one pm_qos PM_QOS_CAM_FREQ request
+ * and read the steps from mmdvfs (imgsensor_clk.c 4.9:70-158). The same class
+ * is in x652-smi (x652_mmdvfs_*: the 4.9 mmdvfs_pmqos steps 457/312/228 MHz,
+ * highest first; the stock seninf log of this phone on 4.9 shows
+ * "clklevelcnt:3"); this driver is its seninf user. If x652-smi has no camera
+ * MMDVFS, the old fixed answer is kept: one level, ISP_CLK_HIGH 490 (the
+ * KDIMGSENSORIOC_X_GET_ISP_CLK value, imgsensor.c 4.9:2421-2438).
  */
 #define X652_ISP_CLK_FIXED 490
+/* x652-smi (x652-smi.c, camera MMDVFS); user 1 = seninf */
+int x652_mmdvfs_cam_request(unsigned int user, bool on);
+int x652_mmdvfs_cam_update(unsigned int user, u32 mhz);
+int x652_mmdvfs_cam_steps(u64 *mhz, u32 max, u32 *count);
+u32 x652_mmdvfs_cam_freq(void);
+#define X652_MMDVFS_CAM_SENINF 1
 
 int imgsensor_dfs_ctrl(enum DFS_OPTION option, void *pbuff)
 {
@@ -83,24 +90,52 @@ int imgsensor_dfs_ctrl(enum DFS_OPTION option, void *pbuff)
 
 	switch (option) {
 	case DFS_CTRL_ENABLE:
+		x652_mmdvfs_cam_request(X652_MMDVFS_CAM_SENINF, true);
+		pr_debug("seninf PMQoS turn on\n");
+		break;
 	case DFS_CTRL_DISABLE:
-	case DFS_RELEASE:
+		x652_mmdvfs_cam_request(X652_MMDVFS_CAM_SENINF, false);
+		pr_debug("seninf PMQoS turn off\n");
 		break;
 	case DFS_UPDATE:
-		pr_debug("seninf Set isp clock level:%d (no mmdvfs, ignored)\n",
+		pr_debug("seninf Set isp clock level:%d\n",
 			*(unsigned int *)pbuff);
+		x652_mmdvfs_cam_update(X652_MMDVFS_CAM_SENINF,
+				       *(unsigned int *)pbuff);
+		break;
+	case DFS_RELEASE:
+		pr_debug("seninf release and set isp clk request to 0\n");
+		x652_mmdvfs_cam_update(X652_MMDVFS_CAM_SENINF, 0);
 		break;
 	case DFS_SUPPORTED_ISP_CLOCKS:
 	{
 		struct IMAGESENSOR_GET_SUPPORTED_ISP_CLK *pIspclks;
+		u64 freq_steps[ISP_CLK_LEVEL_CNT];
+		u32 cnt = 0, lv;
 
 		pIspclks = (struct IMAGESENSOR_GET_SUPPORTED_ISP_CLK *) pbuff;
-		pIspclks->clklevelcnt = 1;
-		pIspclks->clklevel[0] = X652_ISP_CLK_FIXED;
+		if (x652_mmdvfs_cam_steps(freq_steps, ISP_CLK_LEVEL_CNT,
+		    &cnt) != 0) {
+			pIspclks->clklevelcnt = 1;
+			pIspclks->clklevel[0] = X652_ISP_CLK_FIXED;
+			break;
+		}
+		if (cnt > ISP_CLK_LEVEL_CNT) {
+			pr_err("ERR: clklevelcnt is exceeded");
+			i4RetValue = -EFAULT;
+			break;
+		}
+		pIspclks->clklevelcnt = cnt;
+		for (lv = 0; lv < cnt; lv++)
+			pIspclks->clklevel[lv] = (unsigned int)freq_steps[lv];
 	}
 		break;
 	case DFS_CUR_ISP_CLOCK:
-		*(unsigned int *)pbuff = X652_ISP_CLK_FIXED;
+	{
+		u32 cur = x652_mmdvfs_cam_freq();
+
+		*(unsigned int *)pbuff = cur ? cur : X652_ISP_CLK_FIXED;
+	}
 		break;
 	default:
 		pr_info("None\n");

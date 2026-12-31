@@ -116,14 +116,28 @@ static long x652_isp_ccu_reg_ioctl(unsigned long Param)
 
 /*
  * ---- DFS and PM QoS ------------------------------------------------------
- * 4.9 (isp:8081-8240) asks mmdvfs for the CAM clock steps and uses PM QoS
- * requests for the clock and the bandwidth. X652 6.12 has no mmdvfs/mmqos,
- * so nothing is requested and the clock does not move. The CAM clock is
- * the mm mux (dts mmdvfs_pmqos: cam_freq = mm_step0..2, all on
- * mmdvfs_clk_mm_sel_ck); its present rate is reported as the only level,
- * and as the current clock. If that clock cannot be read the query fails
- * like a 4.9 mmdvfs failure (isp:8128-8134, -EFAULT).
+ * 4.9 (isp:8081-8183) asks mmdvfs for the CAM clock steps and holds one
+ * PM_QOS_CAM_FREQ request between ISP_DFS_CTRL on/off. Here the same class
+ * is in x652-smi (x652_mmdvfs_*, from the 4.9 mmdvfs_pmqos.c and the
+ * mediatek,mmdvfs node: 457/312/228 MHz, highest first, as 4.9 reports
+ * them). The stock libimageio_plat_drv needs the real list: CAM_DFS_INIT
+ * (0x962c8) keeps the levels in Hz, lowest first, and TwinMgr::configPath
+ * (0x89748) rejects a TG throughput above 95% of (1 << tg pixmode) x the
+ * highest level ("over max speed:273000000_259350000" when only the
+ * 273 MHz boot rate of mm_sel was reported, 2026-12-31 run: 585.6 Mpix/s
+ * with 2-pixel mode needs more than 308 MHz). PM QoS bandwidth requests
+ * (isp:5244-5279) are not made: no mmqos.
+ * If x652-smi has no camera MMDVFS (missing node/clock/regulator), the old
+ * answer is kept: the present mm_sel rate as the only level, nothing moves.
  */
+/* x652-smi (x652-smi.c, camera MMDVFS); user 0 = ISP */
+int x652_mmdvfs_cam_request(unsigned int user, bool on);
+int x652_mmdvfs_cam_update(unsigned int user, u32 mhz);
+int x652_mmdvfs_cam_steps(u64 *mhz, u32 max, u32 *count);
+u32 x652_mmdvfs_cam_freq(void);
+#define X652_MMDVFS_CAM_ISP 0
+static unsigned int x652_isp_camsys_qos;	/* 4.9 static camsys_qos */
+
 static struct clk *x652_isp_mm_clk;
 static struct ISP_PM_QOS_STRUCT G_PM_QOS[ISP_IRQ_TYPE_INT_CAM_B_ST+1];
 static u32 PMQoS_BW_value;
@@ -209,9 +223,17 @@ static long x652_isp_qos_ioctl(unsigned int Cmd, unsigned long Param)
 	{
 		unsigned int dfs_ctrl;
 
-		/* 4.9 added/removed the PM_QOS_CAM_FREQ request here */
+		/* 4.9 isp:8081-8106: the first on adds, the last off removes */
 		if (copy_from_user(&dfs_ctrl, (void *)Param,
-		    sizeof(unsigned int)) != 0) {
+		    sizeof(unsigned int)) == 0) {
+			if (dfs_ctrl == MTRUE) {
+				if (++x652_isp_camsys_qos == 1)
+					x652_mmdvfs_cam_request(X652_MMDVFS_CAM_ISP, true);
+			} else if (x652_isp_camsys_qos) {
+				if (--x652_isp_camsys_qos == 0)
+					x652_mmdvfs_cam_request(X652_MMDVFS_CAM_ISP, false);
+			}
+		} else {
 			pr_err("ISP_DFS_CTRL copy_from_user failed\n");
 			Ret = -EFAULT;
 		}
@@ -223,9 +245,9 @@ static long x652_isp_qos_ioctl(unsigned int Cmd, unsigned long Param)
 
 		if (copy_from_user(&dfs_update, (void *)Param,
 		    sizeof(unsigned int)) == 0) {
+			x652_mmdvfs_cam_update(X652_MMDVFS_CAM_ISP, dfs_update);
 			target_clk = dfs_update;
-			pr_debug("Set clock level:%d (fixed at %u)", dfs_update,
-				 x652_isp_mm_mhz());
+			pr_debug("Set clock level:%d", dfs_update);
 		} else {
 			pr_err("ISP_DFS_UPDATE copy_from_user failed");
 			Ret = -EFAULT;
@@ -235,18 +257,34 @@ static long x652_isp_qos_ioctl(unsigned int Cmd, unsigned long Param)
 	case ISP_GET_SUPPORTED_ISP_CLOCKS:
 	{
 		struct ISP_CLK_INFO ispclks;
-		u32 mhz = x652_isp_mm_mhz();
+		u64 freq_steps[ISP_CLK_LEVEL_CNT];
+		u32 cnt = 0, lv;
 
 		memset(&ispclks, 0, sizeof(ispclks));
-		if (!mhz) {
-			pr_err("get MMDVFS freq steps failed, result: %d\n",
-				-ENXIO);
-			Ret = -EFAULT;
-			break;
+		if (x652_mmdvfs_cam_steps(freq_steps, ISP_CLK_LEVEL_CNT,
+		    &cnt) == 0) {
+			/* 4.9 isp:8123-8162 */
+			if (cnt == 0 || cnt > ISP_CLK_LEVEL_CNT) {
+				pr_err("clklevelcnt is exceeded");
+				Ret = -EFAULT;
+				break;
+			}
+			ispclks.clklevelcnt = cnt;
+			for (lv = 0; lv < cnt; lv++)
+				ispclks.clklevel[lv] = (u32)freq_steps[lv];
+		} else {
+			u32 mhz = x652_isp_mm_mhz();
+
+			if (!mhz) {
+				pr_err("get MMDVFS freq steps failed, result: %d\n",
+					-ENXIO);
+				Ret = -EFAULT;
+				break;
+			}
+			ispclks.clklevelcnt = 1;
+			ispclks.clklevel[0] = mhz;
 		}
-		ispclks.clklevelcnt = 1;
-		ispclks.clklevel[0] = mhz;
-		target_clk = mhz;
+		target_clk = ispclks.clklevel[ispclks.clklevelcnt - 1];
 		if (copy_to_user((void *)Param, &ispclks,
 		    sizeof(struct ISP_CLK_INFO)) != 0) {
 			pr_err("copy_to_user failed");
@@ -257,8 +295,10 @@ static long x652_isp_qos_ioctl(unsigned int Cmd, unsigned long Param)
 	case ISP_GET_CUR_ISP_CLOCK:
 	{
 		struct ISP_GET_CLK_INFO getclk;
+		u32 cur = x652_mmdvfs_cam_freq();
 
-		getclk.curClk = x652_isp_mm_mhz();
+		/* 4.9 isp:8164-8180: mmdvfs_qos_get_freq(PM_QOS_CAM_FREQ) */
+		getclk.curClk = cur ? cur : x652_isp_mm_mhz();
 		getclk.targetClk = target_clk;
 		if (copy_to_user((void *)Param, &getclk,
 		    sizeof(struct ISP_GET_CLK_INFO)) != 0) {
