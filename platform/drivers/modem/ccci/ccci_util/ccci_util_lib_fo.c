@@ -1287,6 +1287,8 @@ int modem_run_env_ready(int md_id)
 {
 	return s_g_md_env_rdy_flag & (1<<md_id);
 }
+/* X652: exported for ccci_md_all's power-on precondition (4.9 is built in). */
+EXPORT_SYMBOL(modem_run_env_ready);
 
 int get_md_resv_ccb_info(int md_id, phys_addr_t *ccb_data_base,
 	unsigned int *ccb_data_size)

@@ -393,8 +393,37 @@ class ModuleClosureTest(unittest.TestCase):
         main = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / "x652/x652_ccci_main.c").read_text(), flags=re.S)
         gate = main[main.index("bool x652_ccci_power_on_allowed"):]
         gate = gate[:gate.index("\n}\n")]
-        self.assertIn("return false;", gate)
-        self.assertNotIn("return true", gate)
+        # stage M4: allowed only after every refusal check; power_on and probe_hw default off
+        self.assertEqual(gate.count("return true;"), 1)
+        order = [gate.index(f) for f in ["md_id != MD_SYS1", "!power_on", "!probe_hw",
+                                         "x652_md1_not_ready()", "#ifndef X652_CCCI_PROBE_HW",
+                                         "if (why)", "return false;", "return true;"]]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("static bool power_on;", main)
+        self.assertNotRegex(main, r"(power_on|probe_hw)\s*=\s*(true|1)\s*;")
+        self.assertIn("module_param(power_on, bool, 0444);", main)
+        ready = main[main.index("static const char *x652_md1_not_ready(void)"):]
+        ready = ready[:ready.index("\n}\n")]
+        for f in ["modem_run_env_ready(MD_SYS1)", "get_md_resv_mem_info(MD_SYS1",
+                  "x652_in_ccci_carveout(rom_base, rom_size, false)",
+                  "x652_in_ccci_carveout(smem_base, smem_size, true)",
+                  "x652_in_ccci_carveout(ccb_base, ccb_size, true)"]:
+            self.assertIn(f, ready)
+        # the test triggers append the ioctl's FSM commands only with both parameters set
+        cmd = main[main.index("static int x652_md1_cmd("):]
+        cmd = cmd[:cmd.index("\n}\n")]
+        self.assertLess(cmd.index("!power_on || !probe_hw"), cmd.index("fsm_append_command("))
+        self.assertIn("module_param_cb(start_md1, &x652_start_md1_ops, NULL, 0200);", main)
+        self.assertIn("module_param_cb(stop_md1, &x652_stop_md1_ops, NULL, 0200);", main)
+        # force assert also needs MD1 powered by the 4.9 sequence
+        plat = (root / "eccci/mt6765/md_sys1_platform.c").read_text()
+        pon = plat[plat.index("static int md_cd_power_on(struct ccci_modem *md)\n{"):]
+        pon = pon[:pon.index("\n}\n")]
+        self.assertLess(pon.index("WDT_MD_MODE_KEY"), pon.index("x652_ccci_note_md1_power(true)"))
+        self.assertIn("x652_ccci_note_md1_power(false)", plat)
+        fa = (root / "eccci/ccci_modem.c").read_text()
+        fa = fa[fa.index("int ccci_md_force_assert(unsigned char md_id,"):]
+        self.assertLess(fa.index("x652_ccci_md1_powered()"), fa.index("md->ops->force_assert"))
         # platform drivers are registered only under X652_CCCI_PROBE_HW and only with probe_hw=1
         self.assertIn("static bool probe_hw;", main)
         self.assertEqual(main.count("x652_ccci_probe_hw()"), 1)
@@ -436,6 +465,37 @@ class ModuleClosureTest(unittest.TestCase):
             code = re.sub(r"/\*.*?\*/|//[^\n]*", "", (root / src).read_text(), flags=re.S)
             for line in code.splitlines():
                 self.assertFalse(re.search(r"\bmodule_init\s*\(", line) and src != "x652/x652_ccci_main.c", src)
+
+    def test_eccci_speaks_the_4_9_mdinit_abi(self):
+        # stock Android 9 ccci_mdinit (32-bit) uses the 4.9 MD type ABI
+        root = ci.SOURCE / "platform/drivers/modem/ccci"
+        strip = lambda t: re.sub(r"/\*.*?\*/|//[^\n]*", "", t, flags=re.S)
+        build = (ci.SOURCE / "platform/ddk/drivers_modem_ccci.BUILD").read_text()
+        self.assertIn('"ccci_util/x652_md_type_49.c"', build)
+        ioctl = strip((root / "eccci/fsm/ccci_fsm_ioctl.c").read_text())
+        reload_ = ioctl[ioctl.index("case CCCI_IOC_RELOAD_MD_TYPE:"):ioctl.index("case CCCI_IOC_SET_MD_IMG_EXIST:")]
+        self.assertIn("check_md_type(data)", reload_)
+        self.assertNotIn("set_soc_md_rt_rat_by_idx", reload_)
+        gettype = ioctl[ioctl.index("case CCCI_IOC_GET_MD_TYPE:"):ioctl.index("case CCCI_IOC_STORE_MD_TYPE:")]
+        self.assertIn("get_legacy_md_type(md_id)", gettype)
+        start = ioctl[ioctl.index("case CCCI_IOC_DO_START_MD:"):ioctl.index("case CCCI_IOC_DO_STOP_MD:")]
+        self.assertIn("FSM_CMD_FLAG_WAIT_FOR_COMPLETE", start)
+        md = strip((root / "eccci/ccci_modem.c").read_text())
+        boot = md[md.index("int ccci_md_set_boot_data("):]
+        boot = boot[:boot.index("\n}\n")]
+        self.assertNotIn("MD_CFG_RAT", boot)
+        self.assertNotIn("MD_CFG_WM_IDX", boot)
+        self.assertIn("get_wm_bitmap_for_ubin()", md)
+        self.assertNotIn("get_soc_md_rt_rat(MD_SYS1)", md)
+        sysf = strip((root / "ccci_util/ccci_util_lib_sys.c").read_text())
+        kcfg = sysf[sysf.index("static ssize_t kcfg_setting_show("):sysf.index("static ssize_t kcfg_setting_store(")]
+        self.assertIn('ccci_get_opt_val("opt_eccci_c2k") > 0', kcfg)
+        self.assertNotIn("MTK_MD_CAP", kcfg)
+        # 4.9 AP-side and MD-side RAT bit layouts (4.9 ccci_util_lib_fo.c:139-163)
+        t49 = (root / "ccci_util/x652_md_type_49.c").read_text()
+        for d in ["X49_MD_CAP_WCDMA\t(1 << 2)", "X49_MD_CAP_CDMA2000\t(1 << 5)",
+                  "X49_MD_CAP_WCDMA_AT_MD\t\t(1 << 3)", "X49_MD_CAP_CDMA2000_AT_MD\t(1 << 2)"]:
+            self.assertIn(d, t49)
 
     def test_load_after_orders_without_adding_a_dependency(self):
         import module_closure as mc

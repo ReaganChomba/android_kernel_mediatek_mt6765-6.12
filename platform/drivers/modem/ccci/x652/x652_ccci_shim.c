@@ -5,8 +5,8 @@
  * function does on the X652 build; where 4.9 drives another subsystem that
  * the 6.12 port does not have, that part is named. None writes an MD, CLDMA
  * or CCIF register. All are reached only from a modem start/stop, flight
- * mode or boot handshake, which x652_ccci_power_on_allowed() refuses in this
- * build. Not exported: module-internal only.
+ * mode or boot handshake, which x652_ccci_power_on_allowed() refuses unless
+ * the module was loaded with power_on=1 probe_hw=1. Not exported.
  */
 #include <linux/err.h>
 #include <linux/io.h>

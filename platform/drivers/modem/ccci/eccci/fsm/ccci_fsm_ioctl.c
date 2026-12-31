@@ -249,9 +249,23 @@ static int fsm_md_data_ioctl(int md_id, unsigned int cmd, unsigned long arg)
 				"CCCI_IOC_RELOAD_MD_TYPE: copy_from_user fail\n");
 			ret = -EFAULT;
 		} else {
-			ret = set_soc_md_rt_rat_by_idx(md_id, (unsigned int)data);
+			/*
+			 * X652: 4.9 body (4.9 fsm/ccci_fsm_ioctl.c:223-243); stock
+			 * mdinit sends a 4.9 md type (e.g. 0x5A00001D), not a
+			 * 4.19 WM index (ccci_util/x652_md_type_49.c).
+			 */
 			CCCI_NORMAL_LOG(md_id, FSM,
-				"CCCI_IOC_RELOAD_MD_TYPE: %d ret:%d\n", data, ret);
+				"CCCI_IOC_RELOAD_MD_TYPE: 0x%x\n", data);
+			/* add md type check to
+			 * avoid it being changed to illegal value
+			 */
+			if (check_md_type(data) > 0) {
+				if (set_modem_support_cap(md_id, data) == 0)
+					per_md_data->config.load_type = data;
+			} else {
+				CCCI_ERROR_LOG(md_id, FSM,
+				"invalid MD TYPE: 0x%x\n", data);
+			}
 		}
 		break;
 	case CCCI_IOC_SET_MD_IMG_EXIST:
@@ -291,19 +305,15 @@ static int fsm_md_data_ioctl(int md_id, unsigned int cmd, unsigned long arg)
 		}
 		break;
 	case CCCI_IOC_GET_MD_TYPE:
-		data = get_md_img_type(md_id);
-		if (!data)
-			data = 3; //MT6580 using this
-		else {
-			retry = 6000;
-			do {
-				data = get_soc_md_rt_rat_idx(md_id);
-				if (data)
-					break;
-				msleep(50);
-				retry--;
-			} while (retry);
-		}
+		/* X652: 4.9 body (4.9 fsm/ccci_fsm_ioctl.c:281-294) */
+		retry = 600;
+		do {
+			data = get_legacy_md_type(md_id);
+			if (data)
+				break;
+			msleep(500);
+			retry--;
+		} while (retry);
 		CCCI_NORMAL_LOG(md_id, FSM,
 			"CCCI_IOC_GET_MD_TYPE: %d!\n", data);
 		ret = put_user((unsigned int)data,
@@ -512,7 +522,9 @@ long ccci_fsm_ioctl(int md_id, unsigned int cmd, unsigned long arg)
 			VALID_USER, strlen(VALID_USER)) == 0) {
 			CCCI_NORMAL_LOG(md_id, FSM,
 				"MD start ioctl called by %s\n", current->comm);
-			ret = fsm_append_command(ctl, CCCI_COMMAND_START, 0);
+			/* X652: 4.9 waits for the boot (4.9 :510-511) */
+			ret = fsm_append_command(ctl, CCCI_COMMAND_START,
+				FSM_CMD_FLAG_WAIT_FOR_COMPLETE);
 		} else {
 			CCCI_ERROR_LOG(md_id, FSM,
 			"drop invalid user:%s call MD start ioctl\n",
@@ -529,11 +541,13 @@ long ccci_fsm_ioctl(int md_id, unsigned int cmd, unsigned long arg)
 			CCCI_NORMAL_LOG(md_id, FSM,
 				"MD stop ioctl called by %s %d\n",
 				current->comm, data);
+			/* X652: 4.9 waits for the stop (4.9 :529-534) */
 			ret = fsm_append_command(ctl, CCCI_COMMAND_STOP,
-					(data ? MD_FLIGHT_MODE_ENTER
+					FSM_CMD_FLAG_WAIT_FOR_COMPLETE |
+					((data ? MD_FLIGHT_MODE_ENTER
 					: MD_FLIGHT_MODE_NONE)
 					== MD_FLIGHT_MODE_ENTER ?
-					FSM_CMD_FLAG_FLIGHT_MODE : 0);
+					FSM_CMD_FLAG_FLIGHT_MODE : 0));
 		}
 		break;
 	case CCCI_IOC_ENTER_DEEP_FLIGHT:

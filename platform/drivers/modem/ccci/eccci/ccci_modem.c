@@ -1296,14 +1296,17 @@ int ccci_md_register(struct ccci_modem *md)
 	return 0;
 }
 
+/*
+ * X652: 4.9 body (4.9 eccci/ccci_modem.c:622-636). The stock Android 9
+ * ccci_mdinit fills only MD_CFG_MDLOG_MODE, MD_CFG_SBP_CODE and
+ * MD_CFG_DUMP_FLAG; Motorola's RAT_CHK_FLAG/RAT_STR/WM_IDX fields (4.19)
+ * are not part of its ABI. The MD RAT comes from md_support
+ * (ccci_util/x652_md_type_49.c, set by CCCI_IOC_RELOAD_MD_TYPE).
+ */
 int ccci_md_set_boot_data(unsigned char md_id, unsigned int data[], int len)
 {
+	int ret = 0;
 	struct ccci_modem *md = ccci_md_get_modem_by_id(md_id);
-	unsigned int rat_flag;
-	unsigned int rat_str_int[MD_CFG_RAT_STR5 - MD_CFG_RAT_STR0 + 1];
-	unsigned int wm_idx;
-	char *rat_str;
-	int i, ret;
 
 	if (len < 0 || data == NULL)
 		return -1;
@@ -1314,48 +1317,7 @@ int ccci_md_set_boot_data(unsigned char md_id, unsigned int data[], int len)
 		data[MD_CFG_DUMP_FLAG] == MD_DBG_DUMP_INVALID ?
 		md->per_md_data.md_dbg_dump_flag : data[MD_CFG_DUMP_FLAG];
 
-	rat_flag = data[MD_CFG_RAT_CHK_FLAG];
-	if (rat_flag) {
-		if (check_rat_at_md_img(md_id, "C") == 0) {
-			char aee_info[32];
-
-			i = scnprintf(aee_info, sizeof(aee_info),
-				"C2K DEP check fail(0x%x)",
-				get_md_bin_capability(md_id));
-			if (i >= (sizeof(aee_info) - 1))
-				CCCI_ERROR_LOG(md_id, TAG, "buf not enough\n");
-			CCCI_ERROR_LOG(md_id, TAG, "C2K DEP check fail\n");
-#ifdef CONFIG_MTK_AEE_FEATURE
-			aed_md_exception_api(NULL, 0, NULL,
-				0, aee_info, DB_OPT_DEFAULT);
-#endif
-			return -1;
-		}
-	}
-
-	for (i = 0; i < (MD_CFG_RAT_STR5 - MD_CFG_RAT_STR0 + 1); i++)
-		rat_str_int[i] = data[MD_CFG_RAT_STR0 + i];
-	rat_str = (char *)rat_str_int;
-	rat_str[sizeof(rat_str_int) - 1] = 0;
-
-	wm_idx = data[MD_CFG_WM_IDX];
-	if (set_soc_md_rt_rat_by_idx(md_id, wm_idx) == 0) {
-		CCCI_NORMAL_LOG(-1, TAG, "Using WM IDX: %u\n", wm_idx);
-		return 0;
-	}
-
-	ret = set_soc_md_rt_rat_str(md_id, rat_str);
-	if (ret < 0) {
-		CCCI_ERROR_LOG(md_id, TAG,
-			"Current setting has mistake!!\n");
-		return -1;
-	}
-
-	if (ret == 1)
-		CCCI_ERROR_LOG(md_id, TAG,
-			"runtime rat setting abnormal, using default!!\n");
-
-	return 0;
+	return ret;
 }
 
 struct ccci_mem_layout *ccci_md_get_mem(int md_id)
@@ -1542,6 +1504,10 @@ int ccci_md_force_assert(unsigned char md_id, enum MD_FORCE_ASSERT_TYPE type,
 	 */
 	if (!x652_ccci_power_on_allowed(md_id, __func__))
 		return -EPERM;
+	if (!x652_ccci_md1_powered()) {
+		CCCI_ERROR_LOG(md_id, CORE, "%s refused: MD1 not powered\n", __func__);
+		return -EPERM;
+	}
 	if (md->is_force_asserted != 0)
 		return ret;
 	mdee_set_ex_time_str(md_id, type, param);
@@ -2279,8 +2245,13 @@ int ccci_md_prepare_runtime_data(unsigned char md_id, unsigned char *data,
 				rt_feature.data_len =
 				sizeof(struct ccci_misc_info_element);
 				rt_f_element.feature[0] = md->sbp_code;
-				rt_f_element.feature[1] =
-						get_soc_md_rt_rat(MD_SYS1);
+				/* X652: 4.9 wmid (4.9 ccci_modem.c:1351-1356) */
+				if (md->per_md_data.config.load_type
+					< modem_ultg)
+					rt_f_element.feature[1] = 0;
+				else
+					rt_f_element.feature[1] =
+					get_wm_bitmap_for_ubin();
 				CCCI_BOOTUP_LOG(md->index, TAG,
 					"sbp=0x%x,wmid[0x%x]\n",
 					rt_f_element.feature[0],
@@ -2323,8 +2294,15 @@ int ccci_md_prepare_runtime_data(unsigned char md_id, unsigned char *data,
 				rt_feature.data_len =
 				sizeof(struct ccci_misc_info_element);
 				c2k_flags = 0;
-
-				if (check_rat_at_rt_setting(MD_SYS1, "C"))
+				/*
+				 * X652: 4.9 flags (4.9 ccci_modem.c:1395-1410);
+				 * no MD3, C2K OM or CT6M on the X652 build.
+				 */
+				/* SVLTE_MODE */
+				if (ccci_get_opt_val("opt_c2k_lte_mode") == 1)
+					c2k_flags |= (1 << 1);
+				/* SRLTE_MODE */
+				if (ccci_get_opt_val("opt_c2k_lte_mode") == 2)
 					c2k_flags |= (1 << 2);
 				CCCI_NORMAL_LOG(md_id, TAG,
 					"c2k_flags 0x%X; MD_GENERATION: %d\n",

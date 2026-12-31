@@ -32,6 +32,7 @@ define_mgk_ddk_ko(
         "ccci_util/ccci_util_pin_broadcast.c",
         "ccci_util/ccci_util_sib.c",
         "ccci_util/ccci_util_md_rat.c",
+        "ccci_util/x652_md_type_49.c",
     ],
     hdrs = glob(["**/*.h"]),
     includes = [
@@ -40,6 +41,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible); with UBSAN_BOUNDS
+        # (trap) an access past a 4.9-style trailing [0]/[1] member traps (M4 phone run:
+        # brk #0x5512 in ccci_ringbuf_write on ccci_ringbuf.buffer[0]). Trailing [0]
+        # members are [] now (size-neutral); ex_fatal_v3.filename[0] (union member) and
+        # ccci_ipi_msg.data[1] (sized by sizeof) stay, so level 1 treats trailing [0]/[1]
+        # as flexible for these modules (the later -fstrict-flex-arrays wins).
+        "-fstrict-flex-arrays=1",
     ],
 )
 
@@ -65,6 +73,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible); with UBSAN_BOUNDS
+        # (trap) an access past a 4.9-style trailing [0]/[1] member traps (M4 phone run:
+        # brk #0x5512 in ccci_ringbuf_write on ccci_ringbuf.buffer[0]). Trailing [0]
+        # members are [] now (size-neutral); ex_fatal_v3.filename[0] (union member) and
+        # ccci_ipi_msg.data[1] (sized by sizeof) stay, so level 1 treats trailing [0]/[1]
+        # as flexible for these modules (the later -fstrict-flex-arrays wins).
+        "-fstrict-flex-arrays=1",
     ],
 )
 
@@ -78,7 +93,11 @@ define_mgk_ddk_ko(
 # class and the skb pools only. X652_CCCI_PROBE_HW (stage M3): with the
 # module parameter probe_hw=1 init also registers the md_ccci_rtc, modem,
 # CLDMA and CCIF platform drivers, which probe without writing MD/CLDMA/CCIF
-# registers. The MD1 start is refused in both (x652/x652_ccci_main.c).
+# registers. The MD1 start is refused in both. Stage M4: only with power_on=1
+# and probe_hw=1 (both default 0), and only if LK loaded MD1 and its ccci
+# carve-outs are reserved, may MD1 be started (ccci_mdinit ioctl or the
+# start_md1 test parameter) through the 4.9 power-on sequence
+# (x652/x652_ccci_main.c).
 # Manifest "autoload": false.
 # CCCI_KMODULE_ENABLE: Motorola's module build mode (ccci_init() callable,
 # exported ccci_hif_get_by_id(), no mt_irq_* GIC calls).
@@ -142,6 +161,13 @@ define_mgk_ddk_ko(
     ],
     copts = [
         "-Wno-error",
+        # Kbuild sets -fstrict-flex-arrays=3 (only [] is flexible); with UBSAN_BOUNDS
+        # (trap) an access past a 4.9-style trailing [0]/[1] member traps (M4 phone run:
+        # brk #0x5512 in ccci_ringbuf_write on ccci_ringbuf.buffer[0]). Trailing [0]
+        # members are [] now (size-neutral); ex_fatal_v3.filename[0] (union member) and
+        # ccci_ipi_msg.data[1] (sized by sizeof) stay, so level 1 treats trailing [0]/[1]
+        # as flexible for these modules (the later -fstrict-flex-arrays wins).
+        "-fstrict-flex-arrays=1",
     ],
     ko_deps = [
         ":ccci_util_lib",

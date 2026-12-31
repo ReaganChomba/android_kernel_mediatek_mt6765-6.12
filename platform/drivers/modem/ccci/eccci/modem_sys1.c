@@ -348,8 +348,8 @@ static int md_cd_start(struct ccci_modem *md)
 {
 	int ret = 0;
 
-	/* X652: nothing below may run until the power-on sequence is ported
-	 * and checked against 4.9; see x652/x652_ccci_main.c.
+	/* X652: nothing below runs unless the module was loaded with
+	 * power_on=1 probe_hw=1 and LK loaded MD1; see x652/x652_ccci_main.c.
 	 */
 	if (!x652_ccci_power_on_allowed(md->index, __func__))
 		return -EPERM;
