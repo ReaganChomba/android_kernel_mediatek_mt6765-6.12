@@ -28,11 +28,23 @@
 #define GPS_FWCTL_SUPPORT
 #endif
 
+#ifdef X652_GPS_STOCK_ABI
+/*
+ * X652 6.12 (CONFIG_MACH_MT6765 is not a 6.12 symbol): the feature set of the
+ * stock X652 gps_drv.ko, an older revision of this driver. It has the FW
+ * control path (GPS_fwctl, GPS_fwlog_ctrl_inner, mtk_wmt_gps_mcu_ctrl) and the
+ * COMBO_IOC_GPS_FWCTL ioctl (cmd 17), and no HW suspend/resume ioctls: its
+ * ioctl jump table ends at cmd 17 (.text+0x9e8).
+ */
+#define GPS_FWCTL_SUPPORT
+#define GPS_FWCTL_IOCTL_SUPPORT
+#else
 #ifdef GPS_FWCTL_SUPPORT
 /* Disable: #define GPS_FWCTL_IOCTL_SUPPORT */
 
 #define GPS_HW_SUSPEND_SUPPORT
 #endif /* GPS_FWCTL_SUPPORT */
+#endif /* X652_GPS_STOCK_ABI */
 
 enum gps_ctrl_status_enum {
 	GPS_CLOSED,

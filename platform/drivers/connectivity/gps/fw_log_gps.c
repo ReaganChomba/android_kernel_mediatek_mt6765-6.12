@@ -67,14 +67,14 @@ struct gps_fw_log_dev {
  * local variables
 ******************************************************************************/
 /* static int flag; */
-struct gps_fw_log_dev *logdevobj;
+static struct gps_fw_log_dev *logdevobj;
 static wait_queue_head_t GPS_log_wq;
 bool fgGps_fw_log_ON;
 
 /*---------------------------------------------------------------------------*/
 static void log_event_cb(void);
 
-long fw_log_gps_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long fw_log_gps_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	long retval = 0;
 
@@ -98,7 +98,7 @@ long fw_log_gps_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned lon
 	return retval;
 }
 
-long fw_log_gps_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long fw_log_gps_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	return fw_log_gps_unlocked_ioctl(filp, cmd, arg);
 }
@@ -134,13 +134,13 @@ static ssize_t fw_log_read(struct file *file, char __user *buf, size_t count, lo
 	return retval;
 }
 /******************************************************************************/
-static unsigned int fw_log_poll(struct file *file, poll_table *wait)
+static __poll_t fw_log_poll(struct file *file, poll_table *wait)
 {
-	unsigned int mask = 0;
+	__poll_t mask = 0;
 
 	poll_wait(file, &GPS_log_wq, wait);
 	if (connsys_log_get_buf_size(CONNLOG_TYPE_GPS) > 0)
-		mask = (POLLIN | POLLRDNORM);
+		mask = (EPOLLIN | EPOLLRDNORM);
 
 	return mask;
 }
@@ -190,7 +190,7 @@ static int __init gps_fw_log_init(void)
 		pr_info("cdev_add fail: %d\n", err);
 		goto err_out;
 	}
-	logdevobj->cls = class_create(THIS_MODULE, "gpsfwlog");
+	logdevobj->cls = class_create("gpsfwlog");
 	if (IS_ERR(logdevobj->cls)) {
 		pr_info("Unable to create class, err = %d\n", (int)PTR_ERR(logdevobj->cls));
 	goto err_out;

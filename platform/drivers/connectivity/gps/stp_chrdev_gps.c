@@ -35,6 +35,7 @@
 #include <helio-dvfsrc.h>
 
 #endif
+#include <linux/timekeeping.h>
 #include <linux/version.h>
 
 #ifdef CONFIG_GPS_CTRL_LNA_SUPPORT
@@ -103,7 +104,7 @@ bool fgGps_fwctl_ready;
 #endif
 
 static int GPS_devs = 1;	/* device count */
-static int GPS_major = GPS_DEV_MAJOR;	/* dynamic allocation */
+static unsigned int GPS_major = GPS_DEV_MAJOR;	/* dynamic allocation */
 module_param(GPS_major, uint, 0);
 static struct cdev GPS_cdev;
 #ifdef CONFIG_GPSL5_SUPPORT
@@ -207,7 +208,7 @@ static void gps_hold_wake_lock(int hold)
 	}
 }
 
-bool rtc_GPS_low_power_detected(void)
+static bool rtc_GPS_low_power_detected(void)
 {
 	static bool first_query = true;
 
@@ -220,7 +221,7 @@ bool rtc_GPS_low_power_detected(void)
 	}
 }
 
-ssize_t GPS_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t GPS_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
 	int retval = 0;
 	int written = 0;
@@ -279,7 +280,7 @@ out:
 	return retval;
 }
 
-ssize_t GPS_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t GPS_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 {
 	long val = 0;
 	int retval;
@@ -386,7 +387,7 @@ struct gps_fwctl_data {
 };
 
 #define GPS_FWCTL_BUF_MAX   (128)
-long GPS_fwctl(struct gps_fwctl_data *user_ptr)
+static long GPS_fwctl(struct gps_fwctl_data __user *user_ptr)
 {
 	UINT8 tx_buf[GPS_FWCTL_BUF_MAX];
 	UINT8 rx_buf[GPS_FWCTL_BUF_MAX];
@@ -420,7 +421,7 @@ long GPS_fwctl(struct gps_fwctl_data *user_ptr)
 		return -EFAULT;
 	}
 
-	if (copy_from_user(&tx_buf[0], (PUINT8)ctl_data.p_tx_buf, ctl_data.tx_len)) {
+	if (copy_from_user(&tx_buf[0], u64_to_user_ptr(ctl_data.p_tx_buf), ctl_data.tx_len)) {
 		pr_info("GPS_fwctl: copy_from_user error - tx_buf");
 		return -EFAULT;
 	}
@@ -431,7 +432,7 @@ long GPS_fwctl(struct gps_fwctl_data *user_ptr)
 		status = mtk_wmt_gps_mcu_ctrl(
 			&tx_buf[0], ctl_data.tx_len, &rx_buf[0], GPS_FWCTL_BUF_MAX, &rx_len);
 		delta_time = local_clock() - delta_time;
-		do_div(delta_time, 1e3); /* convert to us */
+		do_div(delta_time, 1000); /* convert to us (reference: 1e3, a double constant) */
 		fwctl_ready = true;
 	} else {
 		fwctl_ready = false;
@@ -450,12 +451,12 @@ long GPS_fwctl(struct gps_fwctl_data *user_ptr)
 		else
 			rx_to_user_len = rx_len;
 
-		if (copy_to_user((PUINT8)ctl_data.p_rx_buf, &rx_buf[0], rx_to_user_len)) {
+		if (copy_to_user(u64_to_user_ptr(ctl_data.p_rx_buf), &rx_buf[0], rx_to_user_len)) {
 			pr_info("GPS_fwctl: copy_to_user error - rx_buf");
 			retval = -EFAULT;
 		}
 
-		if (copy_to_user((PUINT32)ctl_data.p_rx_len, &rx_len, sizeof(UINT32))) {
+		if (copy_to_user(u64_to_user_ptr(ctl_data.p_rx_len), &rx_len, sizeof(UINT32))) {
 			pr_info("GPS_fwctl: copy_to_user error - rx_len");
 			retval = -EFAULT;
 		}
@@ -471,7 +472,7 @@ long GPS_fwctl(struct gps_fwctl_data *user_ptr)
 #define GPS_FWLOG_CTRL_BUF_MAX  (20)
 
 #define GPS_NSEC_IN_MSEC (1000000)
-UINT64 GPS_get_local_clock_ms(void)
+static UINT64 GPS_get_local_clock_ms(void)
 {
 	UINT64 tmp;
 
@@ -484,7 +485,7 @@ UINT64 GPS_get_local_clock_ms(void)
 	return tmp;
 }
 
-void GPS_fwlog_ctrl_inner(bool on)
+static void GPS_fwlog_ctrl_inner(bool on)
 {
 	UINT8 tx_buf[GPS_FWLOG_CTRL_BUF_MAX];
 	UINT8 rx_buf[GPS_FWLOG_CTRL_BUF_MAX];
@@ -495,9 +496,13 @@ void GPS_fwlog_ctrl_inner(bool on)
 	INT32 status;
 	UINT32 fw_tick = 0;
 	UINT32 local_ms0, local_ms1;
-	struct timeval tv;
+	struct timespec64 ts;
+	UINT32 tv_usec, tv_sec;
 
-	do_gettimeofday(&tv);
+	/* 6.12: do_gettimeofday() is gone; same UTC seconds/microseconds */
+	ktime_get_real_ts64(&ts);
+	tv_usec = (UINT32)(ts.tv_nsec / NSEC_PER_USEC);
+	tv_sec = (UINT32)ts.tv_sec;
 
 	/* 32bit ms overflow almost 4.9 days, it's enough here */
 	local_ms0 = (UINT32)GPS_get_local_clock_ms();
@@ -511,14 +516,14 @@ void GPS_fwlog_ctrl_inner(bool on)
 	tx_buf[6]  = (UINT8)((local_ms0  >>  8) & 0xFF);
 	tx_buf[7]  = (UINT8)((local_ms0  >> 16) & 0xFF);
 	tx_buf[8]  = (UINT8)((local_ms0  >> 24) & 0xFF); /* local time msecs */
-	tx_buf[9]  = (UINT8)((tv.tv_usec >>  0) & 0xFF);
-	tx_buf[10] = (UINT8)((tv.tv_usec >>  8) & 0xFF);
-	tx_buf[11] = (UINT8)((tv.tv_usec >> 16) & 0xFF);
-	tx_buf[12] = (UINT8)((tv.tv_usec >> 24) & 0xFF); /* utc usec */
-	tx_buf[13] = (UINT8)((tv.tv_sec  >>  0) & 0xFF);
-	tx_buf[14] = (UINT8)((tv.tv_sec  >>  8) & 0xFF);
-	tx_buf[15] = (UINT8)((tv.tv_sec  >> 16) & 0xFF);
-	tx_buf[16] = (UINT8)((tv.tv_sec  >> 24) & 0xFF); /* utc sec */
+	tx_buf[9]  = (UINT8)((tv_usec >>  0) & 0xFF);
+	tx_buf[10] = (UINT8)((tv_usec >>  8) & 0xFF);
+	tx_buf[11] = (UINT8)((tv_usec >> 16) & 0xFF);
+	tx_buf[12] = (UINT8)((tv_usec >> 24) & 0xFF); /* utc usec */
+	tx_buf[13] = (UINT8)((tv_sec  >>  0) & 0xFF);
+	tx_buf[14] = (UINT8)((tv_sec  >>  8) & 0xFF);
+	tx_buf[15] = (UINT8)((tv_sec  >> 16) & 0xFF);
+	tx_buf[16] = (UINT8)((tv_sec  >> 24) & 0xFF); /* utc sec */
 	tx_len = 17;
 
 	status = mtk_wmt_gps_mcu_ctrl(&tx_buf[0], tx_len, &rx_buf[0], GPS_FWLOG_CTRL_BUF_MAX, &rx_len);
@@ -559,9 +564,13 @@ static int GPS_hw_suspend_ctrl(bool to_suspend, UINT8 mode)
 	UINT32 rx_len = 0;
 	INT32 wmt_status;
 	UINT32 local_ms0, local_ms1;
-	struct timeval tv;
+	struct timespec64 ts;
+	UINT32 tv_usec, tv_sec;
 
-	do_gettimeofday(&tv);
+	/* 6.12: do_gettimeofday() is gone; same UTC seconds/microseconds */
+	ktime_get_real_ts64(&ts);
+	tv_usec = (UINT32)(ts.tv_nsec / NSEC_PER_USEC);
+	tv_sec = (UINT32)ts.tv_sec;
 
 	/* 32bit ms overflow almost 4.9 days, it's enough here */
 	local_ms0 = (UINT32)GPS_get_local_clock_ms();
@@ -684,6 +693,7 @@ void GPS_fwlog_ctrl(bool on)
 #endif
 }
 
+#if X652_GPS_LISTEN_RST_EVT
 /* block until wmt reset happen or GPS_close */
 static int GPS_listen_wmt_rst(void)
 {
@@ -706,14 +716,14 @@ static int GPS_listen_wmt_rst(void)
 	rst_listening_flag = 0;
 	return 0;
 }
+#endif
 
 /* int GPS_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg) */
-long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	int retval = 0;
-	#if 0
+	/* X652: stock gps_drv.ko has COMBO_IOC_GPS_HWVER (.text+0xa10) */
 	ENUM_WMTHWVER_TYPE_T hw_ver_sym = WMTHWVER_INVALID;
-	#endif
 	UINT32 hw_version = 0;
 	UINT32 fw_version = 0;
 	UINT32 gps_lna_pin = 0;
@@ -736,7 +746,6 @@ long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		retval = -EINVAL;
 		break;
 
-	#if 0
 	case COMBO_IOC_GPS_HWVER:
 		/*get combo hw version */
 		hw_ver_sym = mtk_wcn_wmt_hwver_get();
@@ -747,7 +756,6 @@ long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			retval = -EFAULT;
 
 		break;
-	#endif
 	case COMBO_IOC_GPS_IC_HW_VERSION:
 		/*get combo hw version from ic,  without wmt mapping */
 		hw_version = mtk_wcn_wmt_ic_info_get(WMTCHIN_HWVER);
@@ -820,10 +828,8 @@ long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		} else if (rstflag == 2) {
 			/* chip reset end */
 			retval = -889;
-			/*
-			 * rstflag = 0 is cleared by GPS_open or GPS_close,
-			 * no need to clear it here
-			 */
+			/* X652: the stock module clears it here (.text+0xbd4) */
+			rstflag = 0;
 		} else {
 			/* normal */
 			retval = 0;
@@ -849,7 +855,7 @@ long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 #ifdef GPS_FWCTL_IOCTL_SUPPORT
 	case COMBO_IOC_GPS_FWCTL:
 		GPS_INFO_FUNC("COMBO_IOC_GPS_FWCTL\n");
-		retval = GPS_fwctl((struct gps_fwctl_data *)arg);
+		retval = GPS_fwctl((struct gps_fwctl_data __user *)arg);
 		break;
 #endif
 
@@ -864,10 +870,13 @@ long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		break;
 #endif /* GPS_HW_SUSPEND_SUPPORT */
 
+#if X652_GPS_LISTEN_RST_EVT
+	/* not in the stock module: cmd > 17 returns -EFAULT there (.text+0x9e8) */
 	case COMBO_IOC_GPS_LISTEN_RST_EVT:
 		GPS_INFO_FUNC("COMBO_IOC_GPS_LISTEN_RST_EVT\n");
 		retval = GPS_listen_wmt_rst();
 		break;
+#endif
 
 	case COMBO_IOC_GET_GPS_LNA_PIN:
 		gps_lna_pin = mtk_wmt_get_gps_lna_pin_num();
@@ -885,7 +894,7 @@ long GPS_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	return retval;
 }
 
-long GPS_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long GPS_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	long ret;
 
@@ -981,6 +990,15 @@ static void GPS_handle_desense(bool on)
 #if defined(CONFIG_MACH_MT6765) || defined(CONFIG_MACH_MT6761)
 		dvfsrc_enable_dvfs_freq_hopping(1);
 		GPS_WARN_FUNC("mt6765/61 GPS desense solution on\n");
+#endif
+#if !defined(CONFIG_MACH_MT6765) && !defined(CONFIG_MACH_MT6761)
+		/*
+		 * X652 6.12: the stock module calls dvfsrc_enable_dvfs_freq_hopping(1)
+		 * here (4.9 helio-dvfsrc-mt6765.c:583-623, SPM DDR frequency hopping
+		 * while GPS is on). 6.12 has no helio-dvfsrc / SPM firmware command
+		 * for it, so it is not done (possible GPS desense).
+		 */
+		GPS_WARN_FUNC("GPS desense solution (DDR freq hopping) not available on 6.12\n");
 #endif
 	} else {
 #if defined(CONFIG_MACH_MT6739)
@@ -1110,7 +1128,7 @@ _out:
 	return ret;
 }
 
-const struct file_operations GPS_fops = {
+static const struct file_operations GPS_fops = {
 	.open = GPS_open,
 	.release = GPS_close,
 	.read = GPS_read,
@@ -1120,7 +1138,7 @@ const struct file_operations GPS_fops = {
 	.compat_ioctl = GPS_compat_ioctl,
 };
 
-void GPS_event_cb(void)
+static void GPS_event_cb(void)
 {
 /*    pr_info("GPS_event_cb()\n");*/
 
@@ -1129,140 +1147,79 @@ void GPS_event_cb(void)
 }
 
 #if WMT_CREATE_NODE_DYNAMIC || REMOVE_MK_NODE
-struct class *stpgps_class;
+static struct class *stpgps_class;
 #ifdef CONFIG_GPSL5_SUPPORT
 struct class *stpgps2_class;
 #endif
 #endif
 
+/*
+ * X652 6.12: same registration as the reference (static major 191, class and
+ * node "stpgps", wake source "gpswakelock"), with class_create(name) and an
+ * error path that undoes only what was done and returns the error (the
+ * reference destroyed an ERR_PTR class and returned -1). The L5 second device
+ * (CONFIG_GPSL5_SUPPORT, MT6833) and the LNA driver are not built for MT6765.
+ */
 static int GPS_init(void)
 {
 	dev_t dev = MKDEV(GPS_major, 0);
-	int cdev_err = 0;
+	int ret;
 #if WMT_CREATE_NODE_DYNAMIC || REMOVE_MK_NODE
-	struct device *stpgps_dev = NULL;
+	struct device *stpgps_dev;
 #endif
-#ifdef CONFIG_GPSL5_SUPPORT
-	dev_t dev2 = MKDEV(GPS_major, 1);
-	int cdev2_err = 0;
-#if WMT_CREATE_NODE_DYNAMIC || REMOVE_MK_NODE
-	struct device *stpgps2_dev = NULL;
-#endif
-#endif
-	int alloc_ret = 0;
 
+	sema_init(&status_mtx, 1);
+	sema_init(&fwctl_mtx, 1);
+	sema_init(&wr_mtx, 1);
+	sema_init(&rd_mtx, 1);
 
 	/*static allocate chrdev */
-	alloc_ret = register_chrdev_region(dev, 1, GPS_DRIVER_NAME);
-	if (alloc_ret) {
+	ret = register_chrdev_region(dev, 1, GPS_DRIVER_NAME);
+	if (ret) {
 		pr_info("fail to register chrdev\n");
-		return alloc_ret;
+		return ret;
 	}
 
 	cdev_init(&GPS_cdev, &GPS_fops);
 	GPS_cdev.owner = THIS_MODULE;
 
-	cdev_err = cdev_add(&GPS_cdev, dev, GPS_devs);
-	if (cdev_err)
-		goto error;
+	ret = cdev_add(&GPS_cdev, dev, GPS_devs);
+	if (ret)
+		goto err_region;
 #if WMT_CREATE_NODE_DYNAMIC || REMOVE_MK_NODE
-
-	stpgps_class = class_create(THIS_MODULE, "stpgps");
-	if (IS_ERR(stpgps_class))
-		goto error;
-	stpgps_dev = device_create(stpgps_class, NULL, dev, NULL, "stpgps");
-	if (IS_ERR(stpgps_dev))
-		goto error;
-#endif
-
-#ifdef CONFIG_GPSL5_SUPPORT
-	/*static allocate chrdev */
-	alloc_ret = register_chrdev_region(dev2, 1, GPS2_DRIVER_NAME);
-	if (alloc_ret) {
-		pr_info("fail to register chrdev\n");
-		return alloc_ret;
+	stpgps_class = class_create("stpgps");
+	if (IS_ERR(stpgps_class)) {
+		ret = PTR_ERR(stpgps_class);
+		stpgps_class = NULL;
+		goto err_cdev;
 	}
-
-	cdev_init(&GPS2_cdev, &GPS2_fops);
-	GPS2_cdev.owner = THIS_MODULE;
-
-	cdev2_err = cdev_add(&GPS2_cdev, dev2, GPS2_devs);
-	if (cdev2_err)
-		goto error;
-#if WMT_CREATE_NODE_DYNAMIC || REMOVE_MK_NODE
-
-	stpgps2_class = class_create(THIS_MODULE, "stpgps2");
-	if (IS_ERR(stpgps2_class))
-		goto error;
-	stpgps2_dev = device_create(stpgps2_class, NULL, dev2, NULL, "stpgps2");
-	if (IS_ERR(stpgps2_dev))
-		goto error;
-#endif
+	stpgps_dev = device_create(stpgps_class, NULL, dev, NULL, "stpgps");
+	if (IS_ERR(stpgps_dev)) {
+		ret = PTR_ERR(stpgps_dev);
+		goto err_class;
+	}
 #endif
 	pr_info("%s driver(major %d) installed.\n", GPS_DRIVER_NAME, GPS_major);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 149)
 	gps_wake_lock_ptr = wakeup_source_register(NULL, gps_wake_lock_name);
-#else
-	gps_wake_lock_ptr = wakeup_source_register(gps_wake_lock_name);
-#endif
 	if (!gps_wake_lock_ptr) {
 		pr_info("%s %d: init wakeup source fail!", __func__, __LINE__);
-		goto error;
+		ret = -ENOMEM;
+		goto err_device;
 	}
-
-	sema_init(&status_mtx, 1);
-	sema_init(&fwctl_mtx, 1);
-	/* init_MUTEX(&wr_mtx); */
-	sema_init(&wr_mtx, 1);
-	/* init_MUTEX(&rd_mtx); */
-	sema_init(&rd_mtx, 1);
-
-#ifdef CONFIG_GPSL5_SUPPORT
-	wakeup_source_init(&gps2_wake_lock, "gpswakelock");
-
-	sema_init(&status_mtx2, 1);
-	/* init_MUTEX(&wr_mtx); */
-	sema_init(&wr_mtx2, 1);
-	/* init_MUTEX(&rd_mtx); */
-	sema_init(&rd_mtx2, 1);
-#endif
-#ifdef CONFIG_GPS_CTRL_LNA_SUPPORT
-	gps_lna_linux_plat_drv_register();
-#endif
 	return 0;
 
-error:
-
+err_device:
 #if WMT_CREATE_NODE_DYNAMIC || REMOVE_MK_NODE
-	if (!IS_ERR(stpgps_dev))
-		device_destroy(stpgps_class, dev);
-	if (!IS_ERR(stpgps_class)) {
-		class_destroy(stpgps_class);
-		stpgps_class = NULL;
-	}
-#ifdef CONFIG_GPSL5_SUPPORT
-	if (!IS_ERR(stpgps2_dev))
-		device_destroy(stpgps2_class, dev2);
-	if (!IS_ERR(stpgps2_class)) {
-		class_destroy(stpgps2_class);
-		stpgps2_class = NULL;
-	}
+	device_destroy(stpgps_class, dev);
+err_class:
+	class_destroy(stpgps_class);
+	stpgps_class = NULL;
+err_cdev:
 #endif
-#endif
-	if (cdev_err == 0)
-		cdev_del(&GPS_cdev);
-#ifdef CONFIG_GPSL5_SUPPORT
-	if (cdev2_err == 0)
-		cdev_del(&GPS2_cdev);
-#endif
-	if (alloc_ret == 0) {
-		unregister_chrdev_region(dev, GPS_devs);
-#ifdef CONFIG_GPSL5_SUPPORT
-		unregister_chrdev_region(dev2, GPS2_devs);
-#endif
-	}
-
-	return -1;
+	cdev_del(&GPS_cdev);
+err_region:
+	unregister_chrdev_region(dev, GPS_devs);
+	return ret;
 }
 
 static void GPS_exit(void)
@@ -1313,16 +1270,23 @@ EXPORT_SYMBOL(mtk_wcn_stpgps_drv_exit);
 /*****************************************************************************/
 static int __init gps_mod_init(void)
 {
-	int ret = 0;
+	int ret;
 
-	mtk_wcn_stpgps_drv_init();
+	/*
+	 * X652 6.12: fail the load if /dev/stpgps cannot be registered (the
+	 * reference ignored it and left a module without its device). The
+	 * gps_emi and fw_log_gps results stay ignored, as in the reference.
+	 */
+	ret = mtk_wcn_stpgps_drv_init();
+	if (ret)
+		return ret;
 	#ifdef CONFIG_MTK_GPS_EMI
 	mtk_gps_emi_init();
 	#endif
 	#ifdef CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH
 	mtk_gps_fw_log_init();
 	#endif
-	return ret;
+	return 0;
 }
 
 /*****************************************************************************/
@@ -1340,7 +1304,7 @@ static void __exit gps_mod_exit(void)
 module_init(gps_mod_init);
 module_exit(gps_mod_exit);
 
-int reference_count_bitmap[2] = {0};
+static int reference_count_bitmap[2] = {0};
 void GPS_reference_count(enum gps_reference_count_cmd cmd, bool flag, enum gps_data_link_id_enum user)
 {
 	bool old_state = false;

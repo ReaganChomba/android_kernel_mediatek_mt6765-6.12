@@ -298,6 +298,18 @@ build per stage, root shell.
   (Wi-Fi run 3), so BT func on needs no new firmware. No trailing-array structs in
   this driver (the `-fstrict-flex-arrays=3` traps hit gen4m/ccci, not here).
 - **Stage 5: GNSS.** `gps_drv`; gate: `/dev/stpgps` NMEA from `mnld`, fix outdoors.
+  *Status:* `gps/` (stp_chrdev_gps.c, gps.h, gps_emi.c, fw_log_gps.c; pinned import
+  818a223) is a `test_modules` entry (`x652_gps:gps_drv`, ko_deps wmt_drv). It follows the
+  stock X652 gps_drv.ko, an older revision (gps/README.md): ioctls 0..17 with HWVER and
+  FWCTL, no HW suspend (18/19) or reset listener (20); `gps_emi` ioctls only log, so the
+  module maps and writes no EMI and programs no EMI MPU region (stock never calls its
+  `mtk_wcn_consys_gps_emi_init`; `MNL.bin` is 128 zero bytes). 6.12 changes:
+  `class_create(name)`, `ktime_get_real_ts64`, `__poll_t`/EPOLL*, `u64_to_user_ptr`,
+  init error path, load fails without `/dev/stpgps`. Not done: the stock GPS desense
+  call `dvfsrc_enable_dvfs_freq_hopping()` (4.9 helio-dvfsrc-mt6765.c:583-623, SPM DDR
+  frequency hopping; no 6.12 equivalent; logged on open). No trailing-array structs.
+  GPS func on needs no new firmware (the CONNSYS ROM patch/RAM code is already loaded by
+  wmt_launcher).
 - **Stage 6: FM.** `fmradio_drv`; gate: power-up with the MT6631 patch, tune, audio.
 - **Stage 7: Android 17 HALs, suspend/resume, Wi-Fi/BT coexistence, IDC with the modem.**
 

@@ -28,7 +28,9 @@
 #include <linux/uaccess.h>
 #include <linux/printk.h>
 #include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 #include <asm/memblock.h>
+#endif
 #include "gps.h"
 
 #ifdef pr_fmt
@@ -54,6 +56,16 @@
 #if EMI_MPU_PROTECTION_IS_READY
 #include <mt_emi_api.h>
 #endif
+#endif
+/*
+ * X652 6.12: the stock X652 module (MT6765) never maps or writes the GPS EMI
+ * window: its IOCTL_MNL_IMAGE_FILE_TO_MEM (cmd 1) only logs, and its
+ * mtk_wcn_consys_gps_emi_init() (CONNSYS EMI + 0x281000, size 0x17e000:
+ * memset_io, MNL.bin copy) has no caller. X652_GPS_EMI_INIT stays 0 so this
+ * module does the same and touches no EMI and no EMI MPU region.
+ */
+#ifndef X652_GPS_EMI_INIT
+#define X652_GPS_EMI_INIT 0
 #endif
 #if defined(CONFIG_MACH_MT6779) && (LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0))
 #define GPS_EMI_MPU_REGION           29
@@ -134,12 +146,15 @@ struct gps_emi_dev {
 /******************************************************************************
  * local variables
 ******************************************************************************/
+#if X652_GPS_EMI_INIT
 phys_addr_t gGpsEmiPhyBase;
 void __iomem *pGpsEmibaseaddr;
-struct gps_emi_dev *devobj;
+#endif
+static struct gps_emi_dev *devobj;
 
 static struct semaphore fw_dl_mtx;
 
+#if X652_GPS_EMI_INIT
 void mtk_wcn_consys_gps_memory_reserve(void)
 {
 #if 0
@@ -161,35 +176,13 @@ void mtk_wcn_consys_gps_memory_reserve(void)
 
 INT32 gps_emi_mpu_set_region_protection(INT32 region)
 {
-#if EMI_MPU_PROTECTION_IS_READY
-#if defined(GPS_EMI_NEW_API)
-	struct emimpu_region_t region_info;
-	int emimpu_ret1, emimpu_ret2, emimpu_ret3, emimpu_ret4, emimpu_ret5, emimpu_ret6;
-	/* Set EMI MPU permission */
-	GPS_DBG("emi mpu cfg: region = %d, no protection domain = %d, %d",
-	    region, GPS_DL_EMI_MPU_DOMAIN_AP, GPS_DL_EMI_MPU_DOMAIN_CONN);
-	emimpu_ret1 = mtk_emimpu_init_region(&region_info, region);
-	emimpu_ret2 = mtk_emimpu_set_addr(&region_info, gGpsEmiPhyBase, gGpsEmiPhyBase + GPS_EMI_MPU_SIZE - 1);
-	emimpu_ret3 = mtk_emimpu_set_apc(&region_info, GPS_DL_EMI_MPU_DOMAIN_AP, MTK_EMIMPU_NO_PROTECTION);
-	emimpu_ret4 = mtk_emimpu_set_apc(&region_info, GPS_DL_EMI_MPU_DOMAIN_CONN, MTK_EMIMPU_NO_PROTECTION);
-	emimpu_ret5 = mtk_emimpu_set_protection(&region_info);
-	emimpu_ret6 = mtk_emimpu_free_region(&region_info);
-	GPS_DBG("emi mpu cfg: ret = %d, %d, %d, %d, %d, %d",
-	    emimpu_ret1, emimpu_ret2, emimpu_ret3, emimpu_ret4, emimpu_ret5, emimpu_ret6);
-#else
-	struct emi_region_info_t region_info;
-	/*set MPU for EMI share Memory */
-	GPS_DBG("setting MPU for EMI share memory\n");
-	region_info.start = gGpsEmiPhyBase;
-	region_info.end = gGpsEmiPhyBase + GPS_EMI_MPU_SIZE - 1;
-	region_info.region = region;
-	SET_ACCESS_PERMISSION(region_info.apc, LOCK,
-	FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN,
-	FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN,
-	NO_PROTECTION, FORBIDDEN, NO_PROTECTION);
-	emi_mpu_set_protection(&region_info);
-#endif
-#endif
+	/* Stock gps_drv.ko .text+0x1704 is mov w0,wzr; ret.
+	 * EMI protection belongs to the existing platform owner. In particular
+	 * do not overwrite WLAN's locked region29 with a reference GPS window.
+	 * Keep EMI mapping and the IOCTL_EMI_MEMORY_INIT protocol unchanged.
+	 * (X652 4.9 scripts/x652/adapt_radio_x652.py)
+	 */
+	(void)region;
 	return 0;
 }
 
@@ -247,7 +240,7 @@ INT32 mtk_wcn_consys_gps_emi_init(void)
 			CONSYS_REG_READ(conn_reg.topckgen_base + CONSYS_EMI_MAPPING_OFFSET));
 		#endif
 		#if EMI_MPU_PROTECTION_IS_READY
-		pGpsEmibaseaddr = ioremap_nocache(gGpsEmiPhyBase, GPS_EMI_MPU_SIZE);
+		pGpsEmibaseaddr = ioremap(gGpsEmiPhyBase, GPS_EMI_MPU_SIZE);
 		#endif
 		iRet = 1;
 		#if 0
@@ -296,20 +289,28 @@ INT32 mtk_wcn_consys_gps_emi_init(void)
 	up(&fw_dl_mtx);
 	return iRet;
 }
+#endif /* X652_GPS_EMI_INIT */
 
 /*---------------------------------------------------------------------------*/
-long gps_emi_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long gps_emi_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	int retval;
+#if X652_GPS_EMI_INIT
 	unsigned int *tmp;
+#endif
 
 	retval = 0;
 	GPS_DBG("gps_emi:cmd (%d),arg(%ld)\n", cmd, arg);
 
 	switch (cmd) {
 	case IOCTL_EMI_MEMORY_INIT:
+#if X652_GPS_EMI_INIT
 		retval = mtk_wcn_consys_gps_emi_init();
 		GPS_DBG("IOCTL_EMI_MEMORY_INIT\n");
+#else
+		/* stock .text+0x1b28: log only, return 0 */
+		GPS_DBG("IOCTL_MNL_IMAGE_FILE_TO_MEM\n");
+#endif
 		break;
 
 	case IOCTL_MNL_NVRAM_FILE_TO_MEM:
@@ -320,6 +321,8 @@ long gps_emi_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long a
 		GPS_DBG("IOCTL_MNL_NVRAM_MEM_TO_FILE\n");
 		break;
 
+#if X652_GPS_EMI_INIT
+	/* not in the stock module (default case there) */
 	case IOCTL_ADC_CAPTURE_ADDR_GET:
 		tmp = (unsigned int *)&gGpsEmiPhyBase;
 		GPS_DBG("gps_emi:gGpsEmiPhyBase (%x)\n", &gGpsEmiPhyBase);
@@ -328,6 +331,7 @@ long gps_emi_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long a
 			retval = -1;
 		GPS_DBG("IOCTL_ADC_CAPTURE_ADDR_GET,(%d)\n", retval);
 		break;
+#endif
 
 	default:
 		GPS_DBG("unknown cmd (%d)\n", cmd);
@@ -339,7 +343,7 @@ long gps_emi_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long a
 }
 
 /******************************************************************************/
-long gps_emi_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long gps_emi_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	return gps_emi_unlocked_ioctl(filp, cmd, arg);
 }
@@ -368,6 +372,7 @@ static ssize_t gps_emi_read(struct file *file, char __user *buf, size_t count, l
 	ssize_t ret;
 
 	ret = 0;
+#if X652_GPS_EMI_INIT
 	GPS_DBG("gps_emi_read begin\n");
 	if (count > GPS_ADC_CAPTURE_BUFF_SIZE)
 		count = GPS_ADC_CAPTURE_BUFF_SIZE;
@@ -376,6 +381,8 @@ static ssize_t gps_emi_read(struct file *file, char __user *buf, size_t count, l
 			pr_info("Copy to user failed\n");
 	}
 	GPS_DBG("gps_emi_read finish\n");
+#endif
+	/* stock .text+0x1fc4: returns 0, copies nothing */
 	return ret;
 }
 /******************************************************************************/
@@ -442,7 +449,7 @@ static int __init gps_emi_mod_init(void)
 		GPS_ERR("cdev_add fail: %d\n", err);
 		goto err_out;
 	}
-	devobj->cls = class_create(THIS_MODULE, "gpsemi");
+	devobj->cls = class_create("gpsemi");
 	if (IS_ERR(devobj->cls)) {
 		GPS_ERR("Unable to create class, err = %d\n", (int)PTR_ERR(devobj->cls));
 	goto err_out;
