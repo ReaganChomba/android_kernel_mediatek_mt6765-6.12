@@ -18,13 +18,16 @@ package(
 # config (CONFIG_MTK_COMBO_BT=y, CFG_BT_PM_QOS_CONTROL unset -> PM_QOS_CONTROL=0,
 # CONFIG_BT_DRV_BUILD_IN unset -> module), WMT_IDC_SUPPORT=0 as the X652 6.12
 # WMT (4.9: CONFIG_MTK_CONN_LTE_IDC_SUPPORT=y; only selects a header path in
-# this driver). dbg_bt.o and fw_log_bt.o are not built: dbg_bt is not in the
-# stock module, and CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH (fw_log_bt) is not a
-# 6.12 Kconfig symbol (compiled out of wmt_drv and wmt_chrdev_wifi too).
+# this driver). Objects as the stock X652 bt_drv.ko: stp_chrdev_bt.o and
+# fw_log_bt.o (/dev/fw_log_bt; CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH is set in
+# the 6.12 config: without fw_log_bt.o, CI run 52824443408 failed modpost on
+# fw_log_bt_init/fw_log_bt_exit/bt_state_notify). dbg_bt.o is not built: it
+# is not in the stock module.
 define_mgk_ddk_ko(
     name = "bt_drv",
     srcs = [
         "stp_chrdev_bt.c",
+        "fw_log_bt.c",
     ],
     hdrs = glob(["*.h"]),
     includes = ["."],

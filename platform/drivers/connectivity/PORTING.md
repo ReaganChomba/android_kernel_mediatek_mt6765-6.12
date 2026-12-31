@@ -288,6 +288,15 @@ build per stage, root shell.
   APs; then `wpa_supplicant` association + DHCP + ping (the 4.9 result of 2026-12-11).
 - **Stage 4: BT.** `bt_drv`; gate: `/dev/stpbt` open, HCI reset event over STP,
   then the BT HAL in Android.
+  *Status:* `bt/` (stp_chrdev_bt.c + bt.h, pinned import c6e16ec) is a
+  `test_modules` entry (`x652_bt:bt_drv`, ko_deps wmt_drv; b0e376f). 6.12 changes:
+  `class_create()` without owner, `__poll_t`/EPOLL*, stock-level `[MTK-BT]`
+  printks, the reference-only PM notifier (HOST_MAILBOX read), bt_dbg proc and
+  trace_printk compiled out (not in the stock module), the stock assert alias
+  0x4001b000 (`adapt_radio_x652.py`), interruptible rx wait (4.9: unkillable),
+  init error path. The ROM patch step already downloads `soc1_0_ram_bt_1_1_hdr.bin`
+  (Wi-Fi run 3), so BT func on needs no new firmware. No trailing-array structs in
+  this driver (the `-fstrict-flex-arrays=3` traps hit gen4m/ccci, not here).
 - **Stage 5: GNSS.** `gps_drv`; gate: `/dev/stpgps` NMEA from `mnld`, fix outdoors.
 - **Stage 6: FM.** `fmradio_drv`; gate: power-up with the MT6631 patch, tune, audio.
 - **Stage 7: Android 17 HALs, suspend/resume, Wi-Fi/BT coexistence, IDC with the modem.**
