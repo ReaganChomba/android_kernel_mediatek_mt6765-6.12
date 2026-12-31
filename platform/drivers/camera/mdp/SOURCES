@@ -1,0 +1,45 @@
+x652-mdp.ko (/dev/mtk_cmdq) and x652-mdp-sync.ko (/dev/mdp_sync) for the stock Android 9
+64-bit libdpframework.so (MDP blits, camera P2/DIP through the GCE).
+
+The ABI and hardware root of truth is the X652 4.9 tree:
+  repo   ReaganChomba/android_kernel_mediatek_mt6761-62-4.9 (local checkout, branch
+         x652/touch-rt-20261224), commit 01af30d8ee286a3362db93a04227f111b9cd5bf1
+
+Imported unchanged (byte for byte):
+a939b665564fcce515143e9ed906a77662f7a06750d7e726c2bae8cf99d134f2 cmdq_event_common.h
+    = drivers/misc/mediatek/cmdq/v3/cmdq_event_common.h
+dad5617818cbc6ee35032c8e893ece3a73fdc7c6df2b7c45ff4b3a45a345f7f9 cmdq_subsys_common.h
+    = drivers/misc/mediatek/cmdq/v3/cmdq_subsys_common.h
+
+x652_mdp_tables.c: the cmdq_events[] table of
+  793609e080fcc78455e6b8b04eeb9ce702e07225e678bacd2192dc6ba1878df2 cmdq/v3/cmdq_event_common.c
+  (lines 20-658) and the subsys[] table of
+  180155dec801c94b1efd46050b9643ba938f3945a386b47a00de9ade0b8075cd cmdq/v3/cmdq_subsys_common.c
+  (lines 17-76), unchanged apart from the array names.
+
+x652_mdp_abi.h: the structs and ioctls of
+  50776e1f1b48286681dd55646241d4cda7ccd2ea0a79c0d28471347e78369c3f cmdq/kernel-headers/cmdq_v3_driver.h
+  8cb5910b8c49243156ed9f0a12e60ebfd53b753983dbc6bc320b79f45381d055 cmdq/kernel-headers/cmdq_v3_def.h
+  4c4a72c1ace8ed92fb9392490d2519ea72940b52b3b68734f2ab43a659d3a368 cmdq/v3/cmdq_x652_mdp.h
+  restated; sizes compiled from the 4.9 headers with gcc (LP64) and equal to the ioctl
+  numbers in the stock library (x652_mdp_abi.h header comment).
+
+x652_mdp.c: new driver. The meta translation, readback slots and job ids follow
+  8db165a38689e2cc60e481e00935acdcbae885e8a9f7e507c6580ac37ae55a1d cmdq/v3/cmdq_x652_mdp.c
+  The instruction encodings, GCE thread programming, event/subsys DT parsing and the MDP
+  clock/reset sequences follow (file:line in the code):
+  16d543dda02b078ab621af69270fa7d82369a367f1cbe26bad285acb35f7d14e cmdq/v3/cmdq_record.c
+  e4dc8c7608ec548da693c7a2d583952d8ba8b53a15ff81666ecc559b7ab01a33 drivers/soc/mediatek/mtk-cmdq-helper.c
+  9b0cdbb07f9d6ba1163e2ee39389a08c6c7460aca9fa25b4ff674990176db20d drivers/mailbox/mtk-cmdq-mailbox.c
+  06c3f1f2b41fac1be0f7821ce698224fb1035d9c8acc255793c0c9b41370e692 cmdq/v3/mt6765/cmdq_mdp.c
+  fa533efb70da1d9d227582fda6484a5e8e5df770ceea2e44fe35fd1a829e616e cmdq/v3/mt6765/cmdq_engine.h
+  plus cmdq/v3/cmdq_device.c, cmdq_helper_ext.c, cmdq_mdp_common.c, cmdq_driver.c.
+
+x652_mdp_sync.c: port of
+  104cf32f8bfa8f3a2cc346081aa478c5c562eb3e852f857006aba4a53ffa8682 cmdq/mdp_sync/mdp_fence.c
+  from struct fence to struct dma_fence, as 6.12 drivers/dma-buf/sw_sync.c.
+
+Not used: the 6.12 MediaTek drivers/misc/mediatek/mdp (pinned modules 4d505a42): its
+mdp_def.h has CMDQ_MAX_ENGINE_COUNT 64 (QUERY_USAGE would be 256 bytes, the library uses
+220), its meta enum has READBACK 11 ... NOP 14 (the library sends NOP 11), its BUILD has the
+mt6765 target commented out and it depends on mtk-icc, mmdvfs, iommu_debug, smi and slbc.

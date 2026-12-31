@@ -83,6 +83,8 @@ filegroup(
         '//kernel_device_modules-6.12/drivers/media/platform/x652/mtk49:x652-camcal.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/media/platform/x652/mtk49:x652-mainaf.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/media/platform/x652/mtk49:x652-isp.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/media/platform/x652/mdp:x652-mdp.mgk_64_k612.6.12.user',
+        '//kernel_device_modules-6.12/drivers/media/platform/x652/mdp:x652-mdp-sync.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/misc/mediatek/connectivity/x652:x652-consys-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/tee/x652:x652-teei-probe.mgk_64_k612.6.12.user',
         '//kernel_device_modules-6.12/drivers/i2c/busses:i2c-mt65xx.mgk_64_k612.6.12.user',

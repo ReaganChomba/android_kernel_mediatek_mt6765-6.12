@@ -171,6 +171,21 @@
       "reason": "Own package. /dev/kd_camera_hw, /dev/CAM_CAL_DRV and /dev/MAINAF for the stock 64-bit camera HAL need the 4.9 kd_imgsensor/cam_cal/lens ABI; the donor MT6765 imgsensor (isp4_c) has Oplus-modified headers (more scenarios, 32 sensors) and no X652 sensors. x652-imgsensor replaces the stage-1 x652-camera once proven on the phone."
     },
     {
+      "path": "kernel_device_modules-6.12/drivers/media/platform/x652/mdp/BUILD.bazel",
+      "create": true,
+      "append_file": "platform/ddk/drivers_camera_mdp.BUILD",
+      "copy_port": [
+        "platform/drivers/camera/mdp/x652_mdp.c",
+        "platform/drivers/camera/mdp/x652_mdp_tables.c",
+        "platform/drivers/camera/mdp/x652_mdp_tables.h",
+        "platform/drivers/camera/mdp/x652_mdp_abi.h",
+        "platform/drivers/camera/mdp/cmdq_event_common.h",
+        "platform/drivers/camera/mdp/cmdq_subsys_common.h",
+        "platform/drivers/camera/mdp/x652_mdp_sync.c"
+      ],
+      "reason": "Own package. /dev/mtk_cmdq and /dev/mdp_sync for the stock 64-bit libdpframework.so need the X652 4.9 CMDQ ABI (55 engines, meta NOP 11, QUERY_DTS 6032 bytes); the donor mdp_drv has CMDQ_MAX_ENGINE_COUNT 64, renumbered meta ops and no mt6765 target (platform/drivers/camera/mdp/SOURCES)."
+    },
+    {
       "path": "kernel_device_modules-6.12/sound/x652/BUILD.bazel",
       "create": true,
       "append_file": "platform/ddk/drivers_audio_probe.BUILD",
@@ -747,6 +762,27 @@
       "registration": "new_native_ddk",
       "source_files": [
         "platform/drivers/camera/mtk49/isp"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652/mdp:x652-mdp.mgk_64_k612.6.12.user",
+      "out": "x652-mdp.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/camera/mdp/x652_mdp.c",
+        "platform/drivers/camera/mdp/x652_mdp_tables.c",
+        "platform/drivers/camera/mdp/x652_mdp_tables.h",
+        "platform/drivers/camera/mdp/x652_mdp_abi.h",
+        "platform/drivers/camera/mdp/cmdq_event_common.h",
+        "platform/drivers/camera/mdp/cmdq_subsys_common.h"
+      ]
+    },
+    {
+      "label": "//kernel_device_modules-6.12/drivers/media/platform/x652/mdp:x652-mdp-sync.mgk_64_k612.6.12.user",
+      "out": "x652-mdp-sync.ko",
+      "registration": "new_native_ddk",
+      "source_files": [
+        "platform/drivers/camera/mdp/x652_mdp_sync.c"
       ]
     },
     {
